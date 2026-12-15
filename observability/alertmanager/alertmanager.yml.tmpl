@@ -1,0 +1,20 @@
+# Rendered at container start: __ALERT_WEBHOOK_URL__ becomes $ALERT_WEBHOOK_URL
+# (default: the alert-sink service). Point it at IncidentPilot's API once that exists.
+route:
+  receiver: incidentpilot
+  group_by: [alertname, service]
+  group_wait: 10s
+  group_interval: 30s
+  repeat_interval: 1h
+
+receivers:
+  - name: incidentpilot
+    webhook_configs:
+      - url: "__ALERT_WEBHOOK_URL__"
+        send_resolved: true
+        max_alerts: 0
+
+inhibit_rules:
+  - source_matchers: [alertname="ServiceDown"]
+    target_matchers: [severity="warning"]
+    equal: [service]

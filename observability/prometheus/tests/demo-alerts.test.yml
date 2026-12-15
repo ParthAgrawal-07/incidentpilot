@@ -1,0 +1,97 @@
+# promtool unit tests for the alert rules: make obs-check (CI job "observability").
+rule_files:
+  - ../rules/demo-alerts.yml
+
+evaluation_interval: 10s
+
+tests:
+  - name: ServiceDown fires after 30s of failed scrapes
+    interval: 10s
+    input_series:
+      - series: 'up{job="demo", service="payments", instance="payments:8000"}'
+        values: "1 1 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: ServiceDown
+        exp_alerts: []
+      - eval_time: 60s
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: demo
+              service: payments
+              instance: payments:8000
+            exp_annotations:
+              summary: "payments is down"
+              description: "Prometheus cannot scrape payments (payments:8000)."
+
+  - name: HighErrorRate fires when 10% of requests fail
+    interval: 10s
+    input_series:
+      - series: 'http_requests_total{job="demo", service="payments", status="200"}'
+        values: "0+45x20"
+      - series: 'http_requests_total{job="demo", service="payments", status="500"}'
+        values: "0+5x20"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: HighErrorRate
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: payments
+            exp_annotations:
+              summary: "payments 5xx rate is 10%"
+              description: "More than 5% of payments requests failed over the last minute."
+
+  - name: HighErrorRate stays quiet at 1% errors
+    interval: 10s
+    input_series:
+      - series: 'http_requests_total{job="demo", service="orders", status="200"}'
+        values: "0+99x20"
+      - series: 'http_requests_total{job="demo", service="orders", status="500"}'
+        values: "0+1x20"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: HighErrorRate
+        exp_alerts: []
+
+  - name: HighLatency fires when every request takes about 1 second
+    interval: 10s
+    input_series:
+      - series: 'http_request_duration_seconds_bucket{job="demo", service="inventory", le="0.5"}'
+        values: "0x20"
+      - series: 'http_request_duration_seconds_bucket{job="demo", service="inventory", le="1.0"}'
+        values: "0+10x20"
+      - series: 'http_request_duration_seconds_bucket{job="demo", service="inventory", le="+Inf"}'
+        values: "0+10x20"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: HighLatency
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: inventory
+            exp_annotations:
+              summary: "inventory p95 latency is 975ms"
+              description: "95th percentile request latency of inventory is above 500 ms."
+
+  - name: MemoryGrowth fires above 150 MiB
+    interval: 10s
+    input_series:
+      - series: 'process_resident_memory_bytes{job="demo", service="orders", instance="orders:8000"}'
+        values: "200000000x10"
+    alert_rule_test:
+      - eval_time: 90s
+        alertname: MemoryGrowth
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: demo
+              service: orders
+              instance: orders:8000
+            exp_annotations:
+              summary: "orders memory is growing"
+              description: >-
+                orders resident memory is above 150 MiB or growing faster than
+                512 KiB/s (container limit is 256 MiB).

@@ -1,0 +1,52 @@
+# Alerts for the demo services. Thresholds are tuned so every fault in benchmark/faults.yaml
+# fires within 2 minutes under `make demo-load` traffic (5 requests per second).
+groups:
+  - name: demo-services
+    rules:
+      - alert: ServiceDown
+        expr: up{job="demo"} == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.service }} is down"
+          description: "Prometheus cannot scrape {{ $labels.service }} ({{ $labels.instance }})."
+
+      - alert: HighErrorRate
+        expr: |
+          sum by (service) (rate(http_requests_total{job="demo", status=~"5.."}[1m]))
+            /
+          sum by (service) (rate(http_requests_total{job="demo"}[1m]))
+            > 0.05
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.service }} 5xx rate is {{ $value | humanizePercentage }}"
+          description: "More than 5% of {{ $labels.service }} requests failed over the last minute."
+
+      - alert: HighLatency
+        expr: |
+          histogram_quantile(0.95,
+            sum by (service, le) (rate(http_request_duration_seconds_bucket{job="demo"}[1m]))
+          ) > 0.5
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service }} p95 latency is {{ $value | humanizeDuration }}"
+          description: "95th percentile request latency of {{ $labels.service }} is above 500 ms."
+
+      - alert: MemoryGrowth
+        expr: |
+          process_resident_memory_bytes{job="demo"} > 150 * 1024 * 1024
+            or
+          deriv(process_resident_memory_bytes{job="demo"}[2m]) > 512 * 1024
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service }} memory is growing"
+          description: >-
+            {{ $labels.service }} resident memory is above 150 MiB or growing faster than
+            512 KiB/s (container limit is 256 MiB).
