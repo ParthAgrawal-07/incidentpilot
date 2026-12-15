@@ -4,6 +4,8 @@ Adapters implement these protocols; only bootstrap.py chooses which adapter to u
 """
 
 from incidentpilot.domain.ports.clock import Clock
+from incidentpilot.domain.ports.event_sink import EventSink
 from incidentpilot.domain.ports.incident_repository import IncidentRepository
+from incidentpilot.domain.ports.state_store import StateStore
 
-__all__ = ["Clock", "IncidentRepository"]
+__all__ = ["Clock", "EventSink", "IncidentRepository", "StateStore"]

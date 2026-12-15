@@ -4,7 +4,9 @@ Read this before any story. Every story prompt says "follow CLAUDE.md".
 
 ## Architecture
 - Hexagonal (ports and adapters). `src/incidentpilot/domain` holds pure business rules and
-  Pydantic models and imports nothing from `adapters`, `api`, `agents` or `bootstrap`.
+  Pydantic models and imports nothing from `adapters`, `api`, `agents`, `orchestrator` or
+  `bootstrap`. Layers, outermost first: bootstrap, api and adapters, agents, orchestrator,
+  domain.
 - The domain talks to the outside world only through `typing.Protocol` ports in `domain/ports`.
 - Adapters implement ports. Agents depend on ports, never on concrete adapters.
 - Wiring happens only in `src/incidentpilot/bootstrap.py`.

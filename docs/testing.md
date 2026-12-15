@@ -132,10 +132,14 @@ services, plus health checks.
 - Locust's HTML report is in `reports/perf/*.html`. For an interactive run:
   `uv run --group perf locust -f tests/perf/locustfile.py --host http://localhost:8080`.
 
-IP-7 adds an in-process stress test of the scheduler (thousands of steps).
+- **Scheduler stress** (`tests/perf/test_scheduler_stress.py`): 5000 steps in 50 layers, a
+  fifth of them failing once, concurrency 16, in process with no stack. Passes when every step
+  succeeds exactly once more than it failed, the concurrency limit holds and the scheduler costs
+  under 2 ms per step (about 0.35 ms on a laptop). Run it alone with
+  `uv run pytest tests/perf/test_scheduler_stress.py -m stress -s`.
 
 ## Mutation testing
-mutmut makes small changes to `src/incidentpilot/domain` (and the orchestrator from IP-7):
+mutmut makes small changes to `src/incidentpilot/domain` and `src/incidentpilot/orchestrator`:
 flips a comparison, replaces a constant, deletes a line. Each change is a mutant; the fast
 tests must fail on it ("killed"). Score = (killed + timeout) / mutants run, gate 80% (`MIN_SCORE`).
 Survivors point at missing tests:

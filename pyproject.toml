@@ -140,7 +140,7 @@ output = "reports/coverage.xml"
 # ---------- mutation testing (mutmut 3) ----------
 [tool.mutmut]
 # Mutate the pure core; adapters are covered by integration tests instead.
-source_paths = ["src/incidentpilot/domain/"]
+source_paths = ["src/incidentpilot/domain/", "src/incidentpilot/orchestrator/"]
 also_copy = ["src/incidentpilot/", "tests/", "docs/", "demo/", "tools/", "benchmark/"]
 pytest_add_cli_args = ["-p", "no:cacheprovider", "-o", "addopts=", "-o", "timeout=60"]
 pytest_add_cli_args_test_selection = [
@@ -159,6 +159,7 @@ forbidden_modules = [
     "incidentpilot.adapters",
     "incidentpilot.api",
     "incidentpilot.agents",
+    "incidentpilot.orchestrator",
     "incidentpilot.bootstrap",
 ]
 
@@ -169,5 +170,6 @@ layers = [
     "incidentpilot.bootstrap",
     "incidentpilot.api | incidentpilot.adapters",
     "incidentpilot.agents",
+    "incidentpilot.orchestrator",
     "incidentpilot.domain",
 ]

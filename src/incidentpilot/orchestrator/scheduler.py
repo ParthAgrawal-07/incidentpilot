@@ -1,0 +1,329 @@
+"""Async DAG scheduler: runs a task graph's steps in parallel, safely.
+
+- Ready steps run concurrently, at most ``concurrency`` at a time (an asyncio.Semaphore).
+- Each attempt has a timeout (the step's own, cut to the wall time left in the budget).
+- A failed attempt is retried with exponential backoff and full jitter, up to the step's
+  ``max_attempts``. ``NonRetryableStepError`` and budget errors are not retried.
+- A finished step's result is stored under its idempotency key before the run is saved, so a
+  retry or a resumed worker reuses it instead of calling the handler again.
+- Once a budget limit has no room left, no new step starts; what is left is skipped and the run
+  ends PARTIAL (or FAILED if nothing succeeded) with the limit as its reason.
+- Every change is saved to the StateStore and announced to the EventSink.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import random as random_module
+import time
+from collections.abc import Awaitable, Callable, Mapping
+
+from incidentpilot.domain.budget import BudgetExceededError, BudgetLimit, Usage
+from incidentpilot.domain.events import (
+    RunEvent,
+    RunFinished,
+    RunStarted,
+    StepFailed,
+    StepFinished,
+    StepRetrying,
+    StepSkipped,
+    StepStarted,
+)
+from incidentpilot.domain.graph import Step
+from incidentpilot.domain.ports.clock import Clock
+from incidentpilot.domain.ports.event_sink import EventSink
+from incidentpilot.domain.ports.state_store import StateStore
+from incidentpilot.domain.run import Run, RunStatus, StepResult, StepState, StepStatus
+from incidentpilot.orchestrator.budget_tracker import BudgetTracker
+from incidentpilot.orchestrator.context import (
+    NonRetryableStepError,
+    StepContext,
+    StepHandler,
+    UnknownActionError,
+)
+from incidentpilot.orchestrator.retry import RetryPolicy
+
+logger = logging.getLogger(__name__)
+
+
+class DagScheduler:
+    """Executes runs. Handlers are looked up by each step's ``action``."""
+
+    def __init__(
+        self,
+        handlers: Mapping[str, StepHandler],
+        store: StateStore,
+        events: EventSink,
+        clock: Clock,
+        *,
+        concurrency: int = 4,
+        retry: RetryPolicy | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        random: Callable[[], float] = random_module.random,
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> None:
+        if concurrency < 1:
+            msg = "concurrency must be at least 1"
+            raise ValueError(msg)
+        self.handlers = dict(handlers)
+        self.store = store
+        self.events = events
+        self.clock = clock
+        self.concurrency = concurrency
+        self.retry = retry or RetryPolicy()
+        self.sleep = sleep
+        self.random = random
+        self.monotonic = monotonic
+
+    async def execute(self, run: Run) -> Run:
+        """Run (or resume) every step it can and return the finished run.
+
+        A PENDING run starts; a RUNNING run (saved by a worker that stopped) resumes, and its
+        steps that were mid-attempt start again. Finished runs and runs waiting for approval
+        are returned unchanged.
+        """
+        missing = {step.action for step in run.graph.steps} - set(self.handlers)
+        if missing:
+            raise UnknownActionError(missing)
+        if run.is_terminal or run.status is RunStatus.WAITING_APPROVAL:
+            return run
+        resumed = run.status is RunStatus.RUNNING
+        if not resumed:
+            run = run.move_to(RunStatus.RUNNING)
+        for step_id in run.ids_in(StepStatus.RUNNING):
+            run = run.with_step(
+                step_id, run.steps[step_id].model_copy(update={"status": StepStatus.PENDING})
+            )
+        return await _Execution(self, run).go(resumed=resumed)
+
+
+class _Execution:
+    """State of one call to ``DagScheduler.execute``."""
+
+    def __init__(self, scheduler: DagScheduler, run: Run) -> None:
+        self.s = scheduler
+        self.run = run
+        self.tracker = BudgetTracker(run.budget, run.usage, scheduler.monotonic)
+        self.lock = asyncio.Lock()
+        self.slots = asyncio.Semaphore(scheduler.concurrency)
+        self.budget_stop: BudgetLimit | None = None
+
+    async def go(self, *, resumed: bool) -> Run:
+        await self.save(self.run)
+        await self.emit(RunStarted(run_id=self.run.id, at=self.s.clock.now(), resumed=resumed))
+        in_flight: dict[str, asyncio.Task[None]] = {}
+        try:
+            while True:
+                if self.tracker.exhausted() is None:
+                    for step_id in self.run.ready_steps():
+                        if step_id not in in_flight:
+                            in_flight[step_id] = asyncio.create_task(self.run_step(step_id))
+                if not in_flight:
+                    break
+                done, _ = await asyncio.wait(
+                    in_flight.values(), return_when=asyncio.FIRST_COMPLETED
+                )
+                for task in done:
+                    task.result()  # an unexpected error (e.g. the store is down) stops the run
+                in_flight = {k: t for k, t in in_flight.items() if not t.done()}
+        except BaseException:
+            for task in in_flight.values():
+                task.cancel()
+            await asyncio.gather(*in_flight.values(), return_exceptions=True)
+            raise
+        await self.skip_leftovers()
+        return await self.finish()
+
+    async def run_step(self, step_id: str) -> None:
+        step = self.run.graph.step(step_id)
+        key = self.run.idempotency_key(step_id)
+        attempts = self.run.steps[step_id].attempts
+        while True:
+            async with self.slots:
+                cached = await self.s.store.get_step_result(key)
+                if cached is not None:
+                    await self.succeed(step_id, attempts, cached, reused=True)
+                    return
+                limit = self.tracker.exhausted()
+                if limit is not None and attempts == 0:
+                    self.budget_stop = limit
+                    await self.skip(step_id, f"{limit} budget exhausted")
+                    return
+                if limit is not None:
+                    self.budget_stop = limit
+                    await self.fail(step_id, attempts, f"{limit} budget exhausted before retry")
+                    return
+                if attempts == 0:
+                    # Count a step once: not per attempt, and not again when a run resumes.
+                    self.tracker.charge(Usage(steps=1))
+                attempts += 1
+                await self.set_state(
+                    step_id, StepState(status=StepStatus.RUNNING, attempts=attempts)
+                )
+                await self.emit(
+                    StepStarted(
+                        run_id=self.run.id, at=self.s.clock.now(), step_id=step_id, attempt=attempts
+                    )
+                )
+                try:
+                    result = await self.attempt(step, attempts, key)
+                except BudgetExceededError as exc:
+                    self.budget_stop = exc.limit
+                    await self.fail(step_id, attempts, str(exc))
+                    return
+                except NonRetryableStepError as exc:
+                    await self.fail(step_id, attempts, _describe(exc))
+                    return
+                except Exception as exc:  # any other handler error is a failed attempt
+                    error = _describe(exc)
+                    if attempts >= step.max_attempts:
+                        await self.fail(step_id, attempts, error)
+                        return
+                else:
+                    await self.s.store.put_step_result(key, result)
+                    await self.succeed(step_id, attempts, result, reused=False)
+                    return
+            delay = self.s.retry.delay(attempts, self.s.random)
+            await self.emit(
+                StepRetrying(
+                    run_id=self.run.id,
+                    at=self.s.clock.now(),
+                    step_id=step_id,
+                    attempt=attempts,
+                    delay_s=delay,
+                    error=error,
+                )
+            )
+            await self.s.sleep(delay)
+
+    async def attempt(self, step: Step, attempt: int, key: str) -> StepResult:
+        ctx = StepContext(
+            run_id=self.run.id,
+            incident_id=self.run.incident_id,
+            step=step,
+            attempt=attempt,
+            idempotency_key=key,
+            upstream={dep: self.run.steps[dep].output for dep in sorted(step.depends_on)},
+            budget=self.tracker,
+        )
+        timeout = step.timeout_s
+        wall_left = self.tracker.remaining_wall_s()
+        if wall_left is not None:
+            timeout = min(timeout, wall_left)
+        try:
+            async with asyncio.timeout(timeout):
+                return await self.s.handlers[step.action](ctx)
+        except TimeoutError as exc:
+            msg = f"timed out after {timeout:g}s"
+            raise TimeoutError(msg) from exc
+
+    async def succeed(
+        self, step_id: str, attempts: int, result: StepResult, *, reused: bool
+    ) -> None:
+        state = StepState(
+            status=StepStatus.SUCCEEDED,
+            attempts=attempts,
+            output=result.output,
+            findings=result.findings,
+        )
+        await self.set_state(step_id, state)
+        await self.emit(
+            StepFinished(
+                run_id=self.run.id,
+                at=self.s.clock.now(),
+                step_id=step_id,
+                attempts=attempts,
+                reused=reused,
+            )
+        )
+
+    async def fail(self, step_id: str, attempts: int, error: str) -> None:
+        await self.set_state(
+            step_id, StepState(status=StepStatus.FAILED, attempts=attempts, error=error)
+        )
+        await self.emit(
+            StepFailed(
+                run_id=self.run.id,
+                at=self.s.clock.now(),
+                step_id=step_id,
+                attempts=attempts,
+                error=error,
+            )
+        )
+
+    async def skip(self, step_id: str, reason: str) -> None:
+        attempts = self.run.steps[step_id].attempts
+        await self.set_state(
+            step_id, StepState(status=StepStatus.SKIPPED, attempts=attempts, error=reason)
+        )
+        await self.emit(
+            StepSkipped(run_id=self.run.id, at=self.s.clock.now(), step_id=step_id, reason=reason)
+        )
+
+    async def skip_leftovers(self) -> None:
+        """Skip every step that never ran: its dependency failed, or the budget ran out."""
+        for step_id in self.run.graph.topological_order():
+            if self.run.steps[step_id].status is not StepStatus.PENDING:
+                continue
+            blocked = sorted(
+                dep
+                for dep in self.run.graph.step(step_id).depends_on
+                if self.run.steps[dep].status is not StepStatus.SUCCEEDED
+            )
+            if blocked:
+                await self.skip(step_id, "dependency did not succeed: " + ", ".join(blocked))
+            else:
+                self.budget_stop = self.budget_stop or self.tracker.exhausted()
+                await self.skip(step_id, f"{self.budget_stop} budget exhausted")
+
+    async def finish(self) -> Run:
+        status = self.run.outcome()
+        reason: str | None = None
+        if status is not RunStatus.SUCCEEDED:
+            reason = (
+                f"{self.budget_stop} budget exhausted"
+                if self.budget_stop is not None
+                else self.summary()
+            )
+        async with self.lock:
+            self.run = self.run.with_usage(self.tracker.usage()).move_to(status, reason)
+            await self.s.store.save_run(self.run)
+        await self.emit(
+            RunFinished(
+                run_id=self.run.id,
+                at=self.s.clock.now(),
+                status=status,
+                reason=reason,
+                usage=self.run.usage,
+            )
+        )
+        return self.run
+
+    def summary(self) -> str:
+        parts = []
+        for label, status in (("failed", StepStatus.FAILED), ("skipped", StepStatus.SKIPPED)):
+            ids = sorted(self.run.ids_in(status))
+            if ids:
+                parts.append(f"{label}: {', '.join(ids)}")
+        return "; ".join(parts)
+
+    async def set_state(self, step_id: str, state: StepState) -> None:
+        async with self.lock:
+            self.run = self.run.with_step(step_id, state).with_usage(self.tracker.usage())
+            await self.s.store.save_run(self.run)
+
+    async def save(self, run: Run) -> None:
+        async with self.lock:
+            await self.s.store.save_run(run)
+
+    async def emit(self, event: RunEvent) -> None:
+        try:
+            await self.s.events.publish(event)
+        except Exception:
+            logger.exception("event sink failed on %s; the run goes on", event.kind)
+
+
+def _describe(exc: BaseException) -> str:
+    text = str(exc)
+    return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
