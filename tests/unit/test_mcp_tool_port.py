@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
+import io
+import sys
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 
 import httpx
+import mcp.client.stdio
 import pytest
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -190,3 +194,21 @@ async def test_stdio_server_process_reports_unreachable_backends() -> None:
         assert len(await port.list_tools()) == 3
         with pytest.raises(ToolCallError, match="alertmanager is unreachable"):
             await port.call("list_alerts", {})
+
+
+async def test_stdio_child_starts_when_stderr_is_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test runners and hosts can swap sys.stderr for a stream they later close.
+
+    The MCP SDK binds its default child stderr when it is imported, so close that one too:
+    this is what happens under mutmut.
+    """
+    closed = io.StringIO()
+    closed.close()
+    monkeypatch.setattr(sys, "stderr", closed)
+    monkeypatch.setattr(inspect.unwrap(mcp.client.stdio.stdio_client), "__defaults__", (closed,))
+    target = stdio_server(
+        "incidentpilot.mcp_servers.observability",
+        {"INCIDENTPILOT_OBS_TIMEOUT_S": "2"},
+    )
+    async with McpToolPort.connect([target]) as port:
+        assert len(await port.list_tools()) == 3
