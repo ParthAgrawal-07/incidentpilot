@@ -1,9 +1,10 @@
 # One entry point for every check. CI runs exactly `make check`.
 .DEFAULT_GOAL := help
-SRC := src tests demo tools
+SRC := src tests demo tools benchmark
 
 .PHONY: help install lint format typecheck arch test test-integration check docs-check \
-	up down demo-up demo-down demo-load demo-smoke dashboards obs-check obs-smoke clean
+	up down demo-up demo-down demo-load demo-smoke dashboards obs-check obs-smoke \
+	bench-list bench-one bench-all clean
 COMPOSE := docker compose -f demo/docker-compose.yml
 PROMTOOL := docker run --rm -v $(CURDIR)/observability/prometheus:/etc/prometheus:ro -w /etc/prometheus \
 	--entrypoint promtool prom/prometheus:v3.1.0
@@ -73,6 +74,16 @@ demo-load: ## Send steady traffic to the gateway (RPS=5 DURATION=600)
 
 demo-smoke: ## Check the running demo end to end, including one injected fault
 	./scripts/demo_smoke.sh
+
+bench-list: ## List the fault scenarios in benchmark/faults.yaml
+	uv run python -m benchmark.run_scenario --list
+
+bench-one: ## Run one scenario against the running stack (SCENARIO=payments-error-rate)
+	@test -n "$(SCENARIO)" || { echo "usage: make bench-one SCENARIO=<id>  (see make bench-list)"; exit 2; }
+	uv run python -m benchmark.run_scenario $(SCENARIO)
+
+bench-all: ## Run all 10 scenarios one after another (about 45 minutes)
+	uv run python -m benchmark.run_scenario --all
 
 clean: ## Remove caches
 	rm -rf .mypy_cache .pytest_cache .ruff_cache .coverage htmlcov
