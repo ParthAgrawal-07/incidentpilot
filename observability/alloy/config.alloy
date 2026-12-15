@@ -1,0 +1,57 @@
+// Ship the JSON logs of every container labelled incidentpilot.demo=true to Loki.
+
+discovery.docker "demo" {
+  host = "unix:///var/run/docker.sock"
+
+  filter {
+    name   = "label"
+    values = ["incidentpilot.demo=true"]
+  }
+}
+
+discovery.relabel "demo" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+
+  rule {
+    target_label = "job"
+    replacement  = "demo"
+  }
+}
+
+loki.source.docker "demo" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.demo.targets
+  relabel_rules = discovery.relabel.demo.rules
+  forward_to    = [loki.process.json.receiver]
+}
+
+loki.process "json" {
+  // Lift level into a label for filtering; keep trace_id as structured metadata.
+  stage.json {
+    expressions = {
+      level    = "level",
+      trace_id = "trace_id",
+    }
+  }
+
+  stage.labels {
+    values = { level = "" }
+  }
+
+  stage.structured_metadata {
+    values = { trace_id = "" }
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
