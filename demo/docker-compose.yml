@@ -1,0 +1,62 @@
+# Demo system: 4 services that IncidentPilot will diagnose.
+# Run from the repo root:  docker compose -f demo/docker-compose.yml up --build
+name: incidentpilot-demo
+
+x-service: &service
+  build:
+    context: ..
+    dockerfile: demo/Dockerfile
+  restart: unless-stopped
+  environment: &env
+    DEMO_LOG_LEVEL: INFO
+    DEMO_DOWNSTREAM_TIMEOUT_S: "2.0"
+  mem_limit: 256m
+  labels:
+    incidentpilot.demo: "true"
+
+services:
+  gateway:
+    <<: *service
+    build:
+      context: ..
+      dockerfile: demo/Dockerfile
+      args: { SERVICE: gateway }
+    environment:
+      <<: *env
+      ORDERS_URL: http://orders:8000
+    ports: ["8080:8000"]
+    depends_on: { orders: { condition: service_healthy } }
+
+  orders:
+    <<: *service
+    build:
+      context: ..
+      dockerfile: demo/Dockerfile
+      args: { SERVICE: orders }
+    environment:
+      <<: *env
+      INVENTORY_URL: http://inventory:8000
+      PAYMENTS_URL: http://payments:8000
+    ports: ["8081:8000"]
+    depends_on:
+      inventory: { condition: service_healthy }
+      payments: { condition: service_healthy }
+
+  payments:
+    <<: *service
+    build:
+      context: ..
+      dockerfile: demo/Dockerfile
+      args: { SERVICE: payments }
+    environment:
+      <<: *env
+      PAYMENTS_FEE_PERCENT: "2.5"
+    ports: ["8082:8000"]
+
+  inventory:
+    <<: *service
+    build:
+      context: ..
+      dockerfile: demo/Dockerfile
+      args: { SERVICE: inventory }
+    ports: ["8083:8000"]

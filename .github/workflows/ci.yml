@@ -41,3 +41,33 @@ jobs:
           cache: npm
           cache-dependency-path: tools/mermaid-check/package-lock.json
       - run: make docs-check
+
+  integration:
+    name: integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv python install 3.12
+      - run: uv sync --locked
+      - run: make test-integration
+
+  demo:
+    name: demo compose smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start demo services
+        run: make demo-up
+      - name: Smoke test
+        run: make demo-smoke
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -f demo/docker-compose.yml logs --no-color --tail=200
+      - name: Stop
+        if: always()
+        run: make demo-down
