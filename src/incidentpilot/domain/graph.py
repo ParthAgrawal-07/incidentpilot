@@ -8,7 +8,8 @@ ever sees a valid DAG. Everything here is pure: no I/O, no clock, no randomness.
 from __future__ import annotations
 
 import heapq
-from collections.abc import Iterable, Set
+from collections.abc import Iterable, Mapping, Set
+from functools import cached_property
 from typing import Annotated, Self
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
@@ -123,19 +124,27 @@ class TaskGraph(BaseModel):
         check_steps(steps)
         return cls(steps=steps)
 
-    @property
+    # Derived indexes, computed once per graph (the graph is immutable). They keep the
+    # scheduler's per-step cost flat as graphs grow to thousands of steps.
+
+    @cached_property
     def ids(self) -> frozenset[str]:
         return frozenset(step.id for step in self.steps)
 
-    def step(self, step_id: str) -> Step:
-        """Return the step with this id, or raise KeyError."""
-        for step in self.steps:
-            if step.id == step_id:
-                return step
-        raise KeyError(step_id)
+    @cached_property
+    def _by_id(self) -> Mapping[str, Step]:
+        return {step.id: step for step in self.steps}
 
-    def topological_order(self) -> tuple[str, ...]:
-        """Every step after all its dependencies; ties broken by id, so the order is stable."""
+    @cached_property
+    def _dependents(self) -> Mapping[str, frozenset[str]]:
+        found: dict[str, set[str]] = {step.id: set() for step in self.steps}
+        for step in self.steps:
+            for dep in step.depends_on:
+                found[dep].add(step.id)
+        return {step_id: frozenset(ids) for step_id, ids in found.items()}
+
+    @cached_property
+    def _order(self) -> tuple[str, ...]:
         waiting = {step.id: len(step.depends_on) for step in self.steps}
         heap = [step_id for step_id, count in waiting.items() if count == 0]
         heapq.heapify(heap)
@@ -143,15 +152,25 @@ class TaskGraph(BaseModel):
         while heap:
             current = heapq.heappop(heap)
             order.append(current)
-            for dependent in sorted(self.dependents(current)):
+            for dependent in self._dependents[current]:
                 waiting[dependent] -= 1
                 if waiting[dependent] == 0:
                     heapq.heappush(heap, dependent)
         return tuple(order)
 
+    def step(self, step_id: str) -> Step:
+        """Return the step with this id, or raise KeyError."""
+        return self._by_id[step_id]
+
+    def topological_order(self) -> tuple[str, ...]:
+        """Every step after all its dependencies; ties broken by id, so the order is stable."""
+        return self._order
+
     def dependents(self, step_id: str) -> frozenset[str]:
         """Steps that list step_id directly in depends_on."""
-        return frozenset(step.id for step in self.steps if step_id in step.depends_on)
+        if step_id not in self._dependents:
+            raise KeyError(step_id)
+        return self._dependents[step_id]
 
     def descendants(self, step_id: str) -> frozenset[str]:
         """Every step that waits on step_id, directly or through other steps."""

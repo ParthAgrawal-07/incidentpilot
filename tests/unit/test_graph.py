@@ -82,6 +82,8 @@ def test_dependents_and_descendants(diamond: TaskGraph) -> None:
     assert diamond.dependents("plan") == {"metrics", "logs"}
     assert diamond.descendants("plan") == {"metrics", "logs", "report"}
     assert diamond.descendants("report") == frozenset()
+    with pytest.raises(KeyError, match="ghost"):
+        diamond.dependents("ghost")
 
 
 def test_step_lookup(diamond: TaskGraph) -> None:
