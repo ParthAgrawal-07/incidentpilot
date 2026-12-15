@@ -1,0 +1,74 @@
+name: Performance (load and stress)
+
+# Load and stress tests take about 5 minutes on top of starting the stack, so they do not
+# run on every pull request: weekly, by hand, and when the traffic model or demo changes.
+on:
+  schedule:
+    - cron: "30 21 * * 0" # Mondays 03:00 IST
+  workflow_dispatch:
+    inputs:
+      load_users:
+        description: Shoppers during the load test
+        default: "20"
+      load_duration:
+        description: Load test length in seconds
+        default: "60"
+      stress_max_users:
+        description: Highest number of shoppers in the stress ramp
+        default: "200"
+  pull_request:
+    paths:
+      - tests/perf/**
+      - demo/**
+      - compose.yaml
+      - .github/workflows/perf.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  perf:
+    name: load and stress tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      LOAD_USERS: ${{ inputs.load_users || '20' }}
+      LOAD_DURATION: ${{ inputs.load_duration || '60' }}
+      STRESS_MAX_USERS: ${{ inputs.stress_max_users || '200' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv python install 3.12
+      - run: uv sync --locked --group perf
+      - name: Start the whole stack
+        run: make up
+      - name: Load test (latency and error budget at expected traffic)
+        run: make test-load
+      - name: Stress test (breaking point and recovery)
+        run: make test-stress
+      - name: Write the stress table to the job summary
+        if: always()
+        run: |
+          if [ -f reports/perf/stress-summary.md ]; then
+            { echo "## Stress test"; cat reports/perf/stress-summary.md; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Locust reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-reports
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail=100
+      - name: Stop
+        if: always()
+        run: make down

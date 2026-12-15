@@ -24,10 +24,20 @@ jobs:
           enable-cache: true
       - name: Install Python 3.12
         run: uv python install 3.12
-      - name: Install dependencies
-        run: uv sync --locked
+      - name: Install dependencies (all groups, so mypy sees Locust and Playwright types)
+        run: uv sync --locked --all-groups
       - name: Lint, type-check, architecture, tests
         run: make check
+        env:
+          HYPOTHESIS_PROFILE: ci
+      - name: Coverage and test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 14
 
   docs:
     name: UML diagrams parse
@@ -73,11 +83,20 @@ jobs:
         run: make demo-down
 
   observability:
-    name: observability configs and full-stack smoke test
+    # One stack start serves the smoke tests, the system tests and the GUI tests.
+    name: full stack - smoke, system and GUI tests
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv python install 3.12
+      - name: Install test dependencies and Chromium
+        run: |
+          uv sync --locked --group gui
+          make gui-install
       - name: promtool and amtool checks
         run: make obs-check
       - name: Start the whole stack
@@ -86,6 +105,20 @@ jobs:
         run: make demo-smoke
       - name: Scrapes, logs, alert within 2 minutes, RAM under 6 GB
         run: make obs-smoke
+      - name: System tests (end to end across containers)
+        run: make test-system
+      - name: GUI tests (Playwright against Grafana, Prometheus, Alertmanager)
+        run: make test-gui
+      - name: Test reports, screenshots and traces
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: system-and-gui-reports
+          path: |
+            reports/
+            test-results/
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Logs on failure
         if: failure()
         run: docker compose logs --no-color --tail=100
