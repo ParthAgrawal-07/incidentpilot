@@ -1,0 +1,219 @@
+"""Contract tests every StateStore and RunQueue adapter must pass.
+
+Each contract is a mixin. A test module subclasses it as ``Test<Adapter>`` and provides the
+fixtures: unit tests run the contracts on the in-memory adapters, integration tests on
+Postgres and Redis, so both behave the same way.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from decimal import Decimal
+from uuid import uuid4
+
+from incidentpilot.domain.budget import Budget, Usage
+from incidentpilot.domain.findings import Evidence, Finding, RootCauseCategory
+from incidentpilot.domain.ports.run_queue import Claim, RunQueue
+from incidentpilot.domain.ports.state_store import StateStore
+from incidentpilot.domain.run import RunStatus, StepResult, StepState, StepStatus
+from tests.support.orchestration import new_run, step
+
+Advance = Callable[[float], Awaitable[None]]
+
+TTL = 0.3  # lease length used by the queue contract; `advance` moves past it
+
+
+def finding(step_id: str = "logs") -> Finding:
+    evidence = Evidence(
+        source="loki",
+        query='{service="payments"} |= "error"',
+        summary="500 errors after 09:02",
+        observed_at=datetime(2026, 12, 21, 9, 3, tzinfo=UTC),
+    )
+    return Finding(
+        step_id=step_id,
+        claim="payments returns 500s",
+        service="payments",
+        category=RootCauseCategory.CODE_CHANGE,
+        confidence=0.8,
+        evidence=(evidence,),
+    )
+
+
+class StateStoreContract:
+    """Fixture needed: ``store`` (an empty StateStore)."""
+
+    async def test_unknown_run_loads_as_none(self, store: StateStore) -> None:
+        assert await store.load_run(uuid4()) is None
+
+    async def test_run_round_trips_with_every_field(self, store: StateStore) -> None:
+        run = new_run(
+            step("metrics"),
+            step("logs", "metrics", inputs={"query": "rate(x[5m])", "limit": 5, "tags": ["a"]}),
+            budget=Budget(max_tokens=1000, max_cost_usd=Decimal("0.25"), max_steps=9),
+        )
+        run = run.move_to(RunStatus.RUNNING).charge(
+            Usage(tokens=120, cost_usd=Decimal("0.0042"), steps=1, wall_s=1.5)
+        )
+        run = run.with_step(
+            "metrics",
+            StepState(
+                status=StepStatus.SUCCEEDED,
+                attempts=2,
+                output={"p95_ms": 840.5, "nested": {"ok": True, "none": None}},
+                findings=(finding("metrics"),),
+            ),
+        )
+        await store.save_run(run)
+        assert await store.load_run(run.id) == run
+
+    async def test_saving_again_replaces_the_run(self, store: StateStore) -> None:
+        run = new_run(step("a"))
+        await store.save_run(run)
+        running = run.move_to(RunStatus.RUNNING)
+        await store.save_run(running)
+        assert await store.load_run(run.id) == running
+
+    async def test_runs_are_kept_apart(self, store: StateStore) -> None:
+        first, second = new_run(step("a")), new_run(step("b"))
+        await store.save_run(first)
+        await store.save_run(second)
+        assert await store.load_run(first.id) == first
+        assert await store.load_run(second.id) == second
+
+    async def test_unknown_step_result_is_none(self, store: StateStore) -> None:
+        assert await store.get_step_result("nope:a") is None
+
+    async def test_step_result_round_trips(self, store: StateStore) -> None:
+        result = StepResult(output={"rows": [1, 2.5, "x"]}, findings=(finding(),))
+        await store.put_step_result("run:logs", result)
+        assert await store.get_step_result("run:logs") == result
+
+    async def test_the_first_result_for_a_key_wins(self, store: StateStore) -> None:
+        await store.put_step_result("run:a", StepResult(output={"n": 1}))
+        await store.put_step_result("run:a", StepResult(output={"n": 2}))
+        assert await store.get_step_result("run:a") == StepResult(output={"n": 1})
+
+    async def test_racing_writers_agree_on_one_result(self, store: StateStore) -> None:
+        results = [StepResult(output={"n": n}) for n in range(10)]
+        await asyncio.gather(*(store.put_step_result("run:race", r) for r in results))
+        kept = await store.get_step_result("run:race")
+        assert kept in results
+        assert await store.get_step_result("run:race") == kept
+
+
+class RunQueueContract:
+    """Fixtures needed: ``queue`` (an empty RunQueue) and ``advance`` (lets time pass)."""
+
+    async def test_an_empty_queue_has_nothing_to_claim(self, queue: RunQueue) -> None:
+        assert await queue.claim(TTL, wait_s=0) is None
+        assert await queue.claim(TTL, wait_s=0.05) is None
+
+    async def test_runs_are_claimed_in_order(self, queue: RunQueue) -> None:
+        ids = [uuid4() for _ in range(3)]
+        for run_id in ids:
+            await queue.enqueue(run_id)
+        claims = [await queue.claim(TTL, wait_s=0) for _ in ids]
+        assert [c.run_id for c in claims if c] == ids
+        assert len({c.token for c in claims if c}) == 3
+
+    async def test_a_claimed_run_is_not_handed_out_again(self, queue: RunQueue) -> None:
+        await queue.enqueue(uuid4())
+        assert await queue.claim(TTL, wait_s=0) is not None
+        assert await queue.claim(TTL, wait_s=0) is None
+
+    async def test_claim_waits_for_work(self, queue: RunQueue) -> None:
+        run_id = uuid4()
+
+        async def later() -> None:
+            await asyncio.sleep(0.05)
+            await queue.enqueue(run_id)
+
+        _, claim = await asyncio.gather(later(), queue.claim(TTL, wait_s=2))
+        assert claim is not None
+        assert claim.run_id == run_id
+
+    async def test_completing_removes_the_run(self, queue: RunQueue, advance: Advance) -> None:
+        await queue.enqueue(uuid4())
+        claim = await queue.claim(TTL, wait_s=0)
+        assert claim is not None
+        assert await queue.complete(claim) is True
+        assert await queue.complete(claim) is False
+        await advance(TTL * 2)
+        assert await queue.recover() == []
+        assert await queue.claim(TTL, wait_s=0) is None
+
+    async def test_renewing_needs_the_right_token(self, queue: RunQueue, advance: Advance) -> None:
+        await queue.enqueue(uuid4())
+        claim = await queue.claim(TTL, wait_s=0)
+        assert claim is not None
+        forged = Claim(run_id=claim.run_id, token="someone-else")  # noqa: S106 - a lease id
+        assert await queue.renew(forged, TTL) is False
+        assert await queue.complete(forged) is False
+        assert await queue.release(forged) is False
+        assert await queue.renew(claim, TTL) is True
+
+    async def test_renewing_keeps_the_lease(self, queue: RunQueue, advance: Advance) -> None:
+        await queue.enqueue(uuid4())
+        claim = await queue.claim(TTL, wait_s=0)
+        assert claim is not None
+        for _ in range(3):
+            await advance(TTL * 0.6)
+            assert await queue.renew(claim, TTL) is True
+        assert await queue.recover() == []
+        assert await queue.complete(claim) is True
+
+    async def test_an_expired_lease_is_recovered(self, queue: RunQueue, advance: Advance) -> None:
+        run_id = uuid4()
+        await queue.enqueue(run_id)
+        stale = await queue.claim(TTL, wait_s=0)
+        assert stale is not None
+        await advance(TTL * 2)
+        assert await queue.renew(stale, TTL) is False
+        assert await queue.recover() == [run_id]
+        assert await queue.recover() == []
+        fresh = await queue.claim(TTL, wait_s=0)
+        assert fresh is not None
+        assert fresh.run_id == run_id
+        assert fresh.token != stale.token
+        assert await queue.complete(stale) is False
+        assert await queue.complete(fresh) is True
+
+    async def test_recover_leaves_live_leases_alone(
+        self, queue: RunQueue, advance: Advance
+    ) -> None:
+        old, new = uuid4(), uuid4()
+        await queue.enqueue(old)
+        await queue.enqueue(new)
+        expiring = await queue.claim(TTL, wait_s=0)
+        await advance(TTL * 2)
+        live = await queue.claim(TTL, wait_s=0)
+        assert expiring is not None
+        assert live is not None
+        assert await queue.recover() == [old]
+        assert await queue.complete(live) is True
+
+    async def test_release_puts_the_run_first_in_line(self, queue: RunQueue) -> None:
+        first, second = uuid4(), uuid4()
+        await queue.enqueue(first)
+        await queue.enqueue(second)
+        claim = await queue.claim(TTL, wait_s=0)
+        assert claim is not None
+        assert await queue.release(claim) is True
+        assert await queue.release(claim) is False
+        again = await queue.claim(TTL, wait_s=0)
+        assert again is not None
+        assert again.run_id == first
+
+    async def test_a_duplicate_of_a_held_run_is_dropped(self, queue: RunQueue) -> None:
+        run_id = uuid4()
+        await queue.enqueue(run_id)
+        await queue.enqueue(run_id)
+        held = await queue.claim(TTL, wait_s=0)
+        assert held is not None
+        assert await queue.claim(TTL, wait_s=0) is None
+        assert await queue.complete(held) is True
+        assert await queue.claim(TTL, wait_s=0) is None
+        assert await queue.recover() == []

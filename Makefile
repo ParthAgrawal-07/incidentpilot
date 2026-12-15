@@ -36,6 +36,8 @@ arch: ## Enforce hexagonal import boundaries
 
 # ---------- tests (docs/testing.md explains every level) ----------
 PYTEST := uv run pytest
+# Adapters that only real Postgres or Redis can exercise: gated by test-integration instead.
+NEEDS_SERVICES := */adapters/postgres/*,*/adapters/redis_queue.py
 REPORTS := reports
 
 test: ## Every fast offline test (unit, black-box, white-box, property) + coverage gates
@@ -43,7 +45,7 @@ test: ## Every fast offline test (unit, black-box, white-box, property) + covera
 		--junitxml=$(REPORTS)/junit-unit.xml
 	uv run coverage report --include='src/incidentpilot/domain/*' --fail-under=90 > /dev/null \
 		|| { echo "domain branch coverage is below 90%"; exit 1; }
-	uv run coverage report --fail-under=85 > /dev/null \
+	uv run coverage report --omit='$(NEEDS_SERVICES)' --fail-under=85 > /dev/null \
 		|| { echo "package branch coverage is below 85%"; exit 1; }
 
 test-unit: ## Unit tests only (one module at a time, fakes for everything else)
@@ -62,7 +64,10 @@ coverage: test ## White-box coverage report: open reports/coverage-html/index.ht
 	@echo "HTML report: $(REPORTS)/coverage-html/index.html"
 
 test-integration: ## Integration tests: real Postgres, Redis and processes (needs Docker)
-	$(PYTEST) -m integration --junitxml=$(REPORTS)/junit-integration.xml
+	$(PYTEST) -m integration --cov --cov-report=term-missing \
+		--junitxml=$(REPORTS)/junit-integration.xml
+	uv run coverage report --include='$(NEEDS_SERVICES)' --fail-under=90 > /dev/null \
+		|| { echo "Postgres and Redis adapter branch coverage is below 90%"; exit 1; }
 
 test-system: ## System tests against the running stack (run `make up` first)
 	$(PYTEST) -m system --junitxml=$(REPORTS)/junit-system.xml
