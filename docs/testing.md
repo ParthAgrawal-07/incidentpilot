@@ -99,9 +99,27 @@ Hypothesis generates inputs and shrinks any failure to the smallest example. Pro
 `mutation` (25, fast). Pick one with `HYPOTHESIS_PROFILE=ci`.
 
 ## Integration tests
-Real dependencies in Docker via Testcontainers (Postgres and Redis arrive with IP-8), plus
-real uvicorn processes talking HTTP (`tests/demo/test_integration.py`). Marked
-`integration`; they need Docker locally and run on every PR in the `integration tests` job.
+Real dependencies in Docker via Testcontainers, plus real uvicorn processes talking HTTP
+(`tests/demo/test_integration.py`). Marked `integration`; they need Docker locally (without
+it they are skipped) and run on every PR in the `integration tests` job.
+
+`tests/integration/conftest.py` starts one Postgres 16 and one Redis 7 container per session;
+each test gets a freshly migrated database and an empty Redis.
+
+| File | Checks |
+| --- | --- |
+| `test_postgres_state_store.py` | the StateStore contract on Postgres, migrations up and down, migrations match `tables.py`, the Alembic CLI path |
+| `test_redis_run_queue.py` | the RunQueue contract on Redis, key layout, 8 concurrent claimers never share a run, recovery never steals a run being claimed |
+| `test_worker_recovery.py` | a worker process killed with SIGKILL mid-step: a new worker resumes and finished steps are not run again; two workers share 12 runs with none run twice |
+
+**Contract tests.** `tests/support/contracts.py` holds the tests every `StateStore` and
+`RunQueue` must pass. `tests/unit/test_memory_adapters_contract.py` runs them on the in-memory
+adapters and the integration tests run the same tests on Postgres and Redis, so the fakes the
+unit tests rely on behave like the real thing.
+
+**Coverage.** The Postgres and Redis adapters can only be exercised against real services, so
+the unit-test gate leaves them out and `make test-integration` gates them at 90% branch
+coverage.
 
 ## System tests
 `tests/system` runs against the stack from `make up` and checks requirements that cross

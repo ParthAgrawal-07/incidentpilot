@@ -29,13 +29,28 @@ curl -X POST localhost:8082/inject-fault -H 'content-type: application/json' \
 make down
 ```
 
+## Running workers (IP-8)
+
+Runs are checkpointed in Postgres and queued in Redis, so a worker that dies mid-run is
+replaced by another that resumes from the last finished step. Set the two URLs in your
+git-ignored `.env` (or the environment):
+
+```
+INCIDENTPILOT_DATABASE_URL=postgresql://user:password@localhost:5432/incidentpilot
+INCIDENTPILOT_REDIS_URL=redis://localhost:6379/0
+```
+
+`bootstrap.worker_runtime(handlers)` applies migrations and returns a ready `Worker`. To
+migrate by hand: `uv run alembic upgrade head`. Design: [ADR-0010](docs/adr/0010-checkpoints-and-run-queue.md),
+diagrams: [persistence.md](docs/architecture/persistence.md).
+
 ## Layout (hexagonal / ports and adapters)
 
 ```
 src/incidentpilot/
   domain/          pure business rules and Pydantic models; imports nothing outward
     ports/         Protocols the domain needs (Clock, StateStore, EventSink, ...)
-  orchestrator/    DAG scheduler: concurrency, timeouts, retries, budgets, events
+  orchestrator/    DAG scheduler and workers: concurrency, retries, budgets, resume after a crash
   adapters/        implementations of ports (in-memory, Postgres, Groq, HTTP, ...)
   agents/          investigation agents; use the world only through ports
   api/             FastAPI driving adapter
@@ -55,7 +70,7 @@ the domain depend on an adapter fails CI.
 | Types | mypy --strict | pre-commit, CI |
 | Architecture boundaries | import-linter | CI |
 | Unit, black-box, white-box and property tests | pytest, Hypothesis; branch coverage: domain 90%, package 85% | CI, every PR |
-| Integration tests | Testcontainers, real processes | CI, every PR |
+| Integration tests | Testcontainers (Postgres, Redis), real processes; Postgres and Redis adapters at 90% branch coverage | CI, every PR |
 | System and GUI tests | httpx and Playwright against the whole stack | CI, every PR |
 | Load and stress tests | Locust | weekly, by hand, perf-related PRs |
 | Mutation tests | mutmut, score at least 80% | weekly, by hand, PRs touching the core |
@@ -70,7 +85,7 @@ CI (`.github/workflows/ci.yml`) runs `make check` on every pull request and on p
 - [CONTRIBUTING.md](CONTRIBUTING.md): branch, commit, PR and merge flow
 - [Requirements](docs/requirements.md): numbered functional and non-functional requirements
 - [Testing](docs/testing.md): every test level and technique, and how to run each one
-- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling, ADR-0004 demo faults, ADR-0005 observability, ADR-0006 benchmark, ADR-0007 testing strategy, ADR-0008 run and budget model, ADR-0009 DAG scheduler
+- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling, ADR-0004 demo faults, ADR-0005 observability, ADR-0006 benchmark, ADR-0007 testing strategy, ADR-0008 run and budget model, ADR-0009 DAG scheduler, ADR-0010 checkpoints and run queue
 - [UML diagrams](docs/architecture/README.md): context, components, class, state, sequence
 - [Demo system](demo/README.md): the four services IncidentPilot diagnoses, and how to break them
 - [Observability](observability/README.md): Prometheus, Loki, Alertmanager and Grafana for the demo
