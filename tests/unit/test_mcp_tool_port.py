@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
+import io
+import sys
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
+import mcp.client.stdio
 import pytest
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -219,3 +223,21 @@ async def test_repo_server_as_a_child_process(tmp_path: Path) -> None:
         diff = await port.call("show_diff", {"commit": demo.shas["fee"]})
     assert diff.source == "git"
     assert diff.items[0].data["path"] == "demo/services/payments.py"
+
+
+async def test_stdio_child_starts_when_stderr_is_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test runners and hosts can swap sys.stderr for a stream they later close.
+
+    The MCP SDK binds its default child stderr when it is imported, so close that one too:
+    this is what happens under mutmut.
+    """
+    closed = io.StringIO()
+    closed.close()
+    monkeypatch.setattr(sys, "stderr", closed)
+    monkeypatch.setattr(inspect.unwrap(mcp.client.stdio.stdio_client), "__defaults__", (closed,))
+    target = stdio_server(
+        "incidentpilot.mcp_servers.observability",
+        {"INCIDENTPILOT_OBS_TIMEOUT_S": "2"},
+    )
+    async with McpToolPort.connect([target]) as port:
+        assert len(await port.list_tools()) == 3

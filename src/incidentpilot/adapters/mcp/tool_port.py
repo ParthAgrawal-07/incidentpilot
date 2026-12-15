@@ -11,10 +11,10 @@ import os
 import sys
 from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
-from typing import Any
+from typing import Any, TextIO
 
 from mcp import Client
-from mcp.client.stdio import StdioServerParameters
+from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.server.mcpserver import MCPServer
 from mcp_types import CallToolResult, TextContent
 from pydantic import JsonValue, ValidationError
@@ -43,6 +43,24 @@ def stdio_server(module: str, env: Mapping[str, str] | None = None) -> StdioServ
     return StdioServerParameters(
         command=sys.executable, args=["-m", module], env={**os.environ, **(env or {})}
     )
+
+
+def _usable(stream: TextIO | None) -> TextIO | None:
+    """The stream if it is open and backed by a file descriptor, else None."""
+    if stream is None or stream.closed:
+        return None
+    try:
+        stream.fileno()
+    except (OSError, ValueError):
+        return None
+    return stream
+
+
+def _child_errlog(stack: AsyncExitStack) -> TextIO:
+    """Where a child server's stderr goes: our stderr as it is now, else the original one,
+    else nowhere. Hosts and test runners can swap sys.stderr for a stream they close."""
+    usable = _usable(sys.stderr) or _usable(sys.__stderr__)
+    return usable or stack.enter_context(open(os.devnull, "w", encoding="utf-8"))
 
 
 def _error_text(result: CallToolResult) -> str:
@@ -101,8 +119,13 @@ class McpToolPort:
                 routes: dict[str, Client] = {}
                 specs: list[ToolSpec] = []
                 for target in targets:
+                    server = (
+                        stdio_client(target, errlog=_child_errlog(stack))
+                        if isinstance(target, StdioServerParameters)
+                        else target
+                    )
                     client = await stack.enter_async_context(
-                        Client(target, read_timeout_seconds=timeout_s)
+                        Client(server, read_timeout_seconds=timeout_s)
                     )
                     listed = await client.list_tools()
                     for tool in listed.tools:
