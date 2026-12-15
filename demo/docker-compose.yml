@@ -1,6 +1,5 @@
 # Demo system: 4 services that IncidentPilot will diagnose.
-# Run from the repo root:  docker compose -f demo/docker-compose.yml up --build
-name: incidentpilot-demo
+# Usually started with everything else from the repo root: `make up` (docker compose up).
 
 x-service: &service
   build:
