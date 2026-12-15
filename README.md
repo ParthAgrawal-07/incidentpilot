@@ -17,6 +17,18 @@ make check          # ruff, mypy --strict, import boundaries, pytest + coverage 
 
 Run `make help` for every target.
 
+## Run the demo
+
+Needs Docker with Compose v2.
+
+```bash
+make up          # demo services + Prometheus, Loki, Alertmanager, Grafana (http://localhost:3000)
+make demo-load   # steady traffic
+curl -X POST localhost:8082/inject-fault -H 'content-type: application/json' \
+  -d '{"type":"error_rate","params":{"rate":0.3}}'
+make down
+```
+
 ## Layout (hexagonal / ports and adapters)
 
 ```
@@ -51,7 +63,8 @@ CI (`.github/workflows/ci.yml`) runs `make check` on every pull request and on p
 - [CLAUDE.md](CLAUDE.md): the rules every change follows
 - [CONTRIBUTING.md](CONTRIBUTING.md): branch, commit, PR and merge flow
 - [Requirements](docs/requirements.md): numbered functional and non-functional requirements
-- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling, ADR-0004 demo faults
+- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling, ADR-0004 demo faults, ADR-0005 observability
 - [UML diagrams](docs/architecture/README.md): context, components, class, state, sequence
 - [Demo system](demo/README.md): the four services IncidentPilot diagnoses, and how to break them
+- [Observability](observability/README.md): Prometheus, Loki, Alertmanager and Grafana for the demo
 - [Standup log](docs/standup.md)
