@@ -24,7 +24,8 @@ Read this before any story. Every story prompt says "follow CLAUDE.md".
 - Unit tests use FakeLLM and in-memory adapters; they never call Groq or the network.
 - Rules stated in `docs/requirements.md` also get black-box tests (`tests/blackbox`);
   branch-heavy code gets white-box tests (`tests/whitebox`); invariants get Hypothesis tests.
-- Integration tests use Testcontainers and are marked `@pytest.mark.integration`.
+- Integration tests use Testcontainers and are marked `@pytest.mark.integration`. A new
+  StateStore or RunQueue adapter must pass the shared contracts in `tests/support/contracts.py`.
 - System, GUI, load and stress tests run against the `make up` stack.
 - Live LLM tests are marked `@pytest.mark.live` and only run in the nightly workflow.
 - Branch coverage: `src/incidentpilot/domain` at least 90%, the package at least 85%
