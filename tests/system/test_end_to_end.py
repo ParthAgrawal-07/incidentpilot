@@ -85,3 +85,15 @@ def test_alertmanager_routes_to_the_alert_sink(stack: StackUrls, http: httpx.Cli
     assert "receiver: incidentpilot" in config
     assert "webhook_configs" in config
     assert http.get(f"{stack.alert_sink}/health").json()["status"] == "ok"
+
+
+def test_alert_sink_accepts_and_keeps_a_webhook(stack: StackUrls, http: httpx.Client) -> None:
+    payload = {
+        "receiver": "incidentpilot",
+        "status": "firing",
+        "alerts": [{"labels": {"alertname": "SystemTest"}}],
+    }
+    response = http.post(f"{stack.alert_sink}/alerts", json=payload)
+    assert response.status_code == 202, response.text
+    kept = http.get(f"{stack.alert_sink}/alerts").json()
+    assert any(entry["payload"] == payload for entry in kept)

@@ -11,7 +11,8 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-install-project --only-group demo --no-default-groups
 
 COPY demo ./demo
-RUN useradd --uid 10001 --no-create-home demo
+# /data is where the alert sink keeps its log; a named volume copies this owner on first use.
+RUN useradd --uid 10001 --no-create-home demo && mkdir -p /data && chown demo:demo /data
 USER demo
 
 ARG SERVICE
