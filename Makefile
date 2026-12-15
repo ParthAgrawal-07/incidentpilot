@@ -4,7 +4,7 @@ SRC := src tests demo tools benchmark
 
 .PHONY: help install lint format typecheck arch test test-integration check docs-check \
 	test-unit test-blackbox test-whitebox test-property coverage test-system gui-install \
-	test-gui test-load test-stress test-mutation test-stack \
+	test-gui test-load test-stress test-mutation test-stack test-live \
 	up down demo-up demo-down demo-load demo-smoke dashboards obs-check obs-smoke \
 	bench-list bench-one bench-all clean
 COMPOSE := docker compose -f demo/docker-compose.yml
@@ -84,6 +84,9 @@ test-load: ## Load test: 20 shoppers for 60 s must meet p95 and error budget (st
 
 test-stress: ## Stress test: ramp past capacity, report the breaking point, check recovery
 	uv run --group perf pytest -m stress --junitxml=$(REPORTS)/junit-stress.xml
+
+test-live: ## Live LLM tests against the real Groq API (needs GROQ_API_KEY in .env; costs cents)
+	$(PYTEST) -m live --junitxml=$(REPORTS)/junit-live.xml -rs
 
 test-mutation: ## Mutation testing of the core with mutmut; fails under the score gate
 	uv run python tools/clean_mutants.py
