@@ -1,0 +1,85 @@
+name: Benchmark scenarios
+
+# Runs fault scenarios from benchmark/faults.yaml against the real stack and uploads the
+# recorded alerts. Each scenario is its own job (about 6 minutes), so this only runs when the
+# benchmark, the demo or the alert rules change, or by hand.
+on:
+  pull_request:
+    paths:
+      - benchmark/**
+      - demo/**
+      - observability/prometheus/**
+      - observability/alertmanager/**
+      - .github/workflows/benchmark.yml
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: Scenario id, or "all"
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scenarios:
+    name: list scenarios
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ids: ${{ steps.ids.outputs.ids }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Scenario ids as JSON
+        id: ids
+        env:
+          WANTED: ${{ inputs.scenario || 'all' }}
+        run: |
+          uv run --locked python - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          from benchmark.catalog import load_catalog
+          catalog = load_catalog()
+          wanted = os.environ["WANTED"]
+          ids = [s.id for s in catalog.scenarios] if wanted == "all" else [catalog.get(wanted).id]
+          print("ids=" + json.dumps(ids))
+          PY
+
+  run:
+    name: ${{ matrix.scenario }}
+    needs: scenarios
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: ${{ fromJSON(needs.scenarios.outputs.ids) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Start the whole stack
+        run: make up
+      - name: Run scenario
+        run: make bench-one SCENARIO=${{ matrix.scenario }}
+      - name: Upload result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-${{ matrix.scenario }}
+          path: benchmark/results/
+          if-no-files-found: warn
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail=150
+      - name: Stop
+        if: always()
+        run: make down
