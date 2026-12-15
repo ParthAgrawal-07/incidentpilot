@@ -72,6 +72,15 @@ async def test_a_failure_that_spent_nothing_charges_nothing() -> None:
         await BudgetedLLMClient(fake(LLMUnavailableError("down")), budget).complete(plan_request())
 
 
+async def test_a_free_model_still_charges_its_tokens() -> None:
+    budget = tracker()
+    llm = FakeLLM({LLMTask.PLAN: [GOOD_PLAN]}, usage=TokenUsage(prompt_tokens=30))
+
+    await BudgetedLLMClient(llm, budget).complete(plan_request())
+
+    assert budget.usage() == Usage(tokens=30)
+
+
 async def test_max_tokens_is_lowered_to_what_is_left() -> None:
     llm = fake(GOOD_PLAN, usage=TokenUsage())
     budget = tracker(Budget(max_tokens=1000), Usage(tokens=880))
@@ -107,6 +116,7 @@ async def test_no_call_is_made_once_the_tokens_are_gone() -> None:
         await BudgetedLLMClient(llm, budget).complete(plan_request())
 
     assert caught.value.limit is BudgetLimit.TOKENS
+    assert caught.value.usage == Usage(tokens=1000)
     assert llm.requests == []
 
 
