@@ -1,4 +1,7 @@
-"""Run the four demo services in one process, wired over in-memory ASGI transports."""
+"""Pytest plugin: the four demo services in one process, wired over in-memory ASGI transports.
+
+Loaded from tests/conftest.py so unit, black-box and white-box tests can all use `demo`.
+"""
 
 from __future__ import annotations
 

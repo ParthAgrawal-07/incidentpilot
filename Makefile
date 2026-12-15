@@ -3,6 +3,8 @@
 SRC := src tests demo tools benchmark
 
 .PHONY: help install lint format typecheck arch test test-integration check docs-check \
+	test-unit test-blackbox test-whitebox test-property coverage test-system gui-install \
+	test-gui test-load test-stress test-mutation test-stack \
 	up down demo-up demo-down demo-load demo-smoke dashboards obs-check obs-smoke \
 	bench-list bench-one bench-all clean
 COMPOSE := docker compose -f demo/docker-compose.yml
@@ -14,8 +16,8 @@ AMTOOL := docker run --rm -v $(CURDIR)/observability/alertmanager:/a \
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
 
-install: ## Install dependencies from uv.lock and the git hooks
-	uv sync --locked
+install: ## Install every dependency group from uv.lock and the git hooks
+	uv sync --locked --all-groups
 	uv run pre-commit install
 
 lint: ## Ruff lint and format check
@@ -32,12 +34,60 @@ typecheck: ## mypy --strict
 arch: ## Enforce hexagonal import boundaries
 	uv run lint-imports
 
-test: ## Unit tests with domain coverage gate (>= 85%)
-	uv run pytest --cov=incidentpilot --cov-report=term-missing
-	uv run coverage report --include='src/incidentpilot/domain/*' --fail-under=85
+# ---------- tests (docs/testing.md explains every level) ----------
+PYTEST := uv run pytest
+REPORTS := reports
 
-test-integration: ## Integration tests (real processes; later stories add Docker)
-	uv run pytest -m integration
+test: ## Every fast offline test (unit, black-box, white-box, property) + coverage gates
+	$(PYTEST) --cov=incidentpilot --cov-report=term-missing --cov-report=xml --cov-report=html \
+		--junitxml=$(REPORTS)/junit-unit.xml
+	uv run coverage report --include='src/incidentpilot/domain/*' --fail-under=90 > /dev/null \
+		|| { echo "domain branch coverage is below 90%"; exit 1; }
+	uv run coverage report --fail-under=85 > /dev/null \
+		|| { echo "package branch coverage is below 85%"; exit 1; }
+
+test-unit: ## Unit tests only (one module at a time, fakes for everything else)
+	$(PYTEST) -m unit
+
+test-blackbox: ## Black-box tests: written from requirements (partitions, boundaries, tables)
+	$(PYTEST) -m blackbox
+
+test-whitebox: ## White-box tests: written from code structure; branch coverage report
+	$(PYTEST) -m whitebox --cov=incidentpilot --cov-branch --cov-report=term-missing
+
+test-property: ## Property-based tests (Hypothesis), deeper "ci" profile
+	HYPOTHESIS_PROFILE=ci $(PYTEST) -m property
+
+coverage: test ## White-box coverage report: open reports/coverage-html/index.html
+	@echo "HTML report: $(REPORTS)/coverage-html/index.html"
+
+test-integration: ## Integration tests: real Postgres, Redis and processes (needs Docker)
+	$(PYTEST) -m integration --junitxml=$(REPORTS)/junit-integration.xml
+
+test-system: ## System tests against the running stack (run `make up` first)
+	$(PYTEST) -m system --junitxml=$(REPORTS)/junit-system.xml
+
+gui-install: ## Download Chromium for the GUI tests (once per machine)
+	uv run --group gui playwright install --with-deps chromium
+
+test-gui: ## GUI tests: Playwright drives Grafana, Prometheus and Alertmanager (stack running)
+	uv run --group gui pytest -m gui --tracing retain-on-failure \
+		--screenshot only-on-failure --output test-results --junitxml=$(REPORTS)/junit-gui.xml
+
+test-load: ## Load test: 20 shoppers for 60 s must meet p95 and error budget (stack running)
+	uv run --group perf pytest -m load --junitxml=$(REPORTS)/junit-load.xml
+
+test-stress: ## Stress test: ramp past capacity, report the breaking point, check recovery
+	uv run --group perf pytest -m stress --junitxml=$(REPORTS)/junit-stress.xml
+
+test-mutation: ## Mutation testing of the core with mutmut; fails under the score gate
+	uv run python tools/clean_mutants.py
+	HYPOTHESIS_PROFILE=mutation uv run --group mutation mutmut run --max-children $${JOBS:-4}
+	uv run --group mutation mutmut export-cicd-stats
+	uv run python tools/mutation_score.py mutants/mutmut-cicd-stats.json --min $${MIN_SCORE:-80}
+
+test-stack: up ## Start the stack, run system, GUI, load and stress tests, then stop it
+	$(MAKE) test-system test-gui test-load test-stress; status=$$?; $(MAKE) down; exit $$status
 
 check: lint typecheck arch test ## Everything CI runs
 

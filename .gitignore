@@ -227,3 +227,8 @@ node_modules/
 
 # Benchmark run output
 benchmark/results/
+
+# Test framework outputs (docs/testing.md)
+reports/
+mutants/
+test-results/

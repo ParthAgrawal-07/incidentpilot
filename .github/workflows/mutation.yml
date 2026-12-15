@@ -1,0 +1,57 @@
+name: Mutation testing
+
+# mutmut changes the core code one small edit at a time and checks that some test fails.
+# Runs weekly, by hand, and when the core or its tests change.
+on:
+  schedule:
+    - cron: "0 22 * * 0" # Mondays 03:30 IST
+  workflow_dispatch:
+    inputs:
+      min_score:
+        description: Minimum mutation score in percent
+        default: "80"
+  pull_request:
+    paths:
+      - src/incidentpilot/domain/**
+      - src/incidentpilot/orchestrator/**
+      - tests/unit/**
+      - tests/blackbox/**
+      - tests/whitebox/**
+      - tools/mutation_score.py
+      - .github/workflows/mutation.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutation:
+    name: mutmut on the core
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv python install 3.12
+      - run: uv sync --locked --group mutation
+      - name: Run mutmut and apply the score gate
+        run: make test-mutation
+        env:
+          MIN_SCORE: ${{ inputs.min_score || '80' }}
+          JOBS: "4"
+      - name: List surviving mutants
+        if: always()
+        run: uv run --group mutation mutmut results || true
+      - name: Mutation stats
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-stats
+          path: mutants/mutmut-cicd-stats.json
+          if-no-files-found: ignore
+          retention-days: 30

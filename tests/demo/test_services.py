@@ -2,7 +2,7 @@ import pytest
 
 from demo.common.faults import FaultType
 from demo.services.payments import InvalidConfigError, fee_for
-from tests.demo.conftest import Demo
+from tests.support.demo_fixtures import Demo
 
 
 def _inject(demo: Demo, service: str, fault: FaultType, **params: float | str) -> None:

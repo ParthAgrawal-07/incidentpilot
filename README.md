@@ -40,7 +40,7 @@ src/incidentpilot/
   api/             FastAPI driving adapter
   bootstrap.py     composition root: the only place adapters are wired to ports
   config.py        settings from environment variables only
-tests/unit/        fast tests with fakes; no network, no LLM
+tests/             unit, black-box, white-box, integration, system, GUI, perf (docs/testing.md)
 ```
 
 `make arch` runs [import-linter](https://import-linter.readthedocs.io/) so a change that makes
@@ -53,17 +53,23 @@ the domain depend on an adapter fails CI.
 | Lint and format | ruff | pre-commit, CI |
 | Types | mypy --strict | pre-commit, CI |
 | Architecture boundaries | import-linter | CI |
-| Tests | pytest, domain coverage at or above 85% | CI |
+| Unit, black-box, white-box and property tests | pytest, Hypothesis; branch coverage: domain 90%, package 85% | CI, every PR |
+| Integration tests | Testcontainers, real processes | CI, every PR |
+| System and GUI tests | httpx and Playwright against the whole stack | CI, every PR |
+| Load and stress tests | Locust | weekly, by hand, perf-related PRs |
+| Mutation tests | mutmut, score at least 80% | weekly, by hand, PRs touching the core |
 | Secrets | `.env` git-ignored, pre-commit blocks `.env` and private keys | pre-commit |
 
 CI (`.github/workflows/ci.yml`) runs `make check` on every pull request and on pushes to `main`.
+[docs/testing.md](docs/testing.md) explains every kind of test and the command that runs it.
 
 ## Documentation
 
 - [CLAUDE.md](CLAUDE.md): the rules every change follows
 - [CONTRIBUTING.md](CONTRIBUTING.md): branch, commit, PR and merge flow
 - [Requirements](docs/requirements.md): numbered functional and non-functional requirements
-- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling, ADR-0004 demo faults, ADR-0005 observability, ADR-0006 benchmark
+- [Testing](docs/testing.md): every test level and technique, and how to run each one
+- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling, ADR-0004 demo faults, ADR-0005 observability, ADR-0006 benchmark, ADR-0007 testing strategy
 - [UML diagrams](docs/architecture/README.md): context, components, class, state, sequence
 - [Demo system](demo/README.md): the four services IncidentPilot diagnoses, and how to break them
 - [Observability](observability/README.md): Prometheus, Loki, Alertmanager and Grafana for the demo
