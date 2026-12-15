@@ -11,7 +11,7 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-install-project --only-group demo --no-default-groups
 
 COPY demo ./demo
-RUN useradd --system --uid 10001 demo
+RUN useradd --uid 10001 --no-create-home demo
 USER demo
 
 ARG SERVICE

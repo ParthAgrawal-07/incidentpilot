@@ -23,5 +23,5 @@ code=$(status "$GATEWAY/checkout")
 echo "checkout after clear: $code"
 [ "$code" = 200 ]
 
-curl -fsS "$PAYMENTS/metrics" | grep -q 'http_errors_total{method="POST",route="/charge"'
+curl -fsS "$PAYMENTS/metrics" | grep 'http_errors_total{method="POST",route="/charge"' >/dev/null
 echo "smoke test passed"
