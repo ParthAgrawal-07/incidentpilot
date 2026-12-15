@@ -19,6 +19,7 @@ on:
   pull_request:
     paths:
       - tests/perf/**
+      - src/incidentpilot/orchestrator/**
       - demo/**
       - compose.yaml
       - .github/workflows/perf.yml

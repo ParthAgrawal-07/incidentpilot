@@ -34,7 +34,8 @@ make down
 ```
 src/incidentpilot/
   domain/          pure business rules and Pydantic models; imports nothing outward
-    ports/         Protocols the domain needs (Clock, IncidentRepository, ...)
+    ports/         Protocols the domain needs (Clock, StateStore, EventSink, ...)
+  orchestrator/    DAG scheduler: concurrency, timeouts, retries, budgets, events
   adapters/        implementations of ports (in-memory, Postgres, Groq, HTTP, ...)
   agents/          investigation agents; use the world only through ports
   api/             FastAPI driving adapter
@@ -69,7 +70,7 @@ CI (`.github/workflows/ci.yml`) runs `make check` on every pull request and on p
 - [CONTRIBUTING.md](CONTRIBUTING.md): branch, commit, PR and merge flow
 - [Requirements](docs/requirements.md): numbered functional and non-functional requirements
 - [Testing](docs/testing.md): every test level and technique, and how to run each one
-- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling, ADR-0004 demo faults, ADR-0005 observability, ADR-0006 benchmark, ADR-0007 testing strategy, ADR-0008 run and budget model
+- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling, ADR-0004 demo faults, ADR-0005 observability, ADR-0006 benchmark, ADR-0007 testing strategy, ADR-0008 run and budget model, ADR-0009 DAG scheduler
 - [UML diagrams](docs/architecture/README.md): context, components, class, state, sequence
 - [Demo system](demo/README.md): the four services IncidentPilot diagnoses, and how to break them
 - [Observability](observability/README.md): Prometheus, Loki, Alertmanager and Grafana for the demo
