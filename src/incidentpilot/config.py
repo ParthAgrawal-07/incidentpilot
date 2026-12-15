@@ -29,3 +29,14 @@ class Settings(BaseSettings):
         validation_alias="GROQ_API_KEY",
         description="Groq API key. Lives only in the local .env, never in git.",
     )
+    database_url: SecretStr | None = Field(
+        default=None,
+        description="Postgres URL for run checkpoints (INCIDENTPILOT_DATABASE_URL).",
+    )
+    redis_url: SecretStr = Field(
+        default=SecretStr("redis://localhost:6379/0"),
+        description="Redis URL for the run queue (INCIDENTPILOT_REDIS_URL).",
+    )
+    lease_ttl_s: float = Field(
+        default=30.0, gt=0, description="How long a worker's claim on a run lasts unless renewed."
+    )
