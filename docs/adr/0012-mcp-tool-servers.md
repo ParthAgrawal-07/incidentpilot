@@ -21,7 +21,7 @@ process.
 ## Decision
 - **Two MCP servers, standing alone.** `incidentpilot.mcp_servers.observability` offers
   `query_metrics`, `search_logs` and `list_alerts` (IP-10). `incidentpilot.mcp_servers.repo_runbook`
-  will offer `recent_commits`, `show_diff`, `search_code` and `search_runbooks` (IP-11). Each
+  offers `recent_commits`, `show_diff`, `search_code` and `search_runbooks` (IP-11). Each
   runs as its own process (`python -m ...`), over stdio by default or Streamable HTTP with
   `--http PORT`. An import-linter contract keeps them free of the rest of the package, so they
   can be lifted out and used by any MCP client.
@@ -38,7 +38,16 @@ process.
   identifies the observation: a metric series by its query, labels, range and step; a log line
   by its stream labels, nanosecond timestamp and text; an alert by fingerprint and start time.
   Asking the same question twice gives the same ids, so a replayed run cites the same evidence.
-  IP-11 uses the commit sha, path plus line range, and runbook id plus section.
+  The repository server's ids are readable instead: `commit:<sha>`,
+  `code:<path>@<short sha>#L<a>-L<b>` for a diff hunk, `code:<path>#L<a>-L<b>` for code in the
+  working tree, and `runbook:<id>#<section>`.
+- **Git without a shell.** The repository server runs `git` as a child process with a fixed
+  argument list. A commit must match 7 to 40 hex characters and goes after
+  `--end-of-options`; dates are formatted by the server; paths come after `--`. Code search
+  reads files directly, stays inside `demo/` and does not follow links out of it.
+- **Runbook search behind an interface.** `RunbookSearch.search(query, limit)` is a keyword
+  search for now (words weighted by rarity, title, alert and category words counted three
+  times). IP-18 replaces it without changing the tool.
 - **Caps on every tool, from settings.** At most 20 series of 60 points, 100 log lines of 500
   characters, 50 alerts, and 24 hours per query (`INCIDENTPILOT_OBS_*` environment variables).
   A capped result sets `truncated` and keeps `total`. NaN and infinite samples become `null`.

@@ -100,9 +100,12 @@ Hypothesis generates inputs and shrinks any failure to the smallest example. Pro
 
 **MCP tool servers.** Unit tests drive each server through a real MCP client in the same
 process, against Prometheus, Loki and Alertmanager responses recorded from the demo stack
-(`tests/fixtures/observability`). `tests/contracts/observability_tools.json` pins every tool's
-argument and result schema; after an intended change, regenerate it with
-`UPDATE_CONTRACTS=1 uv run pytest tests/unit/test_observability_contract.py`.
+(`tests/fixtures/observability`), or a small git repository built with fixed dates
+(`tests/support/repo.py`). `tests/contracts/*_tools.json` pin every tool's argument and result
+schema; after an intended change, regenerate them with
+`UPDATE_CONTRACTS=1 uv run pytest tests/unit/test_observability_contract.py
+tests/unit/test_repo_runbook_contract.py`. A test passes shell metacharacters to every
+repository tool and checks that none of them runs.
 
 ## Integration tests
 Real dependencies in Docker via Testcontainers, plus real uvicorn processes talking HTTP

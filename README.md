@@ -60,9 +60,9 @@ calls (well under a cent) and is skipped when the key is missing. Design:
 [ADR-0011](docs/adr/0011-llm-port-and-groq-adapter.md), diagrams:
 [llm.md](docs/architecture/llm.md).
 
-## Tools for agents (IP-10)
+## Tools for agents (IP-10, IP-11)
 
-Agents read metrics, logs and alerts through MCP tool servers. The observability server offers
+Agents read metrics, logs, alerts, git history, code and runbooks through MCP tool servers. The observability server offers
 `query_metrics`, `search_logs` and `list_alerts`; every item it returns has a stable citation id
 (`metric:…`, `log:…`, `alert:…`) and every result is capped and says when it was. Run it on its
 own (it reads `INCIDENTPILOT_OBS_PROMETHEUS_URL`, `_LOKI_URL` and `_ALERTMANAGER_URL`):
@@ -71,6 +71,12 @@ own (it reads `INCIDENTPILOT_OBS_PROMETHEUS_URL`, `_LOKI_URL` and `_ALERTMANAGER
 make mcp-obs              # stdio, for an MCP client that starts it
 make mcp-obs PORT=8765    # Streamable HTTP on that port
 ```
+
+The repo/runbook server offers `recent_commits`, `show_diff`, `search_code` and
+`search_runbooks` over this checkout's `demo/` code and the runbooks in
+[runbooks/](runbooks/) (one per fault category). Its ids are `commit:<sha>`,
+`code:<path>#L<a>-L<b>` and `runbook:<id>#<section>`. Run it with `make mcp-repo` (set
+`INCIDENTPILOT_REPO_ROOT` to read another checkout).
 
 Design: [ADR-0012](docs/adr/0012-mcp-tool-servers.md), diagrams:
 [tools.md](docs/architecture/tools.md).
