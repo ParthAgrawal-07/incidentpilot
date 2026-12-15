@@ -1,0 +1,105 @@
+[project]
+name = "incidentpilot"
+version = "0.1.0"
+description = "Multi-agent incident responder: evidence-backed root cause and tested fix proposals"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+authors = [{ name = "Parth Agrawal" }]
+dependencies = [
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "pre-commit>=4.0",
+    "import-linter>=2.1",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/incidentpilot"]
+
+# ---------- ruff ----------
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F",   # pycodestyle, pyflakes
+    "I",             # isort
+    "B",             # bugbear
+    "UP",            # pyupgrade
+    "SIM",           # simplify
+    "N",             # naming
+    "S",             # bandit (security)
+    "C4",            # comprehensions
+    "PT",            # pytest style
+    "RUF",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]  # assert is how pytest works
+
+# ---------- mypy ----------
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+plugins = ["pydantic.mypy"]
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+# ---------- pytest ----------
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers -m 'not integration and not live'"
+markers = [
+    "integration: needs Docker or real services (Testcontainers); run with make test-integration",
+    "live: calls a real LLM API; nightly workflow only",
+]
+
+[tool.coverage.run]
+source = ["src/incidentpilot"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true
+
+# ---------- import-linter: hexagonal boundaries ----------
+[tool.importlinter]
+root_package = "incidentpilot"
+
+[[tool.importlinter.contracts]]
+name = "Domain depends on nothing outside itself"
+type = "forbidden"
+source_modules = ["incidentpilot.domain"]
+forbidden_modules = [
+    "incidentpilot.adapters",
+    "incidentpilot.api",
+    "incidentpilot.agents",
+    "incidentpilot.bootstrap",
+]
+
+[[tool.importlinter.contracts]]
+name = "Layers point inward (outer layers may import inner, never the reverse)"
+type = "layers"
+layers = [
+    "incidentpilot.bootstrap",
+    "incidentpilot.api | incidentpilot.adapters",
+    "incidentpilot.agents",
+    "incidentpilot.domain",
+]
