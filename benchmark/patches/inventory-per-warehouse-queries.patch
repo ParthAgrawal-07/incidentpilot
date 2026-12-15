@@ -1,0 +1,23 @@
+diff --git a/demo/services/inventory.py b/demo/services/inventory.py
+index 1198698..9d964b5 100644
+--- a/demo/services/inventory.py
++++ b/demo/services/inventory.py
+@@ -7,6 +7,7 @@ from fastapi import FastAPI
+ from demo.common.app import ServiceContext, create_app
+ 
+ STOCK = {"widget": 1000, "gadget": 250, "gizmo": 40}
++WAREHOUSES = [f"wh-{n}" for n in range(20)]
+ 
+ 
+ def build(ctx: ServiceContext | None = None) -> FastAPI:
+@@ -17,7 +18,9 @@ def build(ctx: ServiceContext | None = None) -> FastAPI:
+ 
+     @app.get("/stock/{item}")
+     async def stock(item: str) -> dict[str, object]:
+-        await ctx.query("select_stock")
++        # Check each warehouse so stock is always fresh.
++        for _warehouse in WAREHOUSES:
++            await ctx.query("select_stock_by_warehouse", base_ms=30)
+         available = STOCK.get(item, int(ctx.setting("default_stock")))
+         return {"item": item, "available": available}
+ 

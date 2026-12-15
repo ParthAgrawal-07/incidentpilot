@@ -1,8 +1,9 @@
 import random
 
 import pytest
-from demo.common.faults import FaultInjector, FaultSpec, FaultType
 from pydantic import ValidationError
+
+from demo.common.faults import FaultInjector, FaultSpec, FaultType
 
 
 class FakeClock:

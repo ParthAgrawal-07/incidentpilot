@@ -224,3 +224,6 @@ __marimo__/
 
 # Node (tools/mermaid-check)
 node_modules/
+
+# Benchmark run output
+benchmark/results/

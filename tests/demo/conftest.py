@@ -8,11 +8,12 @@ from dataclasses import dataclass
 
 import httpx
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
 from demo.common.app import ServiceContext
 from demo.common.faults import FaultInjector
 from demo.services import gateway, inventory, orders, payments
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 
 class HostRouter(httpx.AsyncBaseTransport):

@@ -1,7 +1,8 @@
 from pathlib import Path
 
-from demo.services.alert_sink import build
 from fastapi.testclient import TestClient
+
+from demo.services.alert_sink import build
 
 PAYLOAD = {
     "status": "firing",

@@ -1,0 +1,18 @@
+diff --git a/demo/services/payments.py b/demo/services/payments.py
+index 4defe77..daf521b 100644
+--- a/demo/services/payments.py
++++ b/demo/services/payments.py
+@@ -18,10 +18,10 @@ class InvalidConfigError(RuntimeError):
+ 
+ def fee_for(amount: float, fee_percent: str) -> float:
+     percent = float(fee_percent)
+-    if not 0 <= percent <= 10:
+-        msg = f"fee_percent must be between 0 and 10, got {fee_percent}"
++    if not 0 <= percent <= 1:  # fee is a fraction now
++        msg = f"fee_percent must be between 0 and 1, got {fee_percent}"
+         raise InvalidConfigError(msg)
+-    return round(amount * percent / 100, 2)
++    return round(amount * percent, 2)
+ 
+ 
+ def build(ctx: ServiceContext | None = None) -> FastAPI:
