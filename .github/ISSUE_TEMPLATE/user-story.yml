@@ -1,0 +1,38 @@
+name: User story
+description: One backlog story, sized in points and planned into a sprint.
+title: "IP-<n>: <title>"
+labels: ["story"]
+body:
+  - type: textarea
+    id: story
+    attributes:
+      label: User story
+      placeholder: As a <role>, I want <capability>, so that <benefit>.
+    validations:
+      required: true
+  - type: input
+    id: epic
+    attributes:
+      label: Epic
+    validations:
+      required: true
+  - type: dropdown
+    id: points
+    attributes:
+      label: Points
+      options: ["1", "2", "3", "5", "8", "13"]
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Each one testable.
+      value: |
+        - [ ]
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes, risks, dependencies

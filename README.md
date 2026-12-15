@@ -45,3 +45,12 @@ the domain depend on an adapter fails CI.
 | Secrets | `.env` git-ignored, pre-commit blocks `.env` and private keys | pre-commit |
 
 CI (`.github/workflows/ci.yml`) runs `make check` on every pull request and on pushes to `main`.
+
+## Documentation
+
+- [CLAUDE.md](CLAUDE.md): the rules every change follows
+- [CONTRIBUTING.md](CONTRIBUTING.md): branch, commit, PR and merge flow
+- [Requirements](docs/requirements.md): numbered functional and non-functional requirements
+- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling
+- [UML diagrams](docs/architecture/README.md): context, components, class, state, sequence
+- [Standup log](docs/standup.md)
