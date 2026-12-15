@@ -1,10 +1,14 @@
 # One entry point for every check. CI runs exactly `make check`.
 .DEFAULT_GOAL := help
-SRC := src tests demo
+SRC := src tests demo tools
 
 .PHONY: help install lint format typecheck arch test test-integration check docs-check \
-	demo-up demo-down demo-load demo-smoke clean
+	up down demo-up demo-down demo-load demo-smoke dashboards obs-check obs-smoke clean
 COMPOSE := docker compose -f demo/docker-compose.yml
+PROMTOOL := docker run --rm -v $(CURDIR)/observability/prometheus:/etc/prometheus:ro -w /etc/prometheus \
+	--entrypoint promtool prom/prometheus:v3.1.0
+AMTOOL := docker run --rm -v $(CURDIR)/observability/alertmanager:/a \
+	--entrypoint /bin/sh prom/alertmanager:v0.28.0 -c
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -40,7 +44,25 @@ docs-check: ## Parse every Mermaid UML diagram in docs/ (needs Node 20+)
 	cd tools/mermaid-check && npm ci --silent
 	node tools/mermaid-check/check.mjs $$(grep -rl '```mermaid' docs README.md)
 
-demo-up: ## Build and start the demo services (gateway on :8080)
+up: ## Start everything: demo services, observability, alert sink (Grafana on :3000)
+	docker compose up --build --detach --wait
+
+down: ## Stop everything started by `make up`
+	docker compose down
+
+dashboards: ## Regenerate Grafana dashboards from tools/gen_dashboards.py
+	uv run python tools/gen_dashboards.py
+
+obs-check: ## Validate Prometheus config, alert rule unit tests and Alertmanager config (Docker)
+	$(PROMTOOL) check config prometheus.yml
+	$(PROMTOOL) test rules tests/demo-alerts.test.yml
+	$(AMTOOL) 'sed "s|__ALERT_WEBHOOK_URL__|http://alert-sink:8000/alerts|" \
+		/a/alertmanager.yml.tmpl > /tmp/am.yml && amtool check-config /tmp/am.yml'
+
+obs-smoke: ## Check the running stack: scrapes, logs, an alert within 2 min, RAM under 6 GB
+	./scripts/obs_smoke.sh
+
+demo-up: ## Build and start only the demo services (gateway on :8080)
 	$(COMPOSE) up --build --detach --wait
 
 demo-down: ## Stop the demo
