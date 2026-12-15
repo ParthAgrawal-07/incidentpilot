@@ -1,0 +1,156 @@
+# Testing strategy and how to run every kind of test
+
+IncidentPilot is tested at four levels (unit, integration, system, GUI), with three design
+techniques across them (black-box, white-box, property-based), plus mutation testing to check
+the tests themselves and load and stress tests to check performance. The decision and the
+trade-offs are in [ADR-0007](adr/0007-testing-strategy.md).
+
+```mermaid
+flowchart TB
+    subgraph slow[Run on the whole stack: make up]
+        gui[GUI: Playwright drives Grafana,<br/>Prometheus, Alertmanager]
+        sys[System: HTTP across all containers,<br/>Prometheus, Loki, Alertmanager]
+        perf[Load and stress: Locust<br/>against the gateway]
+    end
+    integ[Integration: real Postgres, Redis and processes<br/>Testcontainers, needs Docker]
+    subgraph fast[Fast and offline: make test, every commit]
+        unit[Unit: one module, fakes for the rest]
+        bb[Black-box: from requirements]
+        wb[White-box: from code structure]
+        prop[Property-based: Hypothesis]
+    end
+    mut[Mutation: mutmut checks the fast tests catch bugs]
+
+    gui --> sys --> integ --> fast
+    perf --> sys
+    mut -. mutates code under .-> fast
+```
+
+## Quick reference
+
+| Kind | What it proves | Where | Run locally | In CI |
+| --- | --- | --- | --- | --- |
+| Unit | One module behaves, with fakes for everything else | `tests/unit`, `tests/demo`, `tests/benchmark`, `tests/observability` | `make test-unit` | every PR (`make check`) |
+| Black-box | The behaviour the requirements promise, chosen without reading the code | `tests/blackbox` | `make test-blackbox` | every PR (`make check`) |
+| White-box | Every branch and path of the code is exercised; coverage gates | `tests/whitebox` + coverage of all fast tests | `make test-whitebox`, `make coverage` | every PR (`make check`) |
+| Property-based | Rules hold for hundreds of generated inputs | `@pytest.mark.property` anywhere | `make test-property` | every PR, `ci` profile |
+| Integration | Our adapters work with real Postgres, Redis and real processes | `tests/integration`, `@pytest.mark.integration` | `make test-integration` | every PR |
+| System | The deployed stack works end to end across containers | `tests/system` | `make up && make test-system` | every PR (full-stack job) |
+| GUI | Dashboards and web UIs render, with live data and no errors | `tests/gui` | `make up && make gui-install && make test-gui` | every PR (full-stack job) |
+| Load | Expected traffic meets the latency and error budget | `tests/perf/test_load.py` | `make up && make test-load` | weekly, by hand, perf-related PRs |
+| Stress | Where the system breaks, and that it recovers afterwards | `tests/perf/test_stress.py` | `make up && make test-stress` | weekly, by hand, perf-related PRs |
+| Mutation | The tests fail when the code is wrong | `[tool.mutmut]` in `pyproject.toml` | `make test-mutation` | weekly, by hand, PRs touching the core |
+| Live LLM | Real model calls work (added with IP-9) | `tests/live` | `make test-live` | nightly, only with a key |
+
+`make test-stack` starts the stack, runs system, GUI, load and stress tests, and stops it.
+
+## How tests are selected
+
+`tests/conftest.py` marks every test with its level from the folder it is in, so `pytest -m
+<marker>` selects one kind. A test can carry an explicit level marker instead (for example
+`@pytest.mark.integration` in `tests/demo`). A plain `pytest` (and `make test`) runs only the
+fast offline tests; every slower level is opt-in.
+
+| Marker | Meaning |
+| --- | --- |
+| `unit` | fast, isolated, fakes only (default level) |
+| `blackbox` | designed from the specification only |
+| `whitebox` | designed from the code's structure |
+| `property` | Hypothesis property-based test |
+| `integration` | needs Docker or real services |
+| `system` | needs the whole stack (`make up`) |
+| `gui` | Playwright browser test, needs the stack |
+| `load`, `stress` | Locust performance tests, need the stack |
+| `live` | calls the real Groq API; skipped without `GROQ_API_KEY` |
+
+## Unit tests
+One module at a time; every port is replaced by an in-memory adapter or a fake (`FixedClock`,
+`InMemoryIncidentRepository`, later `FakeLLM`). No network, no LLM, no sleeping: time and
+randomness are injected. Async code is tested with `pytest-asyncio` (`asyncio_mode = "auto"`).
+
+## Black-box tests
+Written from `docs/requirements.md` and the API contracts, never from the implementation.
+Each file names the technique it uses:
+- **Equivalence partitioning:** one test per class of input (valid alert, empty name, unknown
+  severity, unknown field).
+- **Boundary-value analysis:** values on and either side of every limit (`qty` 0, 1, 100, 101;
+  fault duration 0, 0.001, 3600, 3600.001).
+- **Decision tables:** combinations of conditions and the outcome each must give (which faults
+  make checkout fail).
+- **State-transition tables:** every pair of states, legal or not (FR-7 incident lifecycle;
+  IP-6 adds the run lifecycle).
+
+## White-box tests and coverage
+White-box tests are chosen by reading the code: each branch of `move_to`, each row of the
+transition table, every expiry path in the fault injector. Branch coverage is measured for
+all fast tests (`[tool.coverage.run] branch = true`):
+
+| Gate | Threshold | Enforced by |
+| --- | --- | --- |
+| `src/incidentpilot/domain` branch coverage | 90% | `make test` |
+| whole `incidentpilot` package branch coverage | 85% | `make test` |
+
+The HTML report is in `reports/coverage-html/index.html`; CI uploads it as the
+`unit-test-reports` artifact.
+
+## Property-based tests
+Hypothesis generates inputs and shrinks any failure to the smallest example. Profiles in
+`tests/conftest.py`: `dev` (100 examples, default), `ci` (300, derandomised, used in CI) and
+`mutation` (25, fast). Pick one with `HYPOTHESIS_PROFILE=ci`.
+
+## Integration tests
+Real dependencies in Docker via Testcontainers (Postgres and Redis arrive with IP-8), plus
+real uvicorn processes talking HTTP (`tests/demo/test_integration.py`). Marked
+`integration`; they need Docker locally and run on every PR in the `integration tests` job.
+
+## System tests
+`tests/system` runs against the stack from `make up` and checks requirements that cross
+process boundaries: a checkout through all four containers, trace-id propagation, Prometheus
+scraping every service, logs for one trace reaching Loki from every service, fault injection
+and recovery, and Alertmanager's route to IncidentPilot. Override any URL with an environment
+variable (`GATEWAY`, `PROM`, `LOKI`, `GRAFANA`, ...; see `tests/support/stack.py`).
+
+## GUI tests
+Playwright drives a real Chromium. Page objects in `tests/gui/pages.py` hide selectors from
+the tests. The tests check that each generated Grafana dashboard renders every panel with no
+error badge, that the request-rate panel shows live data, that Prometheus shows 4/4 demo
+targets up and that Alertmanager shows the IncidentPilot receiver. Failures keep a screenshot
+and a Playwright trace in `test-results/` (open with `uv run --group gui playwright show-trace`).
+Run `make gui-install` once to download Chromium.
+
+## Load and stress tests
+Locust simulates shoppers (`tests/perf/locustfile.py`): mostly checkouts, which cross all four
+services, plus health checks.
+- **Load:** 20 shoppers for 60 s. Passes when errors are at most 1%, p95 at most 500 ms and
+  throughput at least 10 requests/s. Tune with `LOAD_USERS`, `LOAD_DURATION`, `LOAD_P95_MS`,
+  `LOAD_MAX_FAILURE_RATIO`, `LOAD_MIN_RPS`.
+- **Stress:** a staircase of +25 shoppers every 20 s up to 200 (`stress_shape.py`). The first
+  step that breaks the objective (errors over 5% or p95 over 2 s) is the breaking point. The
+  test passes when normal traffic is within the objective, the stack recovers within 60 s, and
+  no container restarted. The table goes to `reports/perf/stress-summary.md` and the CI job
+  summary. On a 4-core laptop the demo broke at 150 shoppers (about 65 requests/s).
+- Locust's HTML report is in `reports/perf/*.html`. For an interactive run:
+  `uv run --group perf locust -f tests/perf/locustfile.py --host http://localhost:8080`.
+
+IP-7 adds an in-process stress test of the scheduler (thousands of steps).
+
+## Mutation testing
+mutmut makes small changes to `src/incidentpilot/domain` (and the orchestrator from IP-7):
+flips a comparison, replaces a constant, deletes a line. Each change is a mutant; the fast
+tests must fail on it ("killed"). Score = (killed + timeout) / mutants run, gate 80% (`MIN_SCORE`).
+Survivors point at missing tests:
+
+```bash
+make test-mutation
+uv run --group mutation mutmut results     # list survivors
+uv run --group mutation mutmut show <name> # see the diff of one
+```
+
+## Writing a new test: which kind?
+1. A rule in the domain: unit test, then a black-box table if a requirement states the rule,
+   and a property test if it must hold for all inputs.
+2. An adapter talking to Postgres, Redis or HTTP: integration test with Testcontainers.
+3. Behaviour a user or operator sees across services: system test.
+4. Something on a screen: GUI test with a page object.
+5. A claim about speed or capacity: load or stress test with an explicit threshold.
+Never weaken or skip a test to make CI pass (CLAUDE.md).
