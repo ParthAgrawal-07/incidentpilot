@@ -10,6 +10,7 @@ to later stories.
 | [Components](#2-components-hexagonal) | component | ports and adapters, dependency direction |
 | [Domain model](domain-model.md) | class | domain types and ports |
 | [Incident lifecycle](incident-lifecycle.md) | state machine | allowed status changes (checked by a test) |
+| [Run lifecycle](run-lifecycle.md) | state machine | run and step statuses (IP-6, checked by a test) |
 | [Diagnose an alert](sequence-diagnose-alert.md) | sequence | alert in to report out |
 | [Run a benchmark scenario](sequence-benchmark-run.md) | sequence, class | fault catalog, runner and its ports (IP-5) |
 | [Demo deployment](deployment-demo.md) | deployment | demo services (IP-3) and observability stack (IP-4) |
@@ -52,6 +53,7 @@ flowchart TB
         agents[agents: planner, specialists, critic<br/><i>planned</i>]
         subgraph domain[domain]
             models[models: Alert, Incident,<br/>IncidentStatus]
+            runs[run, graph, budget, findings:<br/>Run, TaskGraph, Budget, Finding]
             services[services: IncidentService]
             ports{{ports: Clock, IncidentRepository,<br/>LLMPort, ToolPort <i>planned</i>}}
         end
@@ -70,6 +72,7 @@ flowchart TB
     cli --> services
     agents --> ports
     agents --> models
+    agents --> runs
     services --> ports
     services --> models
     mem -. implements .-> ports

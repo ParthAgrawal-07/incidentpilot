@@ -1,0 +1,42 @@
+# Run lifecycle (UML state machine)
+
+A run is one execution of a task graph for an incident (IP-6). This diagram is executable
+documentation: `tests/unit/test_architecture_docs.py` reads the transitions below and fails if
+they differ from `Run.can_move_to`.
+
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING : run created
+    PENDING --> RUNNING : scheduler picks it up
+    RUNNING --> WAITING_APPROVAL : fix proposed, human must decide
+    RUNNING --> SUCCEEDED : every step succeeded
+    RUNNING --> FAILED : no step succeeded
+    RUNNING --> PARTIAL : some steps failed or budget ran out
+    WAITING_APPROVAL --> RUNNING : human approves, fix is tested
+    WAITING_APPROVAL --> SUCCEEDED : human accepts the report as is
+    WAITING_APPROVAL --> FAILED : human rejects
+    SUCCEEDED --> [*]
+    FAILED --> [*]
+    PARTIAL --> [*]
+```
+
+`Run.outcome()` picks the terminal status from the step results: SUCCEEDED when every step
+succeeded, FAILED when none did, PARTIAL otherwise. A failed or skipped agent degrades the
+report instead of blocking it (NFR-10). When a budget runs out the scheduler ends the run
+PARTIAL (or FAILED if nothing succeeded) and records the limit in `Run.reason`.
+
+Each step inside a run has its own, simpler status:
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> pending
+    pending --> running : dependencies succeeded
+    running --> running : retry after a failed attempt
+    running --> succeeded
+    running --> failed : attempts used up or timed out
+    pending --> skipped : a dependency failed or the budget ran out
+    succeeded --> [*]
+    failed --> [*]
+    skipped --> [*]
+```

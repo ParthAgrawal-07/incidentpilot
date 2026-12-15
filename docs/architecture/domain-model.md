@@ -1,7 +1,7 @@
 # Domain model (UML class diagram)
 
 Solid classes exist in `src/incidentpilot/domain`. Classes marked `planned` arrive with later
-stories (IP-6 onward) and may change.
+stories and may change.
 
 ```mermaid
 classDiagram
@@ -61,19 +61,12 @@ classDiagram
         +open_incident(alert) Incident
     }
 
-    class Evidence {
-        <<planned>>
-        +str source
-        +str content
-        +datetime observed_at
-    }
-
     class RootCauseReport {
         <<planned>>
         +str service
         +str category
         +float confidence
-        +list~Evidence~ citations
+        +list~Finding~ findings
     }
 
     Alert --> Severity
@@ -83,8 +76,159 @@ classDiagram
     IncidentService --> IncidentRepository
     IncidentService --> Clock
     IncidentService ..> Incident : creates
-    RootCauseReport o-- Evidence
+    RootCauseReport o-- Finding
     Incident ..> RootCauseReport : planned
+```
+
+Runs, task graphs and budgets (IP-6). A run executes a DAG of steps for one incident; every
+change returns a new `Run`, so any version can be checkpointed. See
+[run lifecycle](run-lifecycle.md) for the status machine.
+
+```mermaid
+classDiagram
+    direction LR
+
+    class Step {
+        <<frozen pydantic>>
+        +str id
+        +str action
+        +frozenset depends_on
+        +dict inputs
+        +float timeout_s
+        +int max_attempts
+    }
+
+    class TaskGraph {
+        <<frozen pydantic>>
+        +tuple~Step~ steps
+        +of(steps) TaskGraph
+        +topological_order() tuple
+        +ready(completed, started) tuple
+        +dependents(id) frozenset
+        +descendants(id) frozenset
+    }
+
+    class GraphError {
+        <<exception>>
+    }
+    class CycleError {
+        <<exception>>
+        +tuple cycle
+    }
+    class UnknownDependencyError {
+        <<exception>>
+    }
+    class DuplicateStepError {
+        <<exception>>
+    }
+
+    class RunStatus {
+        <<enumeration>>
+        PENDING
+        RUNNING
+        WAITING_APPROVAL
+        SUCCEEDED
+        FAILED
+        PARTIAL
+    }
+
+    class StepStatus {
+        <<enumeration>>
+        PENDING
+        RUNNING
+        SUCCEEDED
+        FAILED
+        SKIPPED
+    }
+
+    class StepState {
+        <<frozen pydantic>>
+        +StepStatus status
+        +int attempts
+        +str error
+        +dict output
+        +tuple~Finding~ findings
+    }
+
+    class Run {
+        <<frozen pydantic>>
+        +UUID id
+        +UUID incident_id
+        +TaskGraph graph
+        +Budget budget
+        +RunStatus status
+        +str reason
+        +Usage usage
+        +dict~str, StepState~ steps
+        +create(graph, created_at) Run
+        +move_to(target, reason) Run
+        +with_step(id, state) Run
+        +charge(usage) Run
+        +ready_steps() tuple
+        +idempotency_key(id) str
+        +outcome() RunStatus
+    }
+
+    class Budget {
+        <<frozen pydantic>>
+        +int max_tokens
+        +Decimal max_cost_usd
+        +int max_steps
+        +float max_wall_s
+        +exhausted_by(usage) BudgetLimit
+        +exceeded_by(usage) BudgetLimit
+    }
+
+    class Usage {
+        <<frozen pydantic>>
+        +int tokens
+        +Decimal cost_usd
+        +int steps
+        +float wall_s
+        +add(other) Usage
+    }
+
+    class BudgetLimit {
+        <<enumeration>>
+        TOKENS
+        COST
+        STEPS
+        WALL_TIME
+    }
+
+    class Finding {
+        <<frozen pydantic>>
+        +str step_id
+        +str claim
+        +str service
+        +RootCauseCategory category
+        +float confidence
+        +tuple~Evidence~ evidence
+    }
+
+    class Evidence {
+        <<frozen pydantic>>
+        +str source
+        +str query
+        +str summary
+        +datetime observed_at
+    }
+
+    TaskGraph *-- "1..*" Step
+    TaskGraph ..> GraphError : raises
+    GraphError <|-- CycleError
+    GraphError <|-- UnknownDependencyError
+    GraphError <|-- DuplicateStepError
+    Run *-- TaskGraph
+    Run *-- Budget
+    Run *-- Usage
+    Run --> RunStatus
+    Run *-- "1..*" StepState
+    StepState --> StepStatus
+    StepState o-- Finding
+    Finding *-- "1..*" Evidence
+    Budget ..> Usage : checks
+    Budget ..> BudgetLimit : reports
 ```
 
 Adapters that implement the ports today:
