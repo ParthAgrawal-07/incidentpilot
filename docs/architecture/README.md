@@ -11,7 +11,7 @@ to later stories.
 | [Domain model](domain-model.md) | class | domain types and ports |
 | [Incident lifecycle](incident-lifecycle.md) | state machine | allowed status changes (checked by a test) |
 | [Diagnose an alert](sequence-diagnose-alert.md) | sequence | alert in to report out |
-| Demo deployment (added in IP-3 and IP-4) | deployment | demo services and observability stack |
+| [Demo deployment](deployment-demo.md) | deployment | demo services (IP-3) and observability stack (IP-4) |
 
 ## 1. System context
 

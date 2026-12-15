@@ -19,6 +19,16 @@ dev = [
     "pre-commit>=4.0",
     "import-linter>=2.1",
 ]
+# Demo services: a test fixture for IncidentPilot, not part of the product package.
+demo = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "httpx>=0.28",
+    "prometheus-client>=0.21",
+]
+
+[tool.uv]
+default-groups = ["dev", "demo"]
 
 [build-system]
 requires = ["hatchling"]
@@ -31,7 +41,7 @@ packages = ["src/incidentpilot"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-src = ["src", "tests"]
+src = ["src", "tests", "demo"]
 
 [tool.ruff.lint]
 select = [
@@ -48,7 +58,8 @@ select = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]  # assert is how pytest works
+"tests/**" = ["S101", "S311"]  # pytest asserts; seeded randomness in tests
+"demo/**" = ["S311"]  # fault injection randomness, not cryptography
 
 # ---------- mypy ----------
 [tool.mypy]
@@ -65,6 +76,7 @@ warn_required_dynamic_aliases = true
 # ---------- pytest ----------
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "-ra --strict-markers -m 'not integration and not live'"
 markers = [
     "integration: needs Docker or real services (Testcontainers); run with make test-integration",
