@@ -1,0 +1,148 @@
+# Fault catalog with ground truth for scoring diagnoses (FR-8).
+#
+# Each scenario: how to break the demo, which alert must fire, and the labelled root cause.
+# Run one:   make bench-one SCENARIO=payments-error-rate      (stack must be up: make up)
+# Run all:   make bench-all
+#
+# Root-cause categories:
+#   code_change      a bad commit in a demo service (the Code agent must find the diff)
+#   config           a bad configuration value
+#   application      application errors without a code or config change in view
+#   resource         memory or CPU exhaustion
+#   database         slow or failing database queries
+#   network          timeouts or failures between services
+#   availability     a service is down
+version: 1
+scenarios:
+  - id: payments-bad-commit-fee-fraction
+    title: Bad commit changes the payments fee to a fraction
+    injection:
+      - kind: code_change
+        service: payments
+        patch: patches/payments-fee-fraction.patch
+        commit_message: "refactor(payments): store fee as a fraction"
+    expected_alert: { alertname: HighErrorRate, service: payments }
+    root_cause:
+      service: payments
+      category: code_change
+      explanation: >-
+        A commit changed fee_for() to accept only 0 to 1, but PAYMENTS_FEE_PERCENT is still 2.5,
+        so every charge raises InvalidConfigError and payments returns 500. Orders and the
+        gateway return 502 as a consequence.
+
+  - id: inventory-bad-commit-n-plus-one
+    title: Bad commit queries every warehouse on each stock check
+    injection:
+      - kind: code_change
+        service: inventory
+        patch: patches/inventory-per-warehouse-queries.patch
+        commit_message: "feat(inventory): check every warehouse for fresh stock"
+    expected_alert: { alertname: HighLatency, service: inventory }
+    root_cause:
+      service: inventory
+      category: code_change
+      explanation: >-
+        A commit replaced one stock query with a loop of 20 sequential 30 ms queries
+        (select_stock_by_warehouse), so each stock check takes about 600 ms. Orders and the
+        gateway slow down because they wait on inventory.
+
+  - id: payments-error-rate
+    title: Payments fails 30% of requests
+    injection:
+      - { kind: fault, service: payments, type: error_rate, params: { rate: 0.3 } }
+    expected_alert: { alertname: HighErrorRate, service: payments }
+    root_cause:
+      service: payments
+      category: application
+      explanation: >-
+        Payments returns 500 on about 30% of /charge calls with "unhandled error" logs.
+        Orders and the gateway show 502s only because payments failed.
+
+  - id: inventory-latency
+    title: Inventory responds 900 ms slower
+    injection:
+      - { kind: fault, service: inventory, type: latency, params: { ms: 900 } }
+    expected_alert: { alertname: HighLatency, service: inventory }
+    root_cause:
+      service: inventory
+      category: application
+      explanation: >-
+        Every inventory request is about 900 ms slower while its database queries stay fast,
+        so the delay is inside inventory's request handling, not the database. Upstream
+        latency in orders and the gateway is a consequence.
+
+  - id: orders-memory-leak
+    title: Orders leaks memory on every request
+    injection:
+      - { kind: fault, service: orders, type: memory_leak, params: { mb_per_request: 0.2 } }
+    expected_alert: { alertname: MemoryGrowth, service: orders }
+    root_cause:
+      service: orders
+      category: resource
+      explanation: >-
+        Orders keeps about 0.2 MB per request, so resident memory climbs steadily toward its
+        256 MiB container limit, after which the container is killed and restarts.
+
+  - id: payments-bad-config-fee
+    title: Payments deployed with a negative fee
+    injection:
+      - { kind: fault, service: payments, type: bad_config,
+          params: { key: fee_percent, value: "-5" } }
+    expected_alert: { alertname: HighErrorRate, service: payments }
+    root_cause:
+      service: payments
+      category: config
+      explanation: >-
+        fee_percent is -5, outside the allowed 0 to 10 range, so every charge raises
+        InvalidConfigError. Logs show "fee_percent must be between 0 and 10, got -5".
+
+  - id: orders-inventory-timeout
+    title: Calls from orders to inventory time out
+    injection:
+      - { kind: fault, service: orders, type: dependency_timeout, params: { target: inventory } }
+    expected_alert: { alertname: HighErrorRate, service: orders }
+    root_cause:
+      service: orders
+      acceptable_services: [orders, inventory]
+      category: network
+      explanation: >-
+        Every call from orders to inventory times out after 2 s (dependency_errors_total with
+        reason="timeout", target="inventory"), so orders returns 504. Inventory's own metrics
+        stay healthy, which points at the link between the two, not inventory itself.
+
+  - id: inventory-slow-query
+    title: Inventory's stock query becomes slow
+    injection:
+      - { kind: fault, service: inventory, type: slow_query, params: { ms: 1500 } }
+    expected_alert: { alertname: HighLatency, service: inventory }
+    root_cause:
+      service: inventory
+      category: database
+      explanation: >-
+        db_query_duration_seconds for select_stock jumps to about 1.5 s with "slow query"
+        warnings in inventory's logs; request latency follows the query latency.
+
+  - id: payments-down
+    title: Payments container stops
+    injection:
+      - { kind: stop_service, service: payments }
+    expected_alert: { alertname: ServiceDown, service: payments }
+    root_cause:
+      service: payments
+      category: availability
+      explanation: >-
+        The payments container is stopped, so Prometheus cannot scrape it and orders gets
+        connection errors (dependency_errors_total reason="error", target="payments").
+
+  - id: orders-bad-config-price
+    title: Orders deployed with a non-numeric unit price
+    injection:
+      - { kind: fault, service: orders, type: bad_config,
+          params: { key: unit_price, value: "9,99" } }
+    expected_alert: { alertname: HighErrorRate, service: orders }
+    root_cause:
+      service: orders
+      category: config
+      explanation: >-
+        unit_price is "9,99" (a comma instead of a dot), so float() raises ValueError on every
+        order that has stock and orders returns 500.
