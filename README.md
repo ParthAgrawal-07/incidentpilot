@@ -44,6 +44,22 @@ INCIDENTPILOT_REDIS_URL=redis://localhost:6379/0
 migrate by hand: `uv run alembic upgrade head`. Design: [ADR-0010](docs/adr/0010-checkpoints-and-run-queue.md),
 diagrams: [persistence.md](docs/architecture/persistence.md).
 
+## LLM calls (IP-9)
+
+Agents call models through the `LLMClient` port; the Groq adapter routes each task to
+`openai/gpt-oss-120b` or `openai/gpt-oss-20b`, falls back to the other model, retries 429s and
+outages, keeps under the plan's rate limits and charges every call to the run's budget. Put
+your key in the git-ignored `.env` (never commit it):
+
+```
+GROQ_API_KEY=your-key-here
+```
+
+Unit and contract tests use fakes and need no key. `make test-live` makes three small real
+calls (well under a cent) and is skipped when the key is missing. Design:
+[ADR-0011](docs/adr/0011-llm-port-and-groq-adapter.md), diagrams:
+[llm.md](docs/architecture/llm.md).
+
 ## Layout (hexagonal / ports and adapters)
 
 ```
@@ -56,7 +72,7 @@ src/incidentpilot/
   api/             FastAPI driving adapter
   bootstrap.py     composition root: the only place adapters are wired to ports
   config.py        settings from environment variables only
-tests/             unit, black-box, white-box, integration, system, GUI, perf (docs/testing.md)
+tests/             unit, black-box, white-box, integration, system, GUI, perf, live (docs/testing.md)
 ```
 
 `make arch` runs [import-linter](https://import-linter.readthedocs.io/) so a change that makes
@@ -85,7 +101,7 @@ CI (`.github/workflows/ci.yml`) runs `make check` on every pull request and on p
 - [CONTRIBUTING.md](CONTRIBUTING.md): branch, commit, PR and merge flow
 - [Requirements](docs/requirements.md): numbered functional and non-functional requirements
 - [Testing](docs/testing.md): every test level and technique, and how to run each one
-- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling, ADR-0004 demo faults, ADR-0005 observability, ADR-0006 benchmark, ADR-0007 testing strategy, ADR-0008 run and budget model, ADR-0009 DAG scheduler, ADR-0010 checkpoints and run queue
+- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling, ADR-0004 demo faults, ADR-0005 observability, ADR-0006 benchmark, ADR-0007 testing strategy, ADR-0008 run and budget model, ADR-0009 DAG scheduler, ADR-0010 checkpoints and run queue, ADR-0011 LLM port and Groq adapter
 - [UML diagrams](docs/architecture/README.md): context, components, class, state, sequence
 - [Demo system](demo/README.md): the four services IncidentPilot diagnoses, and how to break them
 - [Observability](observability/README.md): Prometheus, Loki, Alertmanager and Grafana for the demo

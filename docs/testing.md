@@ -65,7 +65,7 @@ fast offline tests; every slower level is opt-in.
 
 ## Unit tests
 One module at a time; every port is replaced by an in-memory adapter or a fake (`FixedClock`,
-`InMemoryIncidentRepository`, later `FakeLLM`). No network, no LLM, no sleeping: time and
+`InMemoryIncidentRepository`, `FakeLLM`). No network, no LLM, no sleeping: time and
 randomness are injected. Async code is tested with `pytest-asyncio` (`asyncio_mode = "auto"`).
 
 ## Black-box tests
@@ -167,6 +167,16 @@ make test-mutation
 uv run --group mutation mutmut results     # list survivors
 uv run --group mutation mutmut show <name> # see the diff of one
 ```
+
+## Live LLM tests
+`tests/live` makes a few real calls to Groq: a plan with hypotheses, a summary, and a check
+that one call is charged to the budget for less than a cent. They need `GROQ_API_KEY` in your
+`.env` and are skipped without it, so `make test-live` is safe to run anywhere. In CI they run
+only in the nightly workflow (`.github/workflows/nightly.yml`), and only when the repository has
+a `GROQ_API_KEY` secret; without the secret the job ends with a notice instead of failing.
+Everything else about the Groq adapter is tested against a fake of the API
+(`tests/support/llm.py`, an `httpx.MockTransport`) and by the shared `LLMClientContract`
+suite that both `FakeLLM` and `GroqLLMClient` pass.
 
 ## Writing a new test: which kind?
 1. A rule in the domain: unit test, then a black-box table if a requirement states the rule,

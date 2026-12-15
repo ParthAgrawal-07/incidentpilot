@@ -13,6 +13,7 @@ to later stories.
 | [Run lifecycle](run-lifecycle.md) | state machine | run and step statuses (IP-6, checked by a test) |
 | [Orchestrator](orchestrator.md) | class, sequence | DAG scheduler, its ports, retries and budgets (IP-7) |
 | [Checkpoints and workers](persistence.md) | ER, class, sequence | Postgres tables, Redis queue keys, crash and resume (IP-8) |
+| [LLM calls](llm.md) | class, sequence, state | LLMClient port, Groq routing, retries, fallback, rate limits, budget (IP-9) |
 | [Diagnose an alert](sequence-diagnose-alert.md) | sequence | alert in to report out |
 | [Run a benchmark scenario](sequence-benchmark-run.md) | sequence, class | fault catalog, runner and its ports (IP-5) |
 | [Demo deployment](deployment-demo.md) | deployment | demo services (IP-3) and observability stack (IP-4) |
@@ -53,21 +54,21 @@ flowchart TB
 
     subgraph core[Application core]
         agents[agents: planner, specialists, critic<br/><i>planned</i>]
-        orch[orchestrator: DagScheduler, Worker,<br/>BudgetTracker, RetryPolicy]
+        orch[orchestrator: DagScheduler, Worker,<br/>BudgetTracker, RetryPolicy,<br/>BudgetedLLMClient]
         subgraph domain[domain]
             models[models: Alert, Incident,<br/>IncidentStatus]
-            runs[run, graph, budget, findings:<br/>Run, TaskGraph, Budget, Finding]
+            runs[run, graph, budget, findings, llm:<br/>Run, TaskGraph, Budget, Finding,<br/>LLMRequest, LLMResponse]
             services[services: IncidentService]
-            ports{{ports: Clock, IncidentRepository,<br/>StateStore, RunQueue, EventSink,<br/>LLMPort, ToolPort <i>planned</i>}}
+            ports{{ports: Clock, IncidentRepository,<br/>StateStore, RunQueue, EventSink,<br/>LLMClient, ToolPort <i>planned</i>}}
         end
     end
 
     subgraph driven[Driven adapters]
-        mem[in-memory: InMemoryIncidentRepository,<br/>InMemoryStateStore, InMemoryRunQueue,<br/>InMemoryEventSink, FixedClock, SystemClock]
+        mem[in-memory: InMemoryIncidentRepository,<br/>InMemoryStateStore, InMemoryRunQueue,<br/>InMemoryEventSink, FakeLLM,<br/>FixedClock, SystemClock]
         ev[events: LoggingEventSink,<br/>FanOutEventSink]
         pg[postgres: PostgresStateStore,<br/>Alembic migrations]
         rq[redis_queue: RedisRunQueue]
-        groqa[Groq LLM adapter <i>planned</i>]
+        groqa[groq: GroqLLMClient, GroqCatalog,<br/>ModelRateLimiter, TokenBucket]
         mcp[MCP tool clients <i>planned</i>]
     end
 
@@ -92,6 +93,7 @@ flowchart TB
     boot --> mem
     boot --> pg
     boot --> rq
+    boot --> groqa
     boot --> orch
     boot --> services
     boot --> api
