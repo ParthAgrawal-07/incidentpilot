@@ -20,6 +20,9 @@ dev = [
     "import-linter>=2.1",
     "pyyaml>=6.0",
     "types-pyyaml>=6.0",
+    "hypothesis>=6.173.3",
+    "pytest-asyncio>=1.5.0",
+    "pytest-timeout>=2.4.0",
 ]
 # Demo services: a test fixture for IncidentPilot, not part of the product package.
 demo = [
@@ -27,6 +30,15 @@ demo = [
     "uvicorn[standard]>=0.32",
     "httpx>=0.28",
     "prometheus-client>=0.21",
+]
+perf = [
+    "locust>=2.48.0",
+]
+gui = [
+    "pytest-playwright>=0.10.0",
+]
+mutation = [
+    "mutmut>=3.10.0",
 ]
 
 [tool.uv]
@@ -83,19 +95,57 @@ warn_required_dynamic_aliases = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = "-ra --strict-markers -m 'not integration and not live'"
+# Default run = fast, offline tests only. Every other level has its own make target
+# (see docs/testing.md); tests/conftest.py marks each test by the folder it lives in.
+addopts = """-ra --strict-markers --strict-config
+  -m 'not integration and not system and not gui and not load and not stress and not live'"""
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+timeout = 120
+xfail_strict = true
+filterwarnings = ["error::pytest.PytestUnraisableExceptionWarning"]
 markers = [
+    "unit: fast, isolated test of one module with fakes (default level)",
+    "blackbox: designed from the specification only (equivalence classes, boundaries, decision tables)",
+    "whitebox: designed from the code's structure (branches, paths, conditions)",
+    "property: property-based test with Hypothesis",
     "integration: needs Docker or real services (Testcontainers); run with make test-integration",
-    "live: calls a real LLM API; nightly workflow only",
+    "system: end-to-end against the whole running stack (make up); run with make test-system",
+    "gui: browser test with Playwright against the running stack; run with make test-gui",
+    "load: expected-traffic performance test (Locust); run with make test-load",
+    "stress: beyond-capacity test that finds the breaking point and checks recovery",
+    "live: calls a real LLM API; skipped without GROQ_API_KEY; nightly workflow only",
 ]
 
 [tool.coverage.run]
 source = ["src/incidentpilot"]
 branch = true
+parallel = false
 
 [tool.coverage.report]
 show_missing = true
 skip_empty = true
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "\\.\\.\\.$",
+    "raise NotImplementedError",
+]
+
+[tool.coverage.html]
+directory = "reports/coverage-html"
+
+[tool.coverage.xml]
+output = "reports/coverage.xml"
+
+# ---------- mutation testing (mutmut 3) ----------
+[tool.mutmut]
+# Mutate the pure core; adapters are covered by integration tests instead.
+source_paths = ["src/incidentpilot/domain/"]
+also_copy = ["src/incidentpilot/", "tests/", "docs/", "demo/", "tools/"]
+pytest_add_cli_args = ["-p", "no:cacheprovider", "-o", "addopts=", "-o", "timeout=60"]
+pytest_add_cli_args_test_selection = [
+    "-m", "unit", "tests/unit/", "tests/blackbox/", "tests/whitebox/",
+]
 
 # ---------- import-linter: hexagonal boundaries ----------
 [tool.importlinter]
