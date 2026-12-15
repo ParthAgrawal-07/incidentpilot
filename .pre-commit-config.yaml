@@ -1,0 +1,35 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-toml
+      - id: check-added-large-files
+      - id: detect-private-key
+      - id: check-merge-conflict
+  - repo: local
+    hooks:
+      # Use the versions pinned in uv.lock so hooks and CI never disagree.
+      - id: ruff-check
+        name: ruff check
+        entry: uv run ruff check --fix
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: ruff format
+        entry: uv run ruff format
+        language: system
+        types: [python]
+      - id: mypy
+        name: mypy --strict
+        entry: uv run mypy --strict src tests
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: no-env-file
+        name: block committing .env
+        entry: .env files hold secrets and must never be committed
+        language: fail
+        files: '(^|/)\.env$'
