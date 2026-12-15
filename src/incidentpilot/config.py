@@ -40,3 +40,18 @@ class Settings(BaseSettings):
     lease_ttl_s: float = Field(
         default=30.0, gt=0, description="How long a worker's claim on a run lasts unless renewed."
     )
+    groq_base_url: str = Field(
+        default="https://api.groq.com/openai/v1",
+        description="Groq's OpenAI-compatible API root (INCIDENTPILOT_GROQ_BASE_URL).",
+    )
+    llm_timeout_s: float = Field(
+        default=60.0, gt=0, description="Longest wait for one LLM HTTP call."
+    )
+    llm_requests_per_minute: int | None = Field(
+        default=None,
+        gt=0,
+        description="Override every model's request limit (a higher Groq tier allows more).",
+    )
+    llm_tokens_per_minute: int | None = Field(
+        default=None, gt=0, description="Override every model's token-per-minute limit."
+    )

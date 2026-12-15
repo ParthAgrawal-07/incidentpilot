@@ -4,15 +4,18 @@ from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
+import httpx
 from redis.asyncio import Redis
 
 from incidentpilot.adapters.clock import SystemClock
 from incidentpilot.adapters.events import LoggingEventSink
+from incidentpilot.adapters.groq import DEFAULT_CATALOG, GroqLLMClient
 from incidentpilot.adapters.memory import InMemoryIncidentRepository
 from incidentpilot.adapters.postgres import PostgresStateStore, create_engine, migrate
 from incidentpilot.adapters.redis_queue import RedisRunQueue
 from incidentpilot.config import Settings
 from incidentpilot.domain.ports.event_sink import EventSink
+from incidentpilot.domain.ports.llm_client import LLMClient
 from incidentpilot.domain.services import IncidentService
 from incidentpilot.orchestrator import DagScheduler, StepHandler, Worker
 
@@ -60,3 +63,24 @@ async def worker_runtime(
     finally:
         await redis.aclose()
         await engine.dispose()
+
+
+@asynccontextmanager
+async def llm_client(settings: Settings | None = None) -> AsyncIterator[LLMClient]:
+    """The Groq LLMClient with the default routes, sharing one HTTP connection pool.
+
+    Agents wrap it per step with ``BudgetedLLMClient(llm, ctx.budget)`` so every call is
+    charged to the run. Needs GROQ_API_KEY (kept in the git-ignored .env).
+    """
+    resolved = settings or Settings()
+    if resolved.groq_api_key is None:
+        msg = "GROQ_API_KEY is not set; add it to your local .env"
+        raise RuntimeError(msg)
+    catalog = DEFAULT_CATALOG.with_overrides(
+        requests_per_minute=resolved.llm_requests_per_minute,
+        tokens_per_minute=resolved.llm_tokens_per_minute,
+    )
+    async with httpx.AsyncClient(timeout=resolved.llm_timeout_s) as http:
+        yield GroqLLMClient(
+            http, resolved.groq_api_key, catalog=catalog, base_url=resolved.groq_base_url
+        )
