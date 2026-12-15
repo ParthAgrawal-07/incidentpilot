@@ -51,6 +51,7 @@ CI (`.github/workflows/ci.yml`) runs `make check` on every pull request and on p
 - [CLAUDE.md](CLAUDE.md): the rules every change follows
 - [CONTRIBUTING.md](CONTRIBUTING.md): branch, commit, PR and merge flow
 - [Requirements](docs/requirements.md): numbered functional and non-functional requirements
-- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling
+- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling, ADR-0004 demo faults
 - [UML diagrams](docs/architecture/README.md): context, components, class, state, sequence
+- [Demo system](demo/README.md): the four services IncidentPilot diagnoses, and how to break them
 - [Standup log](docs/standup.md)
