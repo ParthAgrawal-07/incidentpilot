@@ -28,3 +28,16 @@ jobs:
         run: uv sync --locked
       - name: Lint, type-check, architecture, tests
         run: make check
+
+  docs:
+    name: UML diagrams parse
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tools/mermaid-check/package-lock.json
+      - run: make docs-check

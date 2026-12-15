@@ -1,0 +1,11 @@
+{
+  "name": "mermaid-check",
+  "private": true,
+  "description": "Parses every Mermaid block in docs so a broken UML diagram fails CI.",
+  "type": "module",
+  "scripts": { "check": "node check.mjs" },
+  "dependencies": {
+    "jsdom": "^25.0.1",
+    "mermaid": "^11.4.1"
+  }
+}
