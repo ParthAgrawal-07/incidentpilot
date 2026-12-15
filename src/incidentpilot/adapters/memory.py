@@ -1,9 +1,14 @@
 """In-memory adapters used by unit tests and local runs."""
 
-from uuid import UUID
+import asyncio
+import time
+from collections import deque
+from collections.abc import Callable
+from uuid import UUID, uuid4
 
 from incidentpilot.domain.events import RunEvent
 from incidentpilot.domain.models import Incident
+from incidentpilot.domain.ports.run_queue import Claim
 from incidentpilot.domain.run import Run, StepResult
 
 
@@ -53,3 +58,81 @@ class InMemoryEventSink:
 
     def kinds(self) -> list[str]:
         return [event.kind for event in self.events]
+
+
+class InMemoryRunQueue:
+    """RunQueue for tests and single-process runs, with the same rules as the Redis queue.
+
+    ``monotonic`` is the clock leases expire by, so tests can move time on instead of waiting.
+    """
+
+    def __init__(
+        self,
+        monotonic: Callable[[], float] = time.monotonic,
+        new_token: Callable[[], str] = lambda: uuid4().hex,
+    ) -> None:
+        self.pending: deque[UUID] = deque()
+        self.processing: list[UUID] = []
+        self.leases: dict[UUID, tuple[str, float]] = {}
+        self._monotonic = monotonic
+        self._new_token = new_token
+        self._arrived = asyncio.Event()
+
+    async def enqueue(self, run_id: UUID) -> None:
+        self.pending.append(run_id)
+        self._arrived.set()
+
+    async def claim(self, ttl_s: float, wait_s: float) -> Claim | None:
+        if not self.pending and wait_s > 0:
+            self._arrived.clear()
+            try:
+                async with asyncio.timeout(wait_s):
+                    await self._arrived.wait()
+            except TimeoutError:
+                return None
+        if not self.pending:
+            return None
+        run_id = self.pending.popleft()
+        if self._holder(run_id) is not None:
+            return None  # a duplicate of a run another worker holds; that worker finishes it
+        self.processing.append(run_id)
+        token = self._new_token()
+        self.leases[run_id] = (token, self._monotonic() + ttl_s)
+        return Claim(run_id=run_id, token=token)
+
+    async def renew(self, claim: Claim, ttl_s: float) -> bool:
+        if self._holder(claim.run_id) != claim.token:
+            return False
+        self.leases[claim.run_id] = (claim.token, self._monotonic() + ttl_s)
+        return True
+
+    async def complete(self, claim: Claim) -> bool:
+        if self._holder(claim.run_id) != claim.token:
+            return False
+        del self.leases[claim.run_id]
+        self.processing.remove(claim.run_id)
+        return True
+
+    async def release(self, claim: Claim) -> bool:
+        if not await self.complete(claim):
+            return False
+        self.pending.appendleft(claim.run_id)
+        self._arrived.set()
+        return True
+
+    async def recover(self) -> list[UUID]:
+        expired = [run_id for run_id in self.processing if self._holder(run_id) is None]
+        for run_id in expired:
+            self.processing.remove(run_id)
+            self.leases.pop(run_id, None)
+            self.pending.append(run_id)
+        if expired:
+            self._arrived.set()
+        return expired
+
+    def _holder(self, run_id: UUID) -> str | None:
+        """Token of the live lease on a run, or None when there is none or it expired."""
+        lease = self.leases.get(run_id)
+        if lease is None or lease[1] <= self._monotonic():
+            return None
+        return lease[0]
