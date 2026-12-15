@@ -2,7 +2,7 @@
 .DEFAULT_GOAL := help
 SRC := src tests
 
-.PHONY: help install lint format typecheck arch test test-integration check clean
+.PHONY: help install lint format typecheck arch test test-integration check docs-check clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -33,6 +33,10 @@ test-integration: ## Integration tests (need Docker)
 	uv run pytest -m integration
 
 check: lint typecheck arch test ## Everything CI runs
+
+docs-check: ## Parse every Mermaid UML diagram in docs/ (needs Node 20+)
+	cd tools/mermaid-check && npm ci --silent
+	node tools/mermaid-check/check.mjs $$(grep -rl '```mermaid' docs README.md)
 
 clean: ## Remove caches
 	rm -rf .mypy_cache .pytest_cache .ruff_cache .coverage htmlcov
