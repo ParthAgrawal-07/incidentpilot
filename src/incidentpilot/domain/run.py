@@ -1,0 +1,175 @@
+"""A run: one execution of a task graph for an incident, with its status, budget and results.
+
+``Run`` is immutable; every change returns a new copy, so the scheduler can checkpoint any
+version and a resumed worker sees exactly what was saved. The status machine is in
+``_RUN_TRANSITIONS`` and drawn in docs/architecture/run-lifecycle.md (a test keeps them equal).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from enum import StrEnum
+from typing import Self
+from uuid import UUID, uuid4
+
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
+
+from incidentpilot.domain.budget import Budget, Usage
+from incidentpilot.domain.findings import Finding
+from incidentpilot.domain.graph import TaskGraph
+
+
+class RunStatus(StrEnum):
+    """Where a run is in its life."""
+
+    PENDING = "pending"
+    RUNNING = "running"
+    WAITING_APPROVAL = "waiting_approval"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    PARTIAL = "partial"
+
+
+_RUN_TRANSITIONS: dict[RunStatus, frozenset[RunStatus]] = {
+    RunStatus.PENDING: frozenset({RunStatus.RUNNING}),
+    RunStatus.RUNNING: frozenset(
+        {RunStatus.WAITING_APPROVAL, RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.PARTIAL}
+    ),
+    RunStatus.WAITING_APPROVAL: frozenset(
+        {RunStatus.RUNNING, RunStatus.SUCCEEDED, RunStatus.FAILED}
+    ),
+    RunStatus.SUCCEEDED: frozenset(),
+    RunStatus.FAILED: frozenset(),
+    RunStatus.PARTIAL: frozenset(),
+}
+
+TERMINAL_STATUSES: frozenset[RunStatus] = frozenset(
+    status for status, targets in _RUN_TRANSITIONS.items() if not targets
+)
+
+
+class InvalidRunTransitionError(ValueError):
+    """Raised when a run is moved to a status its current status cannot reach."""
+
+
+class StepStatus(StrEnum):
+    """Where one step of a run is."""
+
+    PENDING = "pending"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+
+
+class StepState(BaseModel):
+    """Progress and result of one step within one run."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    status: StepStatus = StepStatus.PENDING
+    attempts: int = Field(default=0, ge=0)
+    error: str | None = None
+    output: dict[str, JsonValue] = Field(default_factory=dict)
+    findings: tuple[Finding, ...] = ()
+
+
+class Run(BaseModel):
+    """One execution of a task graph, usually for one incident."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    id: UUID = Field(default_factory=uuid4)
+    incident_id: UUID | None = None
+    graph: TaskGraph
+    budget: Budget = Budget()
+    status: RunStatus = RunStatus.PENDING
+    reason: str | None = Field(default=None, description="Why it ended FAILED or PARTIAL.")
+    usage: Usage = Usage()
+    steps: dict[str, StepState]
+    created_at: datetime
+
+    @model_validator(mode="after")
+    def _one_state_per_step(self) -> Self:
+        if set(self.steps) != self.graph.ids:
+            msg = "steps must hold exactly one state per graph step"
+            raise ValueError(msg)
+        return self
+
+    @classmethod
+    def create(
+        cls,
+        graph: TaskGraph,
+        created_at: datetime,
+        budget: Budget | None = None,
+        incident_id: UUID | None = None,
+    ) -> Run:
+        """A new PENDING run with every step PENDING and nothing spent."""
+        return cls(
+            graph=graph,
+            budget=budget or Budget(),
+            incident_id=incident_id,
+            steps={step_id: StepState() for step_id in graph.topological_order()},
+            created_at=created_at,
+        )
+
+    @property
+    def _order(self) -> tuple[str, ...]:
+        return self.graph.topological_order()
+
+    @property
+    def is_terminal(self) -> bool:
+        return self.status in TERMINAL_STATUSES
+
+    def can_move_to(self, target: RunStatus) -> bool:
+        """Return True when the run lifecycle allows moving from the current status to target."""
+        return target in _RUN_TRANSITIONS[self.status]
+
+    def move_to(self, target: RunStatus, reason: str | None = None) -> Run:
+        """Return a copy in the target status, or raise InvalidRunTransitionError."""
+        if not self.can_move_to(target):
+            msg = f"cannot move run {self.id} from {self.status} to {target}"
+            raise InvalidRunTransitionError(msg)
+        return self.model_copy(update={"status": target, "reason": reason})
+
+    def idempotency_key(self, step_id: str) -> str:
+        """Key that stays the same across retries and restarts of this step in this run."""
+        self.graph.step(step_id)  # KeyError for an unknown step
+        return f"{self.id}:{step_id}"
+
+    def with_step(self, step_id: str, state: StepState) -> Run:
+        """Return a copy with this step's state replaced."""
+        if step_id not in self.steps:
+            raise KeyError(step_id)
+        return self.model_copy(update={"steps": {**self.steps, step_id: state}})
+
+    def charge(self, spent: Usage) -> Run:
+        """Return a copy with spent added to usage. Checking the budget is the caller's job."""
+        return self.model_copy(update={"usage": self.usage + spent})
+
+    def ids_in(self, *statuses: StepStatus) -> frozenset[str]:
+        """Ids of the steps currently in any of the given statuses."""
+        return frozenset(step_id for step_id, s in self.steps.items() if s.status in statuses)
+
+    def ready_steps(self) -> tuple[str, ...]:
+        """Pending steps whose dependencies have all succeeded, in topological order."""
+        succeeded = self.ids_in(StepStatus.SUCCEEDED)
+        started = self.graph.ids - self.ids_in(StepStatus.PENDING)
+        return self.graph.ready(completed=succeeded, started=started)
+
+    def findings(self) -> tuple[Finding, ...]:
+        """All findings of all steps, in topological step order."""
+        return tuple(f for step_id in self._order for f in self.steps[step_id].findings)
+
+    def outcome(self) -> RunStatus:
+        """The terminal status the step results call for.
+
+        SUCCEEDED when every step succeeded, FAILED when none did, PARTIAL otherwise: a failed
+        or skipped agent degrades the report rather than blocking it (NFR-10).
+        """
+        succeeded = self.ids_in(StepStatus.SUCCEEDED)
+        if succeeded == self.graph.ids:
+            return RunStatus.SUCCEEDED
+        if not succeeded:
+            return RunStatus.FAILED
+        return RunStatus.PARTIAL

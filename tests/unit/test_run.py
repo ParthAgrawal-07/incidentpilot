@@ -1,0 +1,151 @@
+from datetime import UTC, datetime
+from decimal import Decimal
+from uuid import uuid4
+
+import pytest
+from pydantic import ValidationError
+
+from incidentpilot.domain.budget import Budget, Usage
+from incidentpilot.domain.findings import Evidence, Finding
+from incidentpilot.domain.graph import Step, TaskGraph
+from incidentpilot.domain.run import (
+    InvalidRunTransitionError,
+    Run,
+    RunStatus,
+    StepState,
+    StepStatus,
+)
+
+NOW = datetime(2026, 12, 21, tzinfo=UTC)
+
+
+def step(step_id: str, *deps: str) -> Step:
+    return Step(id=step_id, action=f"{step_id}_agent", depends_on=frozenset(deps))
+
+
+@pytest.fixture
+def graph() -> TaskGraph:
+    return TaskGraph.of(step("plan"), step("metrics", "plan"), step("logs", "plan"))
+
+
+@pytest.fixture
+def run(graph: TaskGraph) -> Run:
+    return Run.create(graph, created_at=NOW)
+
+
+def done(state: StepStatus, *findings: Finding) -> StepState:
+    return StepState(status=state, attempts=1, findings=findings)
+
+
+def finding(step_id: str) -> Finding:
+    ev = Evidence(source="loki", query="{service=~'.+'}", summary="errors", observed_at=NOW)
+    return Finding(step_id=step_id, claim=f"{step_id} saw errors", confidence=0.5, evidence=(ev,))
+
+
+def test_new_run_is_pending_with_every_step_pending(run: Run) -> None:
+    assert run.status is RunStatus.PENDING
+    assert run.usage == Usage()
+    assert run.budget == Budget()
+    assert set(run.steps) == {"plan", "metrics", "logs"}
+    assert all(state == StepState() for state in run.steps.values())
+    assert not run.is_terminal
+
+
+def test_create_keeps_budget_and_incident(graph: TaskGraph) -> None:
+    incident = uuid4()
+    budget = Budget(max_tokens=1000)
+    run = Run.create(graph, created_at=NOW, budget=budget, incident_id=incident)
+    assert (run.budget, run.incident_id) == (budget, incident)
+
+
+def test_steps_must_match_the_graph(graph: TaskGraph) -> None:
+    with pytest.raises(ValidationError, match="one state per graph step"):
+        Run(graph=graph, steps={"plan": StepState()}, created_at=NOW)
+
+
+def test_run_is_immutable(run: Run) -> None:
+    with pytest.raises(ValidationError):
+        run.status = RunStatus.RUNNING  # type: ignore[misc]
+
+
+def test_move_to_returns_a_new_run_and_records_the_reason(run: Run) -> None:
+    running = run.move_to(RunStatus.RUNNING)
+    partial = running.move_to(RunStatus.PARTIAL, reason="tokens budget exhausted")
+    assert run.status is RunStatus.PENDING
+    assert partial.status is RunStatus.PARTIAL
+    assert partial.reason == "tokens budget exhausted"
+    assert partial.is_terminal
+
+
+def test_illegal_move_is_refused(run: Run) -> None:
+    with pytest.raises(InvalidRunTransitionError, match="from pending to succeeded"):
+        run.move_to(RunStatus.SUCCEEDED)
+
+
+def test_idempotency_key_is_stable_per_run_and_step(run: Run) -> None:
+    assert run.idempotency_key("metrics") == f"{run.id}:metrics"
+    assert run.idempotency_key("metrics") == run.idempotency_key("metrics")
+    assert run.idempotency_key("metrics") != run.idempotency_key("logs")
+    with pytest.raises(KeyError):
+        run.idempotency_key("ghost")
+
+
+def test_with_step_replaces_one_state(run: Run) -> None:
+    updated = run.with_step("plan", done(StepStatus.SUCCEEDED))
+    assert updated.steps["plan"].status is StepStatus.SUCCEEDED
+    assert run.steps["plan"].status is StepStatus.PENDING
+    with pytest.raises(KeyError, match="ghost"):
+        run.with_step("ghost", StepState())
+
+
+def test_charge_adds_usage(run: Run) -> None:
+    charged = run.charge(Usage(tokens=10, cost_usd=Decimal("0.01"))).charge(Usage(tokens=5))
+    assert charged.usage == Usage(tokens=15, cost_usd=Decimal("0.01"))
+
+
+def test_ready_steps_follow_the_graph(run: Run) -> None:
+    assert run.ready_steps() == ("plan",)
+    after_plan = run.with_step("plan", done(StepStatus.SUCCEEDED))
+    assert after_plan.ready_steps() == ("logs", "metrics")
+    logs_running = after_plan.with_step("logs", StepState(status=StepStatus.RUNNING))
+    assert logs_running.ready_steps() == ("metrics",)
+
+
+def test_a_failed_dependency_blocks_its_dependents(run: Run) -> None:
+    assert run.with_step("plan", done(StepStatus.FAILED)).ready_steps() == ()
+
+
+def test_ids_in(run: Run) -> None:
+    mixed = run.with_step("plan", done(StepStatus.SUCCEEDED)).with_step(
+        "logs", done(StepStatus.FAILED)
+    )
+    assert mixed.ids_in(StepStatus.SUCCEEDED) == {"plan"}
+    assert mixed.ids_in(StepStatus.FAILED, StepStatus.PENDING) == {"logs", "metrics"}
+
+
+def test_findings_come_in_step_order(run: Run) -> None:
+    with_findings = (
+        run.with_step("metrics", done(StepStatus.SUCCEEDED, finding("metrics")))
+        .with_step("logs", done(StepStatus.SUCCEEDED, finding("logs")))
+        .with_step("plan", done(StepStatus.SUCCEEDED))
+    )
+    assert [f.step_id for f in with_findings.findings()] == ["logs", "metrics"]
+
+
+def test_outcome(run: Run) -> None:
+    every = {s: done(StepStatus.SUCCEEDED) for s in run.steps}
+    assert run.model_copy(update={"steps": every}).outcome() is RunStatus.SUCCEEDED
+    assert run.outcome() is RunStatus.FAILED
+    some = run.with_step("plan", done(StepStatus.SUCCEEDED)).with_step(
+        "logs", done(StepStatus.SKIPPED)
+    )
+    assert some.outcome() is RunStatus.PARTIAL
+
+
+def test_run_round_trips_through_json_for_checkpoints(run: Run) -> None:
+    busy = (
+        run.move_to(RunStatus.RUNNING)
+        .with_step("plan", done(StepStatus.SUCCEEDED, finding("plan")))
+        .charge(Usage(tokens=42, cost_usd=Decimal("0.0003")))
+    )
+    assert Run.model_validate_json(busy.model_dump_json()) == busy
