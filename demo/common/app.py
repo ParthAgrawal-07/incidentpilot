@@ -6,7 +6,8 @@ import asyncio
 import os
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -35,6 +36,25 @@ class ServiceContext:
     def __post_init__(self) -> None:
         self.metrics = Metrics(self.name)
         self.log = configure_logging(self.name, os.getenv("DEMO_LOG_LEVEL", "INFO"))
+        self._client: httpx.AsyncClient | None = None
+
+    @property
+    def client(self) -> httpx.AsyncClient:
+        """One pooled HTTP client per service.
+
+        Building an httpx client loads the TLS trust store, which costs about 40 ms of CPU.
+        Doing that on every downstream call starved the event loop under load, so the client
+        is made once and reused until the app shuts down.
+        """
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.AsyncClient(timeout=self.timeout_s, transport=self.transport)
+        return self._client
+
+    async def aclose(self) -> None:
+        """Close the pooled client; the next call makes a new one."""
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None
 
     def setting(self, key: str) -> str:
         """Read a config value, honouring an injected bad_config override."""
@@ -59,8 +79,7 @@ class ServiceContext:
             if self.faults.dependency_times_out(target):
                 await asyncio.sleep(self.timeout_s)
                 raise httpx.ReadTimeout(f"timed out calling {target}")
-            async with httpx.AsyncClient(timeout=self.timeout_s, transport=self.transport) as c:
-                response = await c.request(method, url, headers=headers, **kwargs)
+            response = await self.client.request(method, url, headers=headers, **kwargs)
             response.raise_for_status()
             return response
         except httpx.TimeoutException as exc:
@@ -82,7 +101,12 @@ Handler = Callable[[Request], Awaitable[Response]]
 
 
 def create_app(ctx: ServiceContext) -> FastAPI:
-    app = FastAPI(title=f"demo-{ctx.name}", docs_url=None, redoc_url=None)
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        yield
+        await ctx.aclose()
+
+    app = FastAPI(title=f"demo-{ctx.name}", docs_url=None, redoc_url=None, lifespan=lifespan)
     app.state.ctx = ctx
 
     @app.middleware("http")
