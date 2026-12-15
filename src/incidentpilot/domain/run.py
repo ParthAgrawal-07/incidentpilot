@@ -74,6 +74,16 @@ class StepState(BaseModel):
     findings: tuple[Finding, ...] = ()
 
 
+class StepResult(BaseModel):
+    """What a successful step produced. Stored by idempotency key so a retry or a resumed
+    worker reuses it instead of running the step again."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    output: dict[str, JsonValue] = Field(default_factory=dict)
+    findings: tuple[Finding, ...] = ()
+
+
 class Run(BaseModel):
     """One execution of a task graph, usually for one incident."""
 
@@ -146,6 +156,10 @@ class Run(BaseModel):
     def charge(self, spent: Usage) -> Run:
         """Return a copy with spent added to usage. Checking the budget is the caller's job."""
         return self.model_copy(update={"usage": self.usage + spent})
+
+    def with_usage(self, usage: Usage) -> Run:
+        """Return a copy whose usage is replaced, e.g. by a tracker's running total."""
+        return self.model_copy(update={"usage": usage})
 
     def ids_in(self, *statuses: StepStatus) -> frozenset[str]:
         """Ids of the steps currently in any of the given statuses."""
