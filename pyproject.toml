@@ -8,6 +8,7 @@ authors = [{ name = "Parth Agrawal" }]
 dependencies = [
     "alembic>=1.14",
     "asyncpg>=0.30",
+    "httpx>=0.28",
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
     "redis>=5.2",

@@ -1,4 +1,4 @@
-"""Contract tests every StateStore and RunQueue adapter must pass.
+"""Contract tests every StateStore, RunQueue and LLMClient adapter must pass.
 
 Each contract is a mixin. A test module subclasses it as ``Test<Adapter>`` and provides the
 fixtures: unit tests run the contracts on the in-memory adapters, integration tests on
@@ -13,11 +13,16 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import uuid4
 
+import pytest
+
 from incidentpilot.domain.budget import Budget, Usage
 from incidentpilot.domain.findings import Evidence, Finding, RootCauseCategory
+from incidentpilot.domain.llm import LLMError
+from incidentpilot.domain.ports.llm_client import LLMClient
 from incidentpilot.domain.ports.run_queue import Claim, RunQueue
 from incidentpilot.domain.ports.state_store import StateStore
 from incidentpilot.domain.run import RunStatus, StepResult, StepState, StepStatus
+from tests.support.llm import Plan, plan_request
 from tests.support.orchestration import new_run, step
 
 Advance = Callable[[float], Awaitable[None]]
@@ -217,3 +222,59 @@ class RunQueueContract:
         assert await queue.complete(held) is True
         assert await queue.claim(TTL, wait_s=0) is None
         assert await queue.recover() == []
+
+
+ScriptedLLM = Callable[[list[str]], LLMClient]
+"""Build a client whose successive ``complete`` calls succeed ("ok") or fail ("fail")."""
+
+
+class LLMClientContract:
+    """What every LLMClient must do, whatever the provider. Needs a ``scripted`` fixture."""
+
+    async def test_a_reply_is_an_instance_of_the_requested_schema(
+        self, scripted: ScriptedLLM
+    ) -> None:
+        response = await scripted(["ok"]).complete(plan_request())
+
+        assert isinstance(response.value, Plan)
+
+    async def test_the_answering_model_is_the_last_attempt_and_it_succeeded(
+        self, scripted: ScriptedLLM
+    ) -> None:
+        response = await scripted(["ok"]).complete(plan_request())
+
+        assert response.attempts
+        assert response.attempts[-1].outcome == "ok"
+        assert response.attempts[-1].model == response.model
+
+    async def test_spend_adds_up_over_attempts_and_is_never_negative(
+        self, scripted: ScriptedLLM
+    ) -> None:
+        response = await scripted(["ok"]).complete(plan_request())
+
+        assert response.usage.total_tokens >= 0
+        assert response.cost_usd >= 0
+        assert response.cost_usd == sum((a.cost_usd for a in response.attempts), Decimal(0))
+
+    async def test_a_call_that_cannot_succeed_raises_an_llm_error(
+        self, scripted: ScriptedLLM
+    ) -> None:
+        with pytest.raises(LLMError):
+            await scripted(["fail"]).complete(plan_request())
+
+    async def test_one_failure_does_not_poison_the_next_call(self, scripted: ScriptedLLM) -> None:
+        client = scripted(["fail", "ok"])
+
+        with pytest.raises(LLMError):
+            await client.complete(plan_request())
+        response = await client.complete(plan_request())
+
+        assert isinstance(response.value, Plan)
+
+    async def test_the_request_is_left_unchanged(self, scripted: ScriptedLLM) -> None:
+        request = plan_request(max_tokens=321)
+        before = request.model_dump()
+
+        await scripted(["ok"]).complete(request)
+
+        assert request.model_dump() == before
