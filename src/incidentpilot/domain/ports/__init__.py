@@ -9,6 +9,7 @@ from incidentpilot.domain.ports.incident_repository import IncidentRepository
 from incidentpilot.domain.ports.llm_client import LLMClient
 from incidentpilot.domain.ports.run_queue import Claim, RunQueue
 from incidentpilot.domain.ports.state_store import StateStore
+from incidentpilot.domain.ports.tool_port import ToolPort
 
 __all__ = [
     "Claim",
@@ -18,4 +19,5 @@ __all__ = [
     "LLMClient",
     "RunQueue",
     "StateStore",
+    "ToolPort",
 ]
