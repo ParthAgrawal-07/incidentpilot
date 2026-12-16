@@ -16,6 +16,7 @@ to later stories.
 | [LLM calls](llm.md) | class, sequence, state | LLMClient port, Groq routing, retries, fallback, rate limits, budget (IP-9) |
 | [Tools for agents](tools.md) | component, class, sequence | ToolPort, MCP tool servers, citation ids and caps (IP-10, IP-11) |
 | [Planner](planner.md) | class, sequence, flow | plan checks, one retry, default plan, versioned prompts (IP-12) |
+| [Agents](agents.md) | class, sequence | logs, metrics and code agents, tool allow-lists, grounded claims (IP-13) |
 | [Diagnose an alert](sequence-diagnose-alert.md) | sequence | alert in to report out |
 | [Run a benchmark scenario](sequence-benchmark-run.md) | sequence, class | fault catalog, runner and its ports (IP-5) |
 | [Demo deployment](deployment-demo.md) | deployment | demo services (IP-3) and observability stack (IP-4) |
@@ -55,7 +56,7 @@ flowchart TB
     end
 
     subgraph core[Application core]
-        agents[agents: planner;<br/>specialists, critic <i>planned</i>]
+        agents[agents: planner, logs,<br/>metrics, code; critic <i>planned</i>]
         orch[orchestrator: DagScheduler, Worker,<br/>BudgetTracker, RetryPolicy,<br/>BudgetedLLMClient]
         subgraph domain[domain]
             models[models: Alert, Incident,<br/>IncidentStatus]
