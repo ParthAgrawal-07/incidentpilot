@@ -98,6 +98,8 @@ class Run(BaseModel):
     usage: Usage = Usage()
     steps: dict[str, StepState]
     created_at: datetime
+    prompts: tuple[str, ...] = ()
+    """Prompt versions the run used, e.g. ``planner/v1``, so results can be compared."""
 
     @model_validator(mode="after")
     def _one_state_per_step(self) -> Self:
@@ -113,6 +115,7 @@ class Run(BaseModel):
         created_at: datetime,
         budget: Budget | None = None,
         incident_id: UUID | None = None,
+        prompts: tuple[str, ...] = (),
     ) -> Run:
         """A new PENDING run with every step PENDING and nothing spent."""
         return cls(
@@ -121,6 +124,7 @@ class Run(BaseModel):
             incident_id=incident_id,
             steps={step_id: StepState() for step_id in graph.topological_order()},
             created_at=created_at,
+            prompts=prompts,
         )
 
     @property
