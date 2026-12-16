@@ -17,7 +17,7 @@ flowchart LR
         sl[search_logs]
         la[list_alerts]
     end
-    subgraph repo["repo_runbook MCP server (IP-11, planned)"]
+    subgraph repo[repo_runbook MCP server]
         rc[recent_commits]
         sd[show_diff]
         sc[search_code]
@@ -120,6 +120,21 @@ sequenceDiagram
 | `query_metrics(promql, start, end, step_s=15)` | one series: labels, points, last, min, max, mean | query, labels, range, step | 20 series, 60 points each, step at least 1 s |
 | `search_logs(logql, start, end, limit=50)` | one line: labels, text, level | stream labels, nanosecond time, text | 100 lines, 500 characters each |
 | `list_alerts()` | one firing alert: name, service, severity, labels, annotations | fingerprint, start time | 50 alerts |
+
+| `recent_commits(service, since)` | one commit: sha, author, subject, changed files | `commit:<full sha>` | 20 commits, `since` at most 90 days back |
+| `show_diff(commit)` | one diff hunk inside `demo/`: path, change, line ranges, text | `code:<path>@<short sha>#L<a>-L<b>` | 30 hunks of 80 lines |
+| `search_code(query, path_glob="*.py")` | lines around a literal match in the working tree | `code:<path>#L<a>-L<b>` | 40 matches, 2 lines of context |
+| `search_runbooks(query)` | one runbook section, best first | `runbook:<id>#<section>` | 5 sections of 1,500 characters |
+
+The observability ids are hashes of what identifies the observation; the repository ids are
+readable, because a sha, a path with lines and a runbook section already identify themselves.
+
+`recent_commits` reads the service's own file (`demo/services/<service>.py`) and the code all
+services share (`demo/common`). Git runs as a child process with a fixed argument list and no
+shell: a commit must be 7 to 40 hex characters and is passed after `--end-of-options`, and
+paths come after `--`. `search_code` reads files directly, never follows a link out of
+`demo/`, and refuses patterns with `..` or an absolute path. Runbook search is keyword
+search weighted by how rare each word is (IP-18 replaces it behind the same interface).
 
 Every query range must include a timezone, end after start, and span at most 24 hours. A
 backend that is down, slow or refuses the query gives a tool error naming the backend and its

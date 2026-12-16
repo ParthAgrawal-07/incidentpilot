@@ -14,7 +14,7 @@ to later stories.
 | [Orchestrator](orchestrator.md) | class, sequence | DAG scheduler, its ports, retries and budgets (IP-7) |
 | [Checkpoints and workers](persistence.md) | ER, class, sequence | Postgres tables, Redis queue keys, crash and resume (IP-8) |
 | [LLM calls](llm.md) | class, sequence, state | LLMClient port, Groq routing, retries, fallback, rate limits, budget (IP-9) |
-| [Tools for agents](tools.md) | component, class, sequence | ToolPort, MCP tool servers, citation ids and caps (IP-10) |
+| [Tools for agents](tools.md) | component, class, sequence | ToolPort, MCP tool servers, citation ids and caps (IP-10, IP-11) |
 | [Diagnose an alert](sequence-diagnose-alert.md) | sequence | alert in to report out |
 | [Run a benchmark scenario](sequence-benchmark-run.md) | sequence, class | fault catalog, runner and its ports (IP-5) |
 | [Demo deployment](deployment-demo.md) | deployment | demo services (IP-3) and observability stack (IP-4) |

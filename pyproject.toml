@@ -148,7 +148,10 @@ output = "reports/coverage.xml"
 [tool.mutmut]
 # Mutate the pure core; adapters are covered by integration tests instead.
 source_paths = ["src/incidentpilot/domain/", "src/incidentpilot/orchestrator/"]
-also_copy = ["src/incidentpilot/", "tests/", "docs/", "demo/", "tools/", "benchmark/"]
+also_copy = [
+    "src/incidentpilot/", "tests/", "docs/", "demo/", "tools/", "benchmark/", "runbooks/",
+    "observability/",
+]
 pytest_add_cli_args = ["-p", "no:cacheprovider", "-o", "addopts=", "-o", "timeout=60"]
 pytest_add_cli_args_test_selection = [
     "-m", "unit", "tests/unit/", "tests/blackbox/", "tests/whitebox/",

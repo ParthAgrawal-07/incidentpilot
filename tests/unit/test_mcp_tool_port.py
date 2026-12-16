@@ -8,6 +8,7 @@ import io
 import sys
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import httpx
 import mcp.client.stdio
@@ -19,6 +20,7 @@ from incidentpilot.adapters.mcp import McpToolPort, stdio_server, to_tool_result
 from incidentpilot.domain.ports import ToolPort
 from incidentpilot.domain.tools import ToolCallError, UnknownToolError
 from tests.support.observability import FakeBackends, make_server, mock_http
+from tests.support.repo import build_demo_repo, make_repo_server
 
 END = datetime(2026, 12, 15, 20, 22, tzinfo=UTC)
 RANGE = {"start": (END - timedelta(minutes=5)).isoformat(), "end": END.isoformat()}
@@ -194,6 +196,33 @@ async def test_stdio_server_process_reports_unreachable_backends() -> None:
         assert len(await port.list_tools()) == 3
         with pytest.raises(ToolCallError, match="alertmanager is unreachable"):
             await port.call("list_alerts", {})
+
+
+async def test_both_tool_servers_side_by_side(http: httpx.AsyncClient, tmp_path: Path) -> None:
+    """The two servers agents use offer seven distinct tools and route independently."""
+    demo = build_demo_repo(tmp_path)
+    servers = [make_server(FakeBackends(), http), make_repo_server(demo.root)]
+    async with McpToolPort.connect(servers) as port:
+        assert len(await port.list_tools()) == 7
+        commits = await port.call(
+            "recent_commits", {"service": "payments", "since": "2026-12-14T00:00:00Z"}
+        )
+        runbooks = await port.call("search_runbooks", {"query": "ServiceDown"})
+    assert commits.citation_ids() == {
+        f"commit:{sha}" for sha in (demo.shas["initial"], demo.shas["fee"], demo.shas["shared"])
+    }
+    assert runbooks.items[0].citation_id == "runbook:service-down#symptoms"
+
+
+async def test_repo_server_as_a_child_process(tmp_path: Path) -> None:
+    demo = build_demo_repo(tmp_path)
+    target = stdio_server(
+        "incidentpilot.mcp_servers.repo_runbook", {"INCIDENTPILOT_REPO_ROOT": str(demo.root)}
+    )
+    async with McpToolPort.connect([target]) as port:
+        diff = await port.call("show_diff", {"commit": demo.shas["fee"]})
+    assert diff.source == "git"
+    assert diff.items[0].data["path"] == "demo/services/payments.py"
 
 
 async def test_stdio_child_starts_when_stderr_is_closed(monkeypatch: pytest.MonkeyPatch) -> None:
