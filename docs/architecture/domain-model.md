@@ -160,7 +160,8 @@ classDiagram
         +str reason
         +Usage usage
         +dict~str, StepState~ steps
-        +create(graph, created_at) Run
+        +tuple~str~ prompts
+        +create(graph, created_at, prompts) Run
         +move_to(target, reason) Run
         +with_step(id, state) Run
         +charge(usage) Run

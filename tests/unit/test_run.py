@@ -58,6 +58,12 @@ def test_create_keeps_budget_and_incident(graph: TaskGraph) -> None:
     assert (run.budget, run.incident_id) == (budget, incident)
 
 
+def test_create_records_prompts_and_starts_with_no_prompts(graph: TaskGraph) -> None:
+    assert Run.create(graph, created_at=NOW).prompts == ()
+    run = Run.create(graph, created_at=NOW, prompts=("planner/v1",))
+    assert run.prompts == ("planner/v1",)
+
+
 def test_steps_must_match_the_graph(graph: TaskGraph) -> None:
     with pytest.raises(ValidationError, match="one state per graph step"):
         Run(graph=graph, steps={"plan": StepState()}, created_at=NOW)

@@ -81,6 +81,19 @@ The repo/runbook server offers `recent_commits`, `show_diff`, `search_code` and
 Design: [ADR-0012](docs/adr/0012-mcp-tool-servers.md), diagrams:
 [tools.md](docs/architecture/tools.md).
 
+## Planning an investigation (IP-12)
+
+The planner turns an alert into a task graph of `metrics`, `logs` and `code` steps. The model
+proposes a plan; the domain checks it (known kinds and services, at most 8 steps, no cycles).
+A rejected plan is sent back once with the reason, and if the second one is also rejected the
+planner uses a default plan built from the service catalog in
+[config/services.yaml](config/services.yaml). Prompts are versioned files in
+[src/incidentpilot/prompts/](src/incidentpilot/prompts/) (`planner/v1.md`), and every run
+records the prompt versions it used.
+
+Design: [ADR-0013](docs/adr/0013-planner-and-versioned-prompts.md), diagrams:
+[planner.md](docs/architecture/planner.md).
+
 ## Layout (hexagonal / ports and adapters)
 
 ```
@@ -90,7 +103,8 @@ src/incidentpilot/
   orchestrator/    DAG scheduler and workers: concurrency, retries, budgets, resume after a crash
   adapters/        implementations of ports (in-memory, Postgres, Groq, MCP, HTTP, ...)
   mcp_servers/     stand-alone MCP tool servers agents call through the ToolPort
-  agents/          investigation agents; use the world only through ports
+  agents/          planner and investigation agents; use the world only through ports
+  prompts/         versioned prompt files, <name>/v<N>.md
   api/             FastAPI driving adapter
   bootstrap.py     composition root: the only place adapters are wired to ports
   config.py        settings from environment variables only

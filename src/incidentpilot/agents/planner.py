@@ -1,0 +1,169 @@
+"""The planner: turns an alert into a validated investigation graph.
+
+It asks the model for a plan, checks it with the domain (``build_graph``), and on a bad plan
+asks once more with the error. If the second plan is also bad, or the model cannot be reached,
+it uses the domain's default plan, so an investigation always starts (ADR-0013).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime
+from enum import StrEnum
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
+
+from incidentpilot.agents.prompts import PromptRegistry
+from incidentpilot.domain.budget import Budget, Usage
+from incidentpilot.domain.catalog import ServiceCatalog
+from incidentpilot.domain.graph import TaskGraph
+from incidentpilot.domain.llm import LLMError, LLMRequest, LLMResponse, LLMTask, Message
+from incidentpilot.domain.models import Alert
+from incidentpilot.domain.plan import PlanError, PlanSpec, StepKind, build_graph, default_plan
+from incidentpilot.domain.ports.llm_client import LLMClient
+from incidentpilot.domain.run import Run
+
+logger = logging.getLogger(__name__)
+
+PROMPT_NAME = "planner"
+
+
+class PlanSource(StrEnum):
+    """Where the graph came from."""
+
+    MODEL = "model"
+    """The model's first plan was valid."""
+    RETRY = "retry"
+    """The first plan was invalid; the second one was valid."""
+    FALLBACK = "fallback"
+    """The model gave no valid plan; the domain's default plan was used."""
+
+
+class Plan(BaseModel):
+    """A validated graph plus how it was made and what making it cost."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    graph: TaskGraph
+    source: PlanSource
+    prompt: str
+    """Prompt version used, e.g. ``planner/v1``."""
+    rationale: str
+    problems: tuple[str, ...] = ()
+    """Why earlier plans were rejected, oldest first."""
+    usage: Usage = Usage()
+
+    def start_run(
+        self, created_at: datetime, budget: Budget | None = None, incident_id: UUID | None = None
+    ) -> Run:
+        """A new run for this graph that records the prompt and has the planning cost charged."""
+        run = Run.create(
+            self.graph,
+            created_at=created_at,
+            budget=budget,
+            incident_id=incident_id,
+            prompts=(self.prompt,),
+        )
+        return run.charge(self.usage)
+
+
+def _spent(response: LLMResponse[PlanSpec] | LLMError) -> Usage:
+    return Usage(tokens=response.usage.total_tokens, cost_usd=response.cost_usd)
+
+
+class Planner:
+    """Plans investigations. One instance can serve many alerts."""
+
+    def __init__(
+        self,
+        llm: LLMClient,
+        prompts: PromptRegistry,
+        *,
+        max_steps: int = 8,
+        prompt_version: int | None = None,
+    ) -> None:
+        if max_steps < 1:
+            msg = f"max_steps must be at least 1, got {max_steps}"
+            raise ValueError(msg)
+        self._llm = llm
+        self._prompts = prompts
+        self._max_steps = max_steps
+        self._prompt_version = prompt_version
+
+    async def plan(self, alert: Alert, catalog: ServiceCatalog) -> Plan:
+        """A validated plan for the alert. Never raises for a bad model reply."""
+        prompt = self._prompts.get(PROMPT_NAME, self._prompt_version)
+        services = sorted({*catalog.names, alert.service})
+        system = prompt.render(
+            kinds=", ".join(kind.value for kind in StepKind),
+            services=", ".join(services),
+            max_steps=str(self._max_steps),
+        )
+        messages = [
+            Message(role="system", content=system),
+            Message(role="user", content=_describe(alert, catalog)),
+        ]
+        problems: list[str] = []
+        usage = Usage()
+        for source in (PlanSource.MODEL, PlanSource.RETRY):
+            try:
+                response = await self._llm.complete(
+                    LLMRequest(task=LLMTask.PLAN, messages=tuple(messages), schema=PlanSpec)
+                )
+            except LLMError as exc:
+                usage += _spent(exc)
+                problems.append(f"the model call failed: {exc}")
+                break
+            usage += _spent(response)
+            spec = response.value
+            try:
+                graph = build_graph(spec, alert, catalog, self._max_steps)
+            except PlanError as exc:
+                problems.append(str(exc))
+                logger.warning("planner: rejected plan for %s: %s", alert.name, exc)
+                messages += [
+                    Message(role="assistant", content=spec.model_dump_json()),
+                    Message(
+                        role="user",
+                        content=f"That plan is invalid: {exc}. Reply with a corrected plan "
+                        "in the same JSON shape.",
+                    ),
+                ]
+                continue
+            return Plan(
+                graph=graph,
+                source=source,
+                prompt=prompt.ref,
+                rationale=spec.rationale,
+                problems=tuple(problems),
+                usage=usage,
+            )
+        logger.warning(
+            "planner: falling back to the default plan for %s after: %s",
+            alert.name,
+            "; ".join(problems),
+        )
+        fallback = default_plan(alert, catalog, self._max_steps)
+        return Plan(
+            graph=build_graph(fallback, alert, catalog, self._max_steps),
+            source=PlanSource.FALLBACK,
+            prompt=prompt.ref,
+            rationale=fallback.rationale,
+            problems=tuple(problems),
+            usage=usage,
+        )
+
+
+def _describe(alert: Alert, catalog: ServiceCatalog) -> str:
+    """The user message: the alert and the catalog, as JSON."""
+    services = [
+        {
+            "name": name,
+            "description": catalog.get(name).description,
+            "calls": list(catalog.dependencies(name)),
+        }
+        for name in catalog.names
+    ]
+    return json.dumps({"alert": alert.model_dump(mode="json"), "services": services})

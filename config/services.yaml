@@ -1,0 +1,17 @@
+# Service catalog for the demo shop: what each service does, what it calls, where its code is.
+# The planner uses it to decide which upstream services to check when an alert fires.
+services:
+  gateway:
+    description: Public HTTP entry point; forwards order requests.
+    depends_on: [orders]
+    code_paths: [demo/services/gateway.py]
+  orders:
+    description: Creates orders; reserves stock and charges payment.
+    depends_on: [inventory, payments]
+    code_paths: [demo/services/orders.py]
+  inventory:
+    description: Tracks and reserves stock.
+    code_paths: [demo/services/inventory.py]
+  payments:
+    description: Charges payment cards.
+    code_paths: [demo/services/payments.py]
