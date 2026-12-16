@@ -1,0 +1,170 @@
+"""RunService: the use cases behind the API. Plans a run, saves it and queues it for a worker."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+from dataclasses import dataclass
+from uuid import UUID, uuid4
+
+from incidentpilot.agents.planner import Planner
+from incidentpilot.api.schemas import AlertmanagerAlert, AlertmanagerPayload, AlertOutcome
+from incidentpilot.domain.budget import Budget
+from incidentpilot.domain.catalog import ServiceCatalog
+from incidentpilot.domain.models import Alert, Severity
+from incidentpilot.domain.ports.clock import Clock
+from incidentpilot.domain.ports.idempotency import IdempotencyStore
+from incidentpilot.domain.ports.run_queue import RunQueue
+from incidentpilot.domain.ports.state_store import StateStore
+from incidentpilot.domain.run import Run
+
+logger = logging.getLogger(__name__)
+
+
+class RunNotFoundError(LookupError):
+    def __init__(self, run_id: UUID) -> None:
+        super().__init__(f"no run with id {run_id}")
+        self.run_id = run_id
+
+
+class KeyReusedError(Exception):
+    """The idempotency key was used before for a different request."""
+
+
+class RequestInProgressError(Exception):
+    """The idempotency key's first request is still being planned."""
+
+
+@dataclass(frozen=True)
+class Started:
+    run: Run
+    created: bool
+    """False when the key had already started this run (a replay)."""
+
+
+class RunService:
+    """Starts runs once per key and reads them back. Workers execute the queued runs."""
+
+    def __init__(
+        self,
+        planner: Planner,
+        catalog: ServiceCatalog,
+        store: StateStore,
+        queue: RunQueue,
+        idempotency: IdempotencyStore,
+        clock: Clock,
+        *,
+        default_budget: Budget | None = None,
+        key_ttl_s: float = 24 * 3600,
+    ) -> None:
+        self.planner = planner
+        self.catalog = catalog
+        self.store = store
+        self.queue = queue
+        self.idempotency = idempotency
+        self.clock = clock
+        self.default_budget = default_budget or Budget()
+        self.key_ttl_s = key_ttl_s
+
+    async def start(self, alert: Alert, key: str, budget: Budget | None = None) -> Started:
+        """Plan, save and queue a run for the alert, unless ``key`` already started one.
+
+        Raises KeyReusedError when the key started a run for a different request, and
+        RequestInProgressError while the key's first request is still being planned.
+        """
+        chosen = budget or self.default_budget
+        digest = _digest(alert, chosen)
+        run_id = uuid4()
+        value = f"{run_id} {digest}"
+        held = await self.idempotency.remember(key, value, self.key_ttl_s)
+        if held is not None:
+            return await self._replay(key, held, digest)
+        try:
+            plan = await self.planner.plan(alert, self.catalog)
+            run = plan.start_run(self.clock.now(), chosen, run_id=run_id)
+            await self.store.save_run(run)
+            await self.queue.enqueue(run.id)
+        except BaseException:
+            await self.idempotency.forget(key, value)
+            raise
+        logger.info(
+            "started run %s for %s on %s (%s plan)", run.id, alert.name, alert.service, plan.source
+        )
+        return Started(run, created=True)
+
+    async def _replay(self, key: str, held: str, digest: str) -> Started:
+        held_id, _, held_digest = held.partition(" ")
+        if held_digest != digest:
+            msg = f"the key {key!r} was already used for a different request"
+            raise KeyReusedError(msg)
+        run = await self.store.load_run(UUID(held_id))
+        if run is None:
+            msg = f"the first request with key {key!r} is still being processed"
+            raise RequestInProgressError(msg)
+        return Started(run, created=False)
+
+    async def get(self, run_id: UUID) -> Run:
+        run = await self.store.load_run(run_id)
+        if run is None:
+            raise RunNotFoundError(run_id)
+        return run
+
+    async def from_alertmanager(self, payload: AlertmanagerPayload) -> list[AlertOutcome]:
+        """Start one run per firing alert. A repeat of the same alert starts nothing new."""
+        outcomes: list[AlertOutcome] = []
+        for item in payload.alerts:
+            fingerprint = item.fingerprint or _label_fingerprint(item.labels)
+            if item.status != "firing":
+                outcomes.append(AlertOutcome(fingerprint=fingerprint, ignored="resolved"))
+                continue
+            alert = to_alert(item)
+            if alert is None:
+                outcomes.append(
+                    AlertOutcome(fingerprint=fingerprint, ignored="no alertname or service label")
+                )
+                continue
+            key = f"alertmanager:{fingerprint}:{item.starts_at.isoformat()}"
+            try:
+                started = await self.start(alert, key)
+            except RequestInProgressError:
+                outcomes.append(AlertOutcome(fingerprint=fingerprint, duplicate=True))
+                continue
+            outcomes.append(
+                AlertOutcome(
+                    fingerprint=fingerprint, run_id=started.run.id, duplicate=not started.created
+                )
+            )
+        return outcomes
+
+
+def to_alert(item: AlertmanagerAlert) -> Alert | None:
+    """The domain Alert for an Alertmanager alert, or None without alertname and service."""
+    name = item.labels.get("alertname", "").strip()
+    service = item.labels.get("service", "").strip()
+    if not name or not service:
+        return None
+    raw = item.labels.get("severity", "").lower()
+    severity = Severity(raw) if raw in set(Severity) else Severity.WARNING
+    summary = item.annotations.get("summary") or item.annotations.get("description") or ""
+    return Alert(
+        name=name,
+        service=service,
+        severity=severity,
+        summary=summary,
+        labels=dict(item.labels),
+        starts_at=item.starts_at,
+    )
+
+
+def _digest(alert: Alert, budget: Budget) -> str:
+    body = json.dumps(
+        {"alert": alert.model_dump(mode="json"), "budget": budget.model_dump(mode="json")},
+        sort_keys=True,
+    )
+    return hashlib.sha256(body.encode()).hexdigest()
+
+
+def _label_fingerprint(labels: dict[str, str]) -> str:
+    """Alertmanager's own fingerprint is a label hash; make one when it is missing."""
+    return hashlib.sha256(json.dumps(labels, sort_keys=True).encode()).hexdigest()[:16]

@@ -1,6 +1,8 @@
 """Settings loaded only from environment variables (and a local, git-ignored .env)."""
 
+from decimal import Decimal
 from enum import StrEnum
+from pathlib import Path
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -55,3 +57,25 @@ class Settings(BaseSettings):
     llm_tokens_per_minute: int | None = Field(
         default=None, gt=0, description="Override every model's token-per-minute limit."
     )
+    webhook_secret: SecretStr | None = Field(
+        default=None,
+        description="Shared secret of the Alertmanager webhook (INCIDENTPILOT_WEBHOOK_SECRET)."
+        " The webhook is off while it is unset.",
+    )
+    catalog_path: Path = Field(
+        default=Path("config/services.yaml"), description="Service catalog the planner uses."
+    )
+    plan_max_steps: int = Field(default=8, ge=1, description="Most steps a plan may have.")
+    run_max_tokens: int | None = Field(
+        default=60_000, ge=0, description="Default token budget of a run."
+    )
+    run_max_cost_usd: Decimal | None = Field(
+        default=Decimal("0.25"), ge=0, description="Default cost budget of a run, in USD."
+    )
+    run_max_wall_s: float | None = Field(
+        default=600.0, ge=0, description="Default wall-time budget of a run, in seconds."
+    )
+    idempotency_ttl_s: float = Field(
+        default=24 * 3600, gt=0, description="How long an Idempotency-Key or alert is remembered."
+    )
+    worker_concurrency: int = Field(default=4, ge=1, description="Steps run at once per run.")

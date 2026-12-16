@@ -1,23 +1,54 @@
 """Composition root: the only module that picks concrete adapters for ports."""
 
+import asyncio
+import logging
+import signal
 from collections.abc import AsyncIterator, Mapping
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 
 import httpx
+from fastapi import FastAPI
 from redis.asyncio import Redis
 
+from incidentpilot.adapters.catalog import load_service_catalog
 from incidentpilot.adapters.clock import SystemClock
 from incidentpilot.adapters.events import LoggingEventSink
 from incidentpilot.adapters.groq import DEFAULT_CATALOG, GroqLLMClient
-from incidentpilot.adapters.memory import InMemoryIncidentRepository
+from incidentpilot.adapters.mcp import McpToolPort, stdio_server
+from incidentpilot.adapters.memory import (
+    InMemoryIdempotencyStore,
+    InMemoryIncidentRepository,
+    InMemoryRunQueue,
+    InMemoryStateStore,
+)
 from incidentpilot.adapters.postgres import PostgresStateStore, create_engine, migrate
+from incidentpilot.adapters.redis_idempotency import RedisIdempotencyStore
 from incidentpilot.adapters.redis_queue import RedisRunQueue
+from incidentpilot.agents.base import AgentDeps
+from incidentpilot.agents.planner import Planner
+from incidentpilot.agents.prompts import PromptRegistry
+from incidentpilot.agents.registry import investigator_registry
+from incidentpilot.api import RunService, create_app
 from incidentpilot.config import Settings
+from incidentpilot.domain.budget import Budget
+from incidentpilot.domain.ports.clock import Clock
 from incidentpilot.domain.ports.event_sink import EventSink
+from incidentpilot.domain.ports.idempotency import IdempotencyStore
 from incidentpilot.domain.ports.llm_client import LLMClient
+from incidentpilot.domain.ports.run_queue import RunQueue
+from incidentpilot.domain.ports.state_store import StateStore
+from incidentpilot.domain.ports.tool_port import ToolPort
 from incidentpilot.domain.services import IncidentService
 from incidentpilot.orchestrator import DagScheduler, StepHandler, Worker
+
+logger = logging.getLogger(__name__)
+
+TOOL_SERVERS = (
+    "incidentpilot.mcp_servers.observability",
+    "incidentpilot.mcp_servers.repo_runbook",
+)
+"""MCP servers the agents use, started as child processes (stdio)."""
 
 
 @dataclass(frozen=True)
@@ -84,3 +115,131 @@ async def llm_client(settings: Settings | None = None) -> AsyncIterator[LLMClien
         yield GroqLLMClient(
             http, resolved.groq_api_key, catalog=catalog, base_url=resolved.groq_base_url
         )
+
+
+def default_budget(settings: Settings) -> Budget:
+    """The budget of a run that asks for none."""
+    return Budget(
+        max_tokens=settings.run_max_tokens,
+        max_cost_usd=settings.run_max_cost_usd,
+        max_steps=settings.plan_max_steps + 4,
+        max_wall_s=settings.run_max_wall_s,
+    )
+
+
+def investigator_handlers(
+    tools: ToolPort, llm: LLMClient, events: EventSink, clock: Clock
+) -> Mapping[str, StepHandler]:
+    """The logs, metrics and code agents, by step action."""
+    deps = AgentDeps(tools=tools, llm=llm, prompts=PromptRegistry(), events=events, clock=clock)
+    return investigator_registry(deps).handlers()
+
+
+@asynccontextmanager
+async def tool_port() -> AsyncIterator[ToolPort]:
+    """Both MCP tool servers as one ToolPort; their processes stop on exit."""
+    async with McpToolPort.connect([stdio_server(module) for module in TOOL_SERVERS]) as port:
+        yield port
+
+
+@asynccontextmanager
+async def api_runtime(
+    settings: Settings | None = None,
+    *,
+    llm: LLMClient | None = None,
+    tools: ToolPort | None = None,
+) -> AsyncIterator[RunService]:
+    """The RunService behind the API.
+
+    With INCIDENTPILOT_DATABASE_URL set, runs are saved in Postgres and queued in Redis for
+    separate worker processes (``python -m incidentpilot worker``). Without it (local mode)
+    everything lives in this process: in-memory storage and one worker in the background,
+    so a laptop needs no database. ``llm`` and ``tools`` replace the real ones in tests.
+    """
+    resolved = settings or Settings()
+    clock = SystemClock()
+    events = LoggingEventSink()
+    async with AsyncExitStack() as stack:
+        model = llm if llm is not None else await stack.enter_async_context(llm_client(resolved))
+        store: StateStore
+        queue: RunQueue
+        idempotency: IdempotencyStore
+        if resolved.database_url is None:
+            store, queue = InMemoryStateStore(), InMemoryRunQueue()
+            idempotency = InMemoryIdempotencyStore()
+            port = tools if tools is not None else await stack.enter_async_context(tool_port())
+            scheduler = DagScheduler(
+                investigator_handlers(port, model, events, clock),
+                store,
+                events,
+                clock,
+                concurrency=resolved.worker_concurrency,
+            )
+            worker = Worker(queue, store, scheduler, lease_ttl_s=resolved.lease_ttl_s)
+            stop = asyncio.Event()
+            task = asyncio.create_task(worker.run_forever(stop), name="local-worker")
+            stack.push_async_callback(_stop_worker, stop, task)
+            logger.info("local mode: runs are kept in memory and run in this process")
+        else:
+            engine = create_engine(resolved.database_url.get_secret_value())
+            stack.push_async_callback(engine.dispose)
+            redis = Redis.from_url(resolved.redis_url.get_secret_value())
+            stack.push_async_callback(redis.aclose)
+            await migrate(engine)
+            store, queue = PostgresStateStore(engine), RedisRunQueue(redis)
+            idempotency = RedisIdempotencyStore(redis)
+        yield RunService(
+            Planner(model, PromptRegistry(), max_steps=resolved.plan_max_steps),
+            load_service_catalog(resolved.catalog_path),
+            store,
+            queue,
+            idempotency,
+            clock,
+            default_budget=default_budget(resolved),
+            key_ttl_s=resolved.idempotency_ttl_s,
+        )
+
+
+async def _stop_worker(stop: asyncio.Event, task: asyncio.Task[int]) -> None:
+    stop.set()
+    try:
+        await asyncio.wait_for(task, timeout=5)
+    except TimeoutError:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+def create_api(
+    settings: Settings | None = None,
+    *,
+    llm: LLMClient | None = None,
+    tools: ToolPort | None = None,
+) -> FastAPI:
+    """The API app for uvicorn (``--factory``). Builds its RunService at startup."""
+    resolved = settings or Settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        async with api_runtime(resolved, llm=llm, tools=tools) as service:
+            app.state.service = service
+            yield
+            app.state.service = None
+
+    return create_app(webhook_secret=resolved.webhook_secret, lifespan=lifespan)
+
+
+async def run_worker(settings: Settings | None = None) -> int:
+    """Work runs from Postgres and Redis until SIGINT or SIGTERM; return how many finished."""
+    resolved = settings or Settings()
+    clock = SystemClock()
+    events = LoggingEventSink()
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, stop.set)
+    async with llm_client(resolved) as llm, tool_port() as tools:
+        handlers = investigator_handlers(tools, llm, events, clock)
+        async with worker_runtime(
+            handlers, resolved, events=events, concurrency=resolved.worker_concurrency
+        ) as worker:
+            return await worker.run_forever(stop)
