@@ -1,0 +1,178 @@
+"""Planner: alert plus catalog in, validated TaskGraph out; retry once, then the default plan."""
+
+import json
+import logging
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any
+
+import pytest
+
+from incidentpilot.adapters.fake_llm import FakeLLM
+from incidentpilot.agents.planner import Plan, Planner, PlanSource
+from incidentpilot.agents.prompts import PromptRegistry
+from incidentpilot.domain.budget import Budget, Usage
+from incidentpilot.domain.catalog import ServiceCatalog, ServiceInfo
+from incidentpilot.domain.llm import LLMRequest, LLMTask, LLMUnavailableError, ModelPrice
+from incidentpilot.domain.models import Alert, Severity
+from incidentpilot.domain.plan import PlanSpec, default_plan
+from incidentpilot.domain.run import RunStatus
+
+NOW = datetime(2026, 12, 15, 20, 5, tzinfo=UTC)
+ALERT = Alert(
+    name="HighErrorRate",
+    service="orders",
+    severity=Severity.CRITICAL,
+    summary="5xx above 5%",
+    starts_at=datetime(2026, 12, 15, 20, 0, tzinfo=UTC),
+)
+CATALOG = ServiceCatalog.of(
+    ServiceInfo(name="orders", depends_on=("payments",), description="Takes orders"),
+    ServiceInfo(name="payments", description="Charges cards"),
+)
+GOOD: dict[str, Any] = {
+    "rationale": "Errors on orders; payments is its only upstream.",
+    "steps": [
+        {"id": "metrics-orders", "kind": "metrics", "service": "orders", "question": "5xx?"},
+        {"id": "logs-payments", "kind": "logs", "service": "payments", "question": "errors?"},
+        {
+            "id": "code-orders",
+            "kind": "code",
+            "service": "orders",
+            "question": "What changed?",
+            "depends_on": ["metrics-orders", "logs-payments"],
+        },
+    ],
+}
+CYCLIC: dict[str, Any] = {
+    "steps": [
+        {"id": "a", "kind": "logs", "service": "orders", "depends_on": ["b"]},
+        {"id": "b", "kind": "metrics", "service": "orders", "depends_on": ["a"]},
+    ]
+}
+UNKNOWN_KIND: dict[str, Any] = {"steps": [{"id": "t", "kind": "traces", "service": "orders"}]}
+
+
+def planner(llm: FakeLLM, max_steps: int = 5) -> Planner:
+    return Planner(llm, PromptRegistry(), max_steps=max_steps)
+
+
+async def test_a_valid_plan_is_used_as_is() -> None:
+    llm = FakeLLM({LLMTask.PLAN: [GOOD]})
+    plan = await planner(llm).plan(ALERT, CATALOG)
+    assert plan.source is PlanSource.MODEL
+    assert plan.graph.topological_order() == ("logs-payments", "metrics-orders", "code-orders")
+    assert plan.rationale == GOOD["rationale"]
+    assert plan.problems == ()
+    assert plan.prompt == "planner/v1"
+    assert len(llm.requests) == 1
+
+
+async def test_the_request_asks_for_a_plan_with_the_rules_and_the_alert() -> None:
+    llm = FakeLLM({LLMTask.PLAN: [GOOD]})
+    await planner(llm, max_steps=4).plan(ALERT, CATALOG)
+    request: LLMRequest[Any] = llm.requests[0]
+    assert request.task is LLMTask.PLAN
+    assert request.schema_ is PlanSpec
+    system, user = request.messages
+    assert system.role == "system"
+    assert "Use at most 4 steps." in system.content
+    assert "Use only these step kinds: logs, metrics, code." in system.content
+    assert "Investigate only these services: orders, payments." in system.content
+    assert user.role == "user"
+    sent = json.loads(user.content)
+    assert sent["alert"]["name"] == "HighErrorRate"
+    assert sent["alert"]["service"] == "orders"
+    assert sent["services"] == [
+        {"name": "orders", "description": "Takes orders", "calls": ["payments"]},
+        {"name": "payments", "description": "Charges cards", "calls": []},
+    ]
+
+
+async def test_a_cyclic_plan_is_retried_once_with_the_error() -> None:
+    llm = FakeLLM({LLMTask.PLAN: [CYCLIC, GOOD]})
+    plan = await planner(llm).plan(ALERT, CATALOG)
+    assert plan.source is PlanSource.RETRY
+    assert plan.problems == ("dependency cycle: a -> b -> a",)
+    assert len(plan.graph.steps) == 3
+    retry = llm.requests[1]
+    assert [m.role for m in retry.messages] == ["system", "user", "assistant", "user"]
+    assert json.loads(retry.messages[2].content)["steps"][0]["id"] == "a"
+    assert "dependency cycle: a -> b -> a" in retry.messages[3].content
+    assert "corrected plan" in retry.messages[3].content
+
+
+async def test_two_invalid_plans_fall_back_to_the_default_plan(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    llm = FakeLLM({LLMTask.PLAN: [UNKNOWN_KIND, CYCLIC]})
+    with caplog.at_level(logging.WARNING, logger="incidentpilot.agents.planner"):
+        plan = await planner(llm).plan(ALERT, CATALOG)
+    assert plan.source is PlanSource.FALLBACK
+    assert len(llm.requests) == 2
+    assert plan.problems[0].startswith("step 't' has unknown kind 'traces'")
+    assert plan.problems[1] == "dependency cycle: a -> b -> a"
+    expected = default_plan(ALERT, CATALOG, 5)
+    assert plan.graph.ids == {s.id for s in expected.steps}
+    assert plan.rationale == expected.rationale
+    assert "falling back to the default plan" in caplog.text
+
+
+async def test_a_plan_over_the_step_budget_is_retried() -> None:
+    too_many = {"steps": [{"id": f"s{i}", "kind": "logs", "service": "orders"} for i in range(6)]}
+    llm = FakeLLM({LLMTask.PLAN: [too_many, GOOD]})
+    plan = await planner(llm, max_steps=5).plan(ALERT, CATALOG)
+    assert plan.source is PlanSource.RETRY
+    assert plan.problems == ("the plan has 6 steps; at most 5 are allowed",)
+
+
+async def test_a_failed_model_call_falls_back_without_a_retry() -> None:
+    llm = FakeLLM({LLMTask.PLAN: [LLMUnavailableError("all models are rate limited")]})
+    plan = await planner(llm).plan(ALERT, CATALOG)
+    assert plan.source is PlanSource.FALLBACK
+    assert plan.problems == ("the model call failed: all models are rate limited",)
+    assert len(llm.requests) == 1
+
+
+async def test_a_failed_retry_falls_back() -> None:
+    llm = FakeLLM({LLMTask.PLAN: [CYCLIC, LLMUnavailableError("down")]})
+    plan = await planner(llm).plan(ALERT, CATALOG)
+    assert plan.source is PlanSource.FALLBACK
+    assert plan.problems == ("dependency cycle: a -> b -> a", "the model call failed: down")
+
+
+async def test_usage_adds_up_every_call() -> None:
+    price = ModelPrice(input_per_mtok=Decimal(1), output_per_mtok=Decimal(2))
+    llm = FakeLLM({LLMTask.PLAN: [CYCLIC, GOOD]}, price=price)
+    plan = await planner(llm).plan(ALERT, CATALOG)
+    one_call = 100 + 50
+    assert plan.usage == Usage(tokens=2 * one_call, cost_usd=2 * Decimal("0.0002"))
+
+
+async def test_start_run_records_the_prompt_and_the_planning_cost() -> None:
+    llm = FakeLLM({LLMTask.PLAN: [GOOD]})
+    plan = await planner(llm).plan(ALERT, CATALOG)
+    budget = Budget(max_steps=10)
+    run = plan.start_run(created_at=NOW, budget=budget)
+    assert run.graph == plan.graph
+    assert run.prompts == ("planner/v1",)
+    assert run.usage == plan.usage
+    assert run.budget == budget
+    assert run.status is RunStatus.PENDING
+
+
+def test_max_steps_must_be_positive() -> None:
+    with pytest.raises(ValueError, match="max_steps must be at least 1"):
+        Planner(FakeLLM(), PromptRegistry(), max_steps=0)
+
+
+async def test_a_pinned_prompt_version_is_used(tmp_path: Any) -> None:
+    for version in (1, 2):
+        folder = tmp_path / "planner"
+        folder.mkdir(exist_ok=True)
+        (folder / f"v{version}.md").write_text(f"v{version} $kinds $services $max_steps")
+    llm = FakeLLM({LLMTask.PLAN: [GOOD]})
+    plan = await Planner(llm, PromptRegistry(tmp_path), prompt_version=1).plan(ALERT, CATALOG)
+    assert plan.prompt == "planner/v1"
+    assert llm.requests[0].messages[0].content.startswith("v1 ")
+    assert isinstance(plan, Plan)
