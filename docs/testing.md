@@ -107,6 +107,12 @@ schema; after an intended change, regenerate them with
 tests/unit/test_repo_runbook_contract.py`. A test passes shell metacharacters to every
 repository tool and checks that none of them runs.
 
+**Planner.** `FakeLLM` scripts the model's plans: a valid plan, a cyclic one, an unknown step
+kind, too many steps and a failed call, so every path (use, retry, fall back) is covered with
+no network. A property test checks that the default plan builds a valid graph within the step
+budget for random catalogs and service names. `test_catalog_loader.py` checks that
+`config/services.yaml` lists exactly the demo services and that their code paths exist.
+
 ## Integration tests
 Real dependencies in Docker via Testcontainers, plus real uvicorn processes talking HTTP
 (`tests/demo/test_integration.py`). Marked `integration`; they need Docker locally (without
