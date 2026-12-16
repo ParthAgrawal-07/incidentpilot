@@ -113,6 +113,13 @@ no network. A property test checks that the default plan builds a valid graph wi
 budget for random catalogs and service names. `test_catalog_loader.py` checks that
 `config/services.yaml` lists exactly the demo services and that their code paths exist.
 
+**Agents.** A scripted `ToolPort` and `FakeLLM` drive each agent with no network:
+grounded and dropped claims, a failed call among good ones, every call failing (raised for a
+retry), no evidence (no model call), the budget charge and a run out of tokens, a broken event
+sink, and a tool outside the agent's list. `test_grounding.py` covers the domain rule alone.
+One live test (`tests/live/test_agents_live.py`) runs the logs agent against the real model
+with scripted log lines and checks that every finding cites them.
+
 ## Integration tests
 Real dependencies in Docker via Testcontainers, plus real uvicorn processes talking HTTP
 (`tests/demo/test_integration.py`). Marked `integration`; they need Docker locally (without

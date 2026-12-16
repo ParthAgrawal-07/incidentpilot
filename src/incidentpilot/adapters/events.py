@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from incidentpilot.domain.events import RunEvent
 from incidentpilot.domain.ports.event_sink import EventSink
 
-_FAILURES = {"step_failed", "step_retrying"}
+_FAILURES = {"step_failed", "step_retrying", "claim_dropped"}
 
 
 class LoggingEventSink:

@@ -1,0 +1,270 @@
+"""InvestigatorAgent: the shared shape of every evidence-gathering agent (Template Method).
+
+Each step of an investigation is one agent run. The base class fixes the order and the rules:
+
+1. read the step's task (service, question, alert, time window) from its inputs;
+2. ``gather``: the subclass calls its own tools through ``ToolCalls``, which refuses any tool
+   outside the agent's list, publishes a ``ToolCalled`` event per call, and keeps the evidence;
+3. ask the model (task SUMMARIZE, charged to the run's budget) for a summary and claims that
+   cite the evidence by citation id;
+4. keep only grounded claims as Findings; drop and log the rest (FR-5, ``ClaimDropped``).
+
+Subclasses only say which tools they may use and how to gather (ADR-0014).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from abc import ABC, abstractmethod
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import ClassVar, final
+
+from pydantic import JsonValue, ValidationError
+
+from incidentpilot.agents.prompts import PromptRegistry
+from incidentpilot.domain.events import ClaimDropped, RunEvent, ToolCalled
+from incidentpilot.domain.findings import Evidence
+from incidentpilot.domain.grounding import AgentReport, ground_claims
+from incidentpilot.domain.llm import LLMRequest, LLMTask, Message
+from incidentpilot.domain.models import Alert
+from incidentpilot.domain.plan import StepKind
+from incidentpilot.domain.ports.clock import Clock
+from incidentpilot.domain.ports.event_sink import EventSink
+from incidentpilot.domain.ports.llm_client import LLMClient
+from incidentpilot.domain.ports.tool_port import ToolPort
+from incidentpilot.domain.run import StepResult
+from incidentpilot.domain.tools import ToolCallError, ToolResult
+from incidentpilot.orchestrator.context import NonRetryableStepError, StepContext
+from incidentpilot.orchestrator.llm import BudgetedLLMClient
+
+logger = logging.getLogger(__name__)
+
+
+class ToolNotAllowedError(NonRetryableStepError):
+    """An agent tried a tool outside its own list. A bug in the agent, so never retried."""
+
+
+@dataclass(frozen=True)
+class AgentDeps:
+    """What every investigator needs. Built once in bootstrap and shared by all agents."""
+
+    tools: ToolPort
+    llm: LLMClient
+    prompts: PromptRegistry
+    events: EventSink
+    clock: Clock
+    prompt_versions: Mapping[str, int] = field(default_factory=dict)
+    """Pin a prompt version per agent kind, e.g. ``{"logs": 1}``; newest otherwise."""
+    max_evidence: int = 60
+    """Most evidence items shown to the model in one step."""
+
+
+@dataclass(frozen=True)
+class AgentTask:
+    """What one step asks an agent to do, read from the step's inputs."""
+
+    step_id: str
+    service: str
+    question: str
+    alert: Alert
+    start: datetime
+    end: datetime
+    upstream: Mapping[str, str]
+    """Summaries from the steps this one depends on, by step id."""
+
+    @classmethod
+    def from_context(
+        cls, ctx: StepContext, now: datetime, before: timedelta, after: timedelta
+    ) -> AgentTask:
+        """Read the task; a step without a valid service or alert can never succeed."""
+        inputs = ctx.step.inputs
+        service = inputs.get("service")
+        if not isinstance(service, str) or not service:
+            msg = f"step {ctx.step.id!r} has no service in its inputs"
+            raise NonRetryableStepError(msg)
+        try:
+            alert = Alert.model_validate(inputs.get("alert"))
+        except ValidationError as exc:
+            msg = f"step {ctx.step.id!r} has no valid alert in its inputs"
+            raise NonRetryableStepError(msg) from exc
+        question = inputs.get("question")
+        start = alert.starts_at - before
+        end = min(now, alert.starts_at + after)
+        if end <= start:
+            end = alert.starts_at + after
+        upstream = {
+            step_id: summary
+            for step_id, output in ctx.upstream.items()
+            if isinstance(summary := output.get("summary"), str) and summary
+        }
+        return cls(
+            step_id=ctx.step.id,
+            service=service,
+            question=question if isinstance(question, str) else "",
+            alert=alert,
+            start=start,
+            end=end,
+            upstream=upstream,
+        )
+
+
+class ToolCalls:
+    """The only way an agent reaches its tools during ``gather``."""
+
+    def __init__(self, agent: InvestigatorAgent, ctx: StepContext, allowed: frozenset[str]) -> None:
+        self._agent = agent
+        self._ctx = ctx
+        self._allowed = allowed
+        self.results: list[ToolResult] = []
+        self.errors: list[ToolCallError] = []
+
+    async def call(self, tool: str, arguments: Mapping[str, JsonValue]) -> ToolResult | None:
+        """Call one tool. Returns None (and records the error) if the call failed."""
+        if tool not in self._allowed:
+            msg = f"{type(self._agent).__name__} may not call {tool!r}"
+            raise ToolNotAllowedError(msg)
+        try:
+            result = await self._agent.deps.tools.call(tool, arguments)
+        except ToolCallError as exc:
+            self.errors.append(exc)
+            logger.warning("step %s: tool call failed: %s", self._ctx.step.id, exc)
+            await self._agent.emit(
+                ToolCalled(
+                    run_id=self._ctx.run_id,
+                    at=self._agent.deps.clock.now(),
+                    step_id=self._ctx.step.id,
+                    tool=tool,
+                    error=str(exc),
+                )
+            )
+            return None
+        self.results.append(result)
+        await self._agent.emit(
+            ToolCalled(
+                run_id=self._ctx.run_id,
+                at=self._agent.deps.clock.now(),
+                step_id=self._ctx.step.id,
+                tool=tool,
+                items=len(result.items),
+                truncated=result.truncated,
+            )
+        )
+        return result
+
+
+class InvestigatorAgent(ABC):
+    """Base class of the logs, metrics and code agents. Subclasses implement ``gather``."""
+
+    kind: ClassVar[StepKind]
+    tools: ClassVar[frozenset[str]]
+    """The only tools this agent may call."""
+    window_before: ClassVar[timedelta] = timedelta(minutes=15)
+    window_after: ClassVar[timedelta] = timedelta(minutes=10)
+
+    def __init__(self, deps: AgentDeps) -> None:
+        self.deps = deps
+
+    @property
+    def action(self) -> str:
+        """The step action this agent handles, e.g. ``logs_agent``."""
+        return self.kind.action
+
+    @abstractmethod
+    async def gather(self, task: AgentTask, tools: ToolCalls) -> None:
+        """Call this agent's tools for the task. Failed calls are recorded, not raised."""
+
+    async def emit(self, event: RunEvent) -> None:
+        """Publish an event; a failing sink never fails the step."""
+        try:
+            await self.deps.events.publish(event)
+        except Exception:
+            logger.exception("event sink failed on %s", event.kind)
+
+    @final
+    async def __call__(self, ctx: StepContext) -> StepResult:
+        task = AgentTask.from_context(
+            ctx, self.deps.clock.now(), self.window_before, self.window_after
+        )
+        calls = ToolCalls(self, ctx, self.tools)
+        await self.gather(task, calls)
+        if calls.errors and not calls.results:
+            raise calls.errors[0]  # every call failed: let the scheduler retry the step
+        evidence: dict[str, Evidence] = {}
+        for result in calls.results:
+            for item in result.evidence():
+                if item.id is not None:
+                    evidence.setdefault(item.id, item)
+        output: dict[str, JsonValue] = {
+            "tools": [
+                {
+                    "tool": r.tool,
+                    "query": r.query,
+                    "items": len(r.items),
+                    "truncated": r.truncated,
+                }
+                for r in calls.results
+            ],
+            "tool_errors": [str(e) for e in calls.errors],
+            "evidence": len(evidence),
+        }
+        if not evidence:
+            output["summary"] = f"No {self.kind.value} evidence found for {task.service}."
+            return StepResult(output=output)
+        prompt = self.deps.prompts.get(
+            self.kind.value, self.deps.prompt_versions.get(self.kind.value)
+        )
+        shown = list(evidence.values())[: self.deps.max_evidence]
+        request = LLMRequest(
+            task=LLMTask.SUMMARIZE,
+            messages=(
+                Message(role="system", content=prompt.render(service=task.service)),
+                Message(role="user", content=_describe(task, shown, calls.results)),
+            ),
+            schema=AgentReport,
+        )
+        response = await BudgetedLLMClient(self.deps.llm, ctx.budget).complete(request)
+        grounded = ground_claims(ctx.step.id, response.value, evidence, task.service)
+        for dropped in grounded.dropped:
+            logger.warning(
+                "step %s: dropped claim %r: %s", ctx.step.id, dropped.claim, dropped.reason
+            )
+            await self.emit(
+                ClaimDropped(
+                    run_id=ctx.run_id,
+                    at=self.deps.clock.now(),
+                    step_id=ctx.step.id,
+                    claim=dropped.claim,
+                    reason=dropped.reason,
+                )
+            )
+        output["summary"] = response.value.summary
+        output["prompt"] = prompt.ref
+        output["dropped_claims"] = len(grounded.dropped)
+        return StepResult(output=output, findings=grounded.findings)
+
+
+def _describe(task: AgentTask, shown: list[Evidence], results: list[ToolResult]) -> str:
+    """The user message: the task, earlier steps' summaries, and the evidence to cite."""
+    return json.dumps(
+        {
+            "question": task.question,
+            "service": task.service,
+            "alert": task.alert.model_dump(mode="json"),
+            "window": {"start": task.start.isoformat(), "end": task.end.isoformat()},
+            "earlier_findings": dict(task.upstream),
+            "capped_results": [r.query for r in results if r.truncated],
+            "evidence": [
+                {
+                    "id": e.id,
+                    "source": e.source,
+                    "query": e.query,
+                    "observed_at": e.observed_at.isoformat(),
+                    "summary": e.summary,
+                }
+                for e in shown
+            ],
+        }
+    )

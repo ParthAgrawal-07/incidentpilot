@@ -94,6 +94,17 @@ records the prompt versions it used.
 Design: [ADR-0013](docs/adr/0013-planner-and-versioned-prompts.md), diagrams:
 [planner.md](docs/architecture/planner.md).
 
+## Investigating each step (IP-13)
+
+Each step is run by the logs, metrics or code agent. An agent calls only its own tools with
+fixed queries for the alert's time window, asks the model to summarize what it found, and
+keeps only the claims that cite evidence its tools returned in that step. Other claims are
+dropped, logged and published as `ClaimDropped` events. Every tool call is published as a
+`ToolCalled` event, and the model call is charged to the run's budget.
+
+Design: [ADR-0014](docs/adr/0014-investigator-agents-and-grounding.md), diagrams:
+[agents.md](docs/architecture/agents.md).
+
 ## Layout (hexagonal / ports and adapters)
 
 ```

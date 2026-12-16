@@ -62,6 +62,26 @@ class StepSkipped(_Event):
     reason: str
 
 
+class ToolCalled(_Event):
+    """An agent called a tool. ``error`` is set when the call failed."""
+
+    kind: Literal["tool_called"] = "tool_called"
+    step_id: str
+    tool: str
+    items: int = Field(default=0, ge=0)
+    truncated: bool = False
+    error: str | None = None
+
+
+class ClaimDropped(_Event):
+    """An agent's claim was not kept because its citations do not hold up (FR-5)."""
+
+    kind: Literal["claim_dropped"] = "claim_dropped"
+    step_id: str
+    claim: str
+    reason: str
+
+
 class RunFinished(_Event):
     kind: Literal["run_finished"] = "run_finished"
     status: RunStatus
@@ -70,6 +90,14 @@ class RunFinished(_Event):
 
 
 RunEvent = Annotated[
-    RunStarted | StepStarted | StepFinished | StepRetrying | StepFailed | StepSkipped | RunFinished,
+    RunStarted
+    | StepStarted
+    | StepFinished
+    | StepRetrying
+    | StepFailed
+    | StepSkipped
+    | ToolCalled
+    | ClaimDropped
+    | RunFinished,
     Field(discriminator="kind"),
 ]
