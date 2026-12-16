@@ -1,0 +1,256 @@
+{
+    "status": "success",
+    "data": {
+        "resultType": "streams",
+        "result": [
+            {
+                "stream": {
+                    "detected_level": "error",
+                    "job": "demo",
+                    "level": "error",
+                    "service": "payments",
+                    "service_name": "payments",
+                    "trace_id": "0e822209aa0f44d1885f7570f7dd89ab"
+                },
+                "values": [
+                    [
+                        "1797366094817008297",
+                        "{\"ts\": \"2026-12-15T20:21:34.816691+00:00\", \"level\": \"error\", \"service\": \"payments\", \"trace_id\": \"0e822209aa0f44d1885f7570f7dd89ab\", \"message\": \"unhandled error\", \"route\": \"/charge\"}"
+                    ]
+                ]
+            },
+            {
+                "stream": {
+                    "detected_level": "error",
+                    "job": "demo",
+                    "level": "error",
+                    "service": "payments",
+                    "service_name": "payments",
+                    "trace_id": "184da5376b4246aa909d094454603ff3"
+                },
+                "values": [
+                    [
+                        "1797366095018258153",
+                        "{\"ts\": \"2026-12-15T20:21:35.017917+00:00\", \"level\": \"error\", \"service\": \"payments\", \"trace_id\": \"184da5376b4246aa909d094454603ff3\", \"message\": \"unhandled error\", \"route\": \"/charge\"}"
+                    ]
+                ]
+            },
+            {
+                "stream": {
+                    "detected_level": "error",
+                    "job": "demo",
+                    "level": "error",
+                    "service": "payments",
+                    "service_name": "payments",
+                    "trace_id": "a7e7872a33c942dd8ca680e0f39d0aa5"
+                },
+                "values": [
+                    [
+                        "1797366096222115052",
+                        "{\"ts\": \"2026-12-15T20:21:36.221915+00:00\", \"level\": \"error\", \"service\": \"payments\", \"trace_id\": \"a7e7872a33c942dd8ca680e0f39d0aa5\", \"message\": \"unhandled error\", \"route\": \"/charge\"}"
+                    ]
+                ]
+            },
+            {
+                "stream": {
+                    "detected_level": "error",
+                    "job": "demo",
+                    "level": "error",
+                    "service": "payments",
+                    "service_name": "payments",
+                    "trace_id": "ad5e5d71de784db9afc835543522e006"
+                },
+                "values": [
+                    [
+                        "1797366095824173922",
+                        "{\"ts\": \"2026-12-15T20:21:35.823909+00:00\", \"level\": \"error\", \"service\": \"payments\", \"trace_id\": \"ad5e5d71de784db9afc835543522e006\", \"message\": \"unhandled error\", \"route\": \"/charge\"}"
+                    ]
+                ]
+            },
+            {
+                "stream": {
+                    "detected_level": "error",
+                    "job": "demo",
+                    "level": "error",
+                    "service": "payments",
+                    "service_name": "payments",
+                    "trace_id": "c4df113e958c4e61a73bade917394752"
+                },
+                "values": [
+                    [
+                        "1797366096423826359",
+                        "{\"ts\": \"2026-12-15T20:21:36.423563+00:00\", \"level\": \"error\", \"service\": \"payments\", \"trace_id\": \"c4df113e958c4e61a73bade917394752\", \"message\": \"unhandled error\", \"route\": \"/charge\"}"
+                    ]
+                ]
+            },
+            {
+                "stream": {
+                    "detected_level": "error",
+                    "job": "demo",
+                    "level": "error",
+                    "service": "payments",
+                    "service_name": "payments",
+                    "trace_id": "d5bb1b6cdd5143ff9f9935d67eed54af"
+                },
+                "values": [
+                    [
+                        "1797366096021983507",
+                        "{\"ts\": \"2026-12-15T20:21:36.021674+00:00\", \"level\": \"error\", \"service\": \"payments\", \"trace_id\": \"d5bb1b6cdd5143ff9f9935d67eed54af\", \"message\": \"unhandled error\", \"route\": \"/charge\"}"
+                    ]
+                ]
+            }
+        ],
+        "stats": {
+            "summary": {
+                "bytesProcessedPerSecond": 31019942,
+                "linesProcessedPerSecond": 136825,
+                "totalBytesProcessed": 266612,
+                "totalLinesProcessed": 1176,
+                "execTime": 0.008595,
+                "queueTime": 0.00032,
+                "subqueries": 0,
+                "totalEntriesReturned": 6,
+                "splits": 0,
+                "shards": 1,
+                "totalPostFilterLines": 381,
+                "totalStructuredMetadataBytesProcessed": 18784
+            },
+            "querier": {
+                "store": {
+                    "totalChunksRef": 0,
+                    "totalChunksDownloaded": 0,
+                    "chunksDownloadTime": 0,
+                    "queryReferencedStructuredMetadata": false,
+                    "chunk": {
+                        "headChunkBytes": 0,
+                        "headChunkLines": 0,
+                        "decompressedBytes": 0,
+                        "decompressedLines": 0,
+                        "compressedBytes": 0,
+                        "totalDuplicates": 0,
+                        "postFilterLines": 0,
+                        "headChunkStructuredMetadataBytes": 0,
+                        "decompressedStructuredMetadataBytes": 0
+                    },
+                    "chunkRefsFetchTime": 0,
+                    "congestionControlLatency": 0,
+                    "pipelineWrapperFilteredLines": 0
+                }
+            },
+            "ingester": {
+                "totalReached": 1,
+                "totalChunksMatched": 3,
+                "totalBatches": 1,
+                "totalLinesSent": 6,
+                "store": {
+                    "totalChunksRef": 0,
+                    "totalChunksDownloaded": 0,
+                    "chunksDownloadTime": 0,
+                    "queryReferencedStructuredMetadata": false,
+                    "chunk": {
+                        "headChunkBytes": 266612,
+                        "headChunkLines": 1176,
+                        "decompressedBytes": 0,
+                        "decompressedLines": 0,
+                        "compressedBytes": 0,
+                        "totalDuplicates": 0,
+                        "postFilterLines": 381,
+                        "headChunkStructuredMetadataBytes": 18784,
+                        "decompressedStructuredMetadataBytes": 0
+                    },
+                    "chunkRefsFetchTime": 156736,
+                    "congestionControlLatency": 0,
+                    "pipelineWrapperFilteredLines": 0
+                }
+            },
+            "cache": {
+                "chunk": {
+                    "entriesFound": 0,
+                    "entriesRequested": 0,
+                    "entriesStored": 0,
+                    "bytesReceived": 0,
+                    "bytesSent": 0,
+                    "requests": 0,
+                    "downloadTime": 0,
+                    "queryLengthServed": 0
+                },
+                "index": {
+                    "entriesFound": 0,
+                    "entriesRequested": 0,
+                    "entriesStored": 0,
+                    "bytesReceived": 0,
+                    "bytesSent": 0,
+                    "requests": 0,
+                    "downloadTime": 0,
+                    "queryLengthServed": 0
+                },
+                "result": {
+                    "entriesFound": 0,
+                    "entriesRequested": 0,
+                    "entriesStored": 0,
+                    "bytesReceived": 0,
+                    "bytesSent": 0,
+                    "requests": 0,
+                    "downloadTime": 0,
+                    "queryLengthServed": 0
+                },
+                "statsResult": {
+                    "entriesFound": 0,
+                    "entriesRequested": 0,
+                    "entriesStored": 0,
+                    "bytesReceived": 0,
+                    "bytesSent": 0,
+                    "requests": 0,
+                    "downloadTime": 0,
+                    "queryLengthServed": 0
+                },
+                "volumeResult": {
+                    "entriesFound": 0,
+                    "entriesRequested": 0,
+                    "entriesStored": 0,
+                    "bytesReceived": 0,
+                    "bytesSent": 0,
+                    "requests": 0,
+                    "downloadTime": 0,
+                    "queryLengthServed": 0
+                },
+                "seriesResult": {
+                    "entriesFound": 0,
+                    "entriesRequested": 0,
+                    "entriesStored": 0,
+                    "bytesReceived": 0,
+                    "bytesSent": 0,
+                    "requests": 0,
+                    "downloadTime": 0,
+                    "queryLengthServed": 0
+                },
+                "labelResult": {
+                    "entriesFound": 0,
+                    "entriesRequested": 0,
+                    "entriesStored": 0,
+                    "bytesReceived": 0,
+                    "bytesSent": 0,
+                    "requests": 0,
+                    "downloadTime": 0,
+                    "queryLengthServed": 0
+                },
+                "instantMetricResult": {
+                    "entriesFound": 0,
+                    "entriesRequested": 0,
+                    "entriesStored": 0,
+                    "bytesReceived": 0,
+                    "bytesSent": 0,
+                    "requests": 0,
+                    "downloadTime": 0,
+                    "queryLengthServed": 0
+                }
+            },
+            "index": {
+                "totalChunks": 0,
+                "postFilterChunks": 0,
+                "shardsDuration": 0,
+                "usedBloomFilters": false
+            }
+        }
+    }
+}

@@ -1,0 +1,496 @@
+{
+  "list_alerts": {
+    "input": {
+      "properties": {},
+      "title": "list_alertsArguments",
+      "type": "object"
+    },
+    "output": {
+      "$defs": {
+        "AlertItem": {
+          "additionalProperties": false,
+          "description": "One firing alert. Cite it as ``alert:<hash>``.",
+          "properties": {
+            "annotations": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "title": "Annotations",
+              "type": "object"
+            },
+            "citation_id": {
+              "description": "Stable id to cite this item in a finding.",
+              "title": "Citation Id",
+              "type": "string"
+            },
+            "fingerprint": {
+              "title": "Fingerprint",
+              "type": "string"
+            },
+            "labels": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "title": "Labels",
+              "type": "object"
+            },
+            "name": {
+              "title": "Name",
+              "type": "string"
+            },
+            "observed_at": {
+              "description": "When the observation was made (UTC).",
+              "format": "date-time",
+              "title": "Observed At",
+              "type": "string"
+            },
+            "service": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Service"
+            },
+            "severity": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Severity"
+            },
+            "starts_at": {
+              "format": "date-time",
+              "title": "Starts At",
+              "type": "string"
+            },
+            "state": {
+              "title": "State",
+              "type": "string"
+            },
+            "summary": {
+              "description": "Short readable text for an agent or a person.",
+              "title": "Summary",
+              "type": "string"
+            }
+          },
+          "required": [
+            "citation_id",
+            "observed_at",
+            "summary",
+            "name",
+            "service",
+            "severity",
+            "state",
+            "fingerprint",
+            "starts_at",
+            "labels",
+            "annotations"
+          ],
+          "title": "AlertItem",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/AlertItem"
+          },
+          "title": "Items",
+          "type": "array"
+        },
+        "query": {
+          "description": "The query as run, so it can be replayed.",
+          "title": "Query",
+          "type": "string"
+        },
+        "source": {
+          "description": "System that answered, e.g. prometheus.",
+          "title": "Source",
+          "type": "string"
+        },
+        "total": {
+          "description": "Items available before capping.",
+          "minimum": 0,
+          "title": "Total",
+          "type": "integer"
+        },
+        "truncated": {
+          "default": false,
+          "description": "True when items or text were capped.",
+          "title": "Truncated",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "source",
+        "query",
+        "total",
+        "items"
+      ],
+      "title": "AlertsResult",
+      "type": "object"
+    }
+  },
+  "query_metrics": {
+    "input": {
+      "properties": {
+        "end": {
+          "description": "Range end, ISO 8601 with a timezone.",
+          "format": "date-time",
+          "title": "End",
+          "type": "string"
+        },
+        "promql": {
+          "description": "PromQL expression.",
+          "minLength": 1,
+          "title": "Promql",
+          "type": "string"
+        },
+        "start": {
+          "description": "Range start, ISO 8601 with a timezone.",
+          "format": "date-time",
+          "title": "Start",
+          "type": "string"
+        },
+        "step_s": {
+          "default": 15.0,
+          "description": "Resolution in seconds.",
+          "exclusiveMinimum": 0,
+          "title": "Step S",
+          "type": "number"
+        }
+      },
+      "required": [
+        "promql",
+        "start",
+        "end"
+      ],
+      "title": "query_metricsArguments",
+      "type": "object"
+    },
+    "output": {
+      "$defs": {
+        "MetricPoint": {
+          "additionalProperties": false,
+          "properties": {
+            "at": {
+              "format": "date-time",
+              "title": "At",
+              "type": "string"
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "None for NaN or infinite samples.",
+              "title": "Value"
+            }
+          },
+          "required": [
+            "at",
+            "value"
+          ],
+          "title": "MetricPoint",
+          "type": "object"
+        },
+        "MetricSeries": {
+          "additionalProperties": false,
+          "description": "One time series of a PromQL range query. Cite it as ``metric:<hash>``.",
+          "properties": {
+            "citation_id": {
+              "description": "Stable id to cite this item in a finding.",
+              "title": "Citation Id",
+              "type": "string"
+            },
+            "labels": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "title": "Labels",
+              "type": "object"
+            },
+            "last": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Last"
+            },
+            "max": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max"
+            },
+            "mean": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Mean"
+            },
+            "min": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min"
+            },
+            "observed_at": {
+              "description": "When the observation was made (UTC).",
+              "format": "date-time",
+              "title": "Observed At",
+              "type": "string"
+            },
+            "point_count": {
+              "description": "Points before capping.",
+              "minimum": 0,
+              "title": "Point Count",
+              "type": "integer"
+            },
+            "points": {
+              "description": "The latest points, oldest first.",
+              "items": {
+                "$ref": "#/$defs/MetricPoint"
+              },
+              "title": "Points",
+              "type": "array"
+            },
+            "summary": {
+              "description": "Short readable text for an agent or a person.",
+              "title": "Summary",
+              "type": "string"
+            }
+          },
+          "required": [
+            "citation_id",
+            "observed_at",
+            "summary",
+            "labels",
+            "points",
+            "point_count",
+            "last",
+            "min",
+            "max",
+            "mean"
+          ],
+          "title": "MetricSeries",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/MetricSeries"
+          },
+          "title": "Items",
+          "type": "array"
+        },
+        "query": {
+          "description": "The query as run, so it can be replayed.",
+          "title": "Query",
+          "type": "string"
+        },
+        "source": {
+          "description": "System that answered, e.g. prometheus.",
+          "title": "Source",
+          "type": "string"
+        },
+        "step_s": {
+          "title": "Step S",
+          "type": "number"
+        },
+        "total": {
+          "description": "Items available before capping.",
+          "minimum": 0,
+          "title": "Total",
+          "type": "integer"
+        },
+        "truncated": {
+          "default": false,
+          "description": "True when items or text were capped.",
+          "title": "Truncated",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "source",
+        "query",
+        "total",
+        "items",
+        "step_s"
+      ],
+      "title": "MetricsResult",
+      "type": "object"
+    }
+  },
+  "search_logs": {
+    "input": {
+      "properties": {
+        "end": {
+          "description": "Range end, ISO 8601 with a timezone.",
+          "format": "date-time",
+          "title": "End",
+          "type": "string"
+        },
+        "limit": {
+          "default": 50,
+          "description": "Most lines to return, newest first.",
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "logql": {
+          "description": "LogQL, e.g. {service=\"orders\"}.",
+          "minLength": 1,
+          "title": "Logql",
+          "type": "string"
+        },
+        "start": {
+          "description": "Range start, ISO 8601 with a timezone.",
+          "format": "date-time",
+          "title": "Start",
+          "type": "string"
+        }
+      },
+      "required": [
+        "logql",
+        "start",
+        "end"
+      ],
+      "title": "search_logsArguments",
+      "type": "object"
+    },
+    "output": {
+      "$defs": {
+        "LogLine": {
+          "additionalProperties": false,
+          "description": "One log line. Cite it as ``log:<hash>``.",
+          "properties": {
+            "citation_id": {
+              "description": "Stable id to cite this item in a finding.",
+              "title": "Citation Id",
+              "type": "string"
+            },
+            "labels": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "title": "Labels",
+              "type": "object"
+            },
+            "level": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Level"
+            },
+            "line": {
+              "title": "Line",
+              "type": "string"
+            },
+            "observed_at": {
+              "description": "When the observation was made (UTC).",
+              "format": "date-time",
+              "title": "Observed At",
+              "type": "string"
+            },
+            "summary": {
+              "description": "Short readable text for an agent or a person.",
+              "title": "Summary",
+              "type": "string"
+            }
+          },
+          "required": [
+            "citation_id",
+            "observed_at",
+            "summary",
+            "labels",
+            "line"
+          ],
+          "title": "LogLine",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "description": "Newest first.",
+          "items": {
+            "$ref": "#/$defs/LogLine"
+          },
+          "title": "Items",
+          "type": "array"
+        },
+        "query": {
+          "description": "The query as run, so it can be replayed.",
+          "title": "Query",
+          "type": "string"
+        },
+        "source": {
+          "description": "System that answered, e.g. prometheus.",
+          "title": "Source",
+          "type": "string"
+        },
+        "total": {
+          "description": "Items available before capping.",
+          "minimum": 0,
+          "title": "Total",
+          "type": "integer"
+        },
+        "truncated": {
+          "default": false,
+          "description": "True when items or text were capped.",
+          "title": "Truncated",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "source",
+        "query",
+        "total",
+        "items"
+      ],
+      "title": "LogsResult",
+      "type": "object"
+    }
+  }
+}

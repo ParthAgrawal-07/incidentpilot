@@ -121,6 +121,9 @@ obs-check: ## Validate Prometheus config, alert rule unit tests and Alertmanager
 obs-smoke: ## Check the running stack: scrapes, logs, an alert within 2 min, RAM under 6 GB
 	./scripts/obs_smoke.sh
 
+mcp-obs: ## Run the Observability MCP server (stdio, or Streamable HTTP with PORT=8765)
+	uv run python -m incidentpilot.mcp_servers.observability $(if $(PORT),--http $(PORT))
+
 demo-up: ## Build and start only the demo services (gateway on :8080)
 	$(COMPOSE) up --build --detach --wait
 

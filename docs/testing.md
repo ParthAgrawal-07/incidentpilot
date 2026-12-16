@@ -98,6 +98,12 @@ Hypothesis generates inputs and shrinks any failure to the smallest example. Pro
 `tests/conftest.py`: `dev` (100 examples, default), `ci` (300, derandomised, used in CI) and
 `mutation` (25, fast). Pick one with `HYPOTHESIS_PROFILE=ci`.
 
+**MCP tool servers.** Unit tests drive each server through a real MCP client in the same
+process, against Prometheus, Loki and Alertmanager responses recorded from the demo stack
+(`tests/fixtures/observability`). `tests/contracts/observability_tools.json` pins every tool's
+argument and result schema; after an intended change, regenerate it with
+`UPDATE_CONTRACTS=1 uv run pytest tests/unit/test_observability_contract.py`.
+
 ## Integration tests
 Real dependencies in Docker via Testcontainers, plus real uvicorn processes talking HTTP
 (`tests/demo/test_integration.py`). Marked `integration`; they need Docker locally (without
@@ -125,7 +131,8 @@ coverage.
 `tests/system` runs against the stack from `make up` and checks requirements that cross
 process boundaries: a checkout through all four containers, trace-id propagation, Prometheus
 scraping every service, logs for one trace reaching Loki from every service, fault injection
-and recovery, and Alertmanager's route to IncidentPilot. Override any URL with an environment
+and recovery, Alertmanager's route to IncidentPilot, and the Observability MCP server
+(started as a child process) citing the logs, metrics and alert of an injected fault. Override any URL with an environment
 variable (`GATEWAY`, `PROM`, `LOKI`, `GRAFANA`, ...; see `tests/support/stack.py`).
 
 ## GUI tests

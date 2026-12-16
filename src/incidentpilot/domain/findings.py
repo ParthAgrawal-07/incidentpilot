@@ -25,10 +25,18 @@ class RootCauseCategory(StrEnum):
 
 
 class Evidence(BaseModel):
-    """One observation from a tool, e.g. a PromQL result or a log line."""
+    """One observation from a tool, e.g. a PromQL result or a log line.
+
+    ``id`` is the citation id the tool returned with the observation (for example
+    ``log:3f9c...`` or ``commit:1a2b...``). Agents only cite ids a tool actually gave them, so a
+    reader can look every claim up again.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    id: str | None = Field(
+        default=None, min_length=1, description="Citation id the tool returned, if any."
+    )
     source: str = Field(min_length=1, description="Tool it came from, e.g. prometheus.")
     query: str = Field(min_length=1, description="What was asked, so it can be replayed.")
     summary: str = Field(min_length=1, description="What the result showed.")

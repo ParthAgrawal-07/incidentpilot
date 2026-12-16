@@ -9,6 +9,7 @@ dependencies = [
     "alembic>=1.14",
     "asyncpg>=0.30",
     "httpx>=0.28",
+    "mcp>=1.20",
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
     "redis>=5.2",
@@ -170,11 +171,24 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
+name = "MCP tool servers stand alone (they only share the cited-result envelope)"
+type = "forbidden"
+source_modules = ["incidentpilot.mcp_servers"]
+forbidden_modules = [
+    "incidentpilot.adapters",
+    "incidentpilot.api",
+    "incidentpilot.agents",
+    "incidentpilot.orchestrator",
+    "incidentpilot.domain",
+    "incidentpilot.bootstrap",
+]
+
+[[tool.importlinter.contracts]]
 name = "Layers point inward (outer layers may import inner, never the reverse)"
 type = "layers"
 layers = [
     "incidentpilot.bootstrap",
-    "incidentpilot.api | incidentpilot.adapters",
+    "incidentpilot.api | incidentpilot.adapters | incidentpilot.mcp_servers",
     "incidentpilot.agents",
     "incidentpilot.orchestrator",
     "incidentpilot.domain",

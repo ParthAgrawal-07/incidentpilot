@@ -1,0 +1,83 @@
+[
+    {
+        "annotations": {
+            "description": "More than 5% of payments requests failed over the last minute.",
+            "summary": "payments 5xx rate is 48.54%"
+        },
+        "endsAt": "2026-12-15T20:24:52.637Z",
+        "fingerprint": "01e90adf7ecc020c",
+        "receivers": [
+            {
+                "name": "incidentpilot"
+            }
+        ],
+        "startsAt": "2026-12-15T20:19:42.637Z",
+        "status": {
+            "inhibitedBy": [],
+            "mutedBy": [],
+            "silencedBy": [],
+            "state": "active"
+        },
+        "updatedAt": "2026-12-15T20:20:52.640Z",
+        "generatorURL": "http://232b507ec7f1:9090/graph?g0.expr=sum+by+%28service%29+%28rate%28http_requests_total%7Bjob%3D%22demo%22%2Cstatus%3D~%225..%22%7D%5B1m%5D%29%29+%2F+sum+by+%28service%29+%28rate%28http_requests_total%7Bjob%3D%22demo%22%7D%5B1m%5D%29%29+%3E+0.05&g0.tab=1",
+        "labels": {
+            "alertname": "HighErrorRate",
+            "service": "payments",
+            "severity": "critical"
+        }
+    },
+    {
+        "annotations": {
+            "description": "More than 5% of gateway requests failed over the last minute.",
+            "summary": "gateway 5xx rate is 48.18%"
+        },
+        "endsAt": "2026-12-15T20:24:52.637Z",
+        "fingerprint": "478e4aca8fb7402f",
+        "receivers": [
+            {
+                "name": "incidentpilot"
+            }
+        ],
+        "startsAt": "2026-12-15T20:19:42.637Z",
+        "status": {
+            "inhibitedBy": [],
+            "mutedBy": [],
+            "silencedBy": [],
+            "state": "active"
+        },
+        "updatedAt": "2026-12-15T20:20:52.640Z",
+        "generatorURL": "http://232b507ec7f1:9090/graph?g0.expr=sum+by+%28service%29+%28rate%28http_requests_total%7Bjob%3D%22demo%22%2Cstatus%3D~%225..%22%7D%5B1m%5D%29%29+%2F+sum+by+%28service%29+%28rate%28http_requests_total%7Bjob%3D%22demo%22%7D%5B1m%5D%29%29+%3E+0.05&g0.tab=1",
+        "labels": {
+            "alertname": "HighErrorRate",
+            "service": "gateway",
+            "severity": "critical"
+        }
+    },
+    {
+        "annotations": {
+            "description": "More than 5% of orders requests failed over the last minute.",
+            "summary": "orders 5xx rate is 47.81%"
+        },
+        "endsAt": "2026-12-15T20:24:52.637Z",
+        "fingerprint": "880c033d157096ae",
+        "receivers": [
+            {
+                "name": "incidentpilot"
+            }
+        ],
+        "startsAt": "2026-12-15T20:19:42.637Z",
+        "status": {
+            "inhibitedBy": [],
+            "mutedBy": [],
+            "silencedBy": [],
+            "state": "active"
+        },
+        "updatedAt": "2026-12-15T20:20:52.640Z",
+        "generatorURL": "http://232b507ec7f1:9090/graph?g0.expr=sum+by+%28service%29+%28rate%28http_requests_total%7Bjob%3D%22demo%22%2Cstatus%3D~%225..%22%7D%5B1m%5D%29%29+%2F+sum+by+%28service%29+%28rate%28http_requests_total%7Bjob%3D%22demo%22%7D%5B1m%5D%29%29+%3E+0.05&g0.tab=1",
+        "labels": {
+            "alertname": "HighErrorRate",
+            "service": "orders",
+            "severity": "critical"
+        }
+    }
+]

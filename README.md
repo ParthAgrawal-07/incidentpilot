@@ -60,6 +60,21 @@ calls (well under a cent) and is skipped when the key is missing. Design:
 [ADR-0011](docs/adr/0011-llm-port-and-groq-adapter.md), diagrams:
 [llm.md](docs/architecture/llm.md).
 
+## Tools for agents (IP-10)
+
+Agents read metrics, logs and alerts through MCP tool servers. The observability server offers
+`query_metrics`, `search_logs` and `list_alerts`; every item it returns has a stable citation id
+(`metric:…`, `log:…`, `alert:…`) and every result is capped and says when it was. Run it on its
+own (it reads `INCIDENTPILOT_OBS_PROMETHEUS_URL`, `_LOKI_URL` and `_ALERTMANAGER_URL`):
+
+```
+make mcp-obs              # stdio, for an MCP client that starts it
+make mcp-obs PORT=8765    # Streamable HTTP on that port
+```
+
+Design: [ADR-0012](docs/adr/0012-mcp-tool-servers.md), diagrams:
+[tools.md](docs/architecture/tools.md).
+
 ## Layout (hexagonal / ports and adapters)
 
 ```
@@ -67,7 +82,8 @@ src/incidentpilot/
   domain/          pure business rules and Pydantic models; imports nothing outward
     ports/         Protocols the domain needs (Clock, StateStore, EventSink, ...)
   orchestrator/    DAG scheduler and workers: concurrency, retries, budgets, resume after a crash
-  adapters/        implementations of ports (in-memory, Postgres, Groq, HTTP, ...)
+  adapters/        implementations of ports (in-memory, Postgres, Groq, MCP, HTTP, ...)
+  mcp_servers/     stand-alone MCP tool servers agents call through the ToolPort
   agents/          investigation agents; use the world only through ports
   api/             FastAPI driving adapter
   bootstrap.py     composition root: the only place adapters are wired to ports
@@ -101,7 +117,7 @@ CI (`.github/workflows/ci.yml`) runs `make check` on every pull request and on p
 - [CONTRIBUTING.md](CONTRIBUTING.md): branch, commit, PR and merge flow
 - [Requirements](docs/requirements.md): numbered functional and non-functional requirements
 - [Testing](docs/testing.md): every test level and technique, and how to run each one
-- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling, ADR-0004 demo faults, ADR-0005 observability, ADR-0006 benchmark, ADR-0007 testing strategy, ADR-0008 run and budget model, ADR-0009 DAG scheduler, ADR-0010 checkpoints and run queue, ADR-0011 LLM port and Groq adapter
+- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling, ADR-0004 demo faults, ADR-0005 observability, ADR-0006 benchmark, ADR-0007 testing strategy, ADR-0008 run and budget model, ADR-0009 DAG scheduler, ADR-0010 checkpoints and run queue, ADR-0011 LLM port and Groq adapter, ADR-0012 MCP tool servers
 - [UML diagrams](docs/architecture/README.md): context, components, class, state, sequence
 - [Demo system](demo/README.md): the four services IncidentPilot diagnoses, and how to break them
 - [Observability](observability/README.md): Prometheus, Loki, Alertmanager and Grafana for the demo

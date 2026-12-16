@@ -1,0 +1,5 @@
+{
+    "status": "error",
+    "errorType": "bad_data",
+    "error": "invalid parameter \"step\": cannot parse \"bad\" to a valid duration"
+}

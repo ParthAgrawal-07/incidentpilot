@@ -208,6 +208,7 @@ classDiagram
 
     class Evidence {
         <<frozen pydantic>>
+        +str id
         +str source
         +str query
         +str summary
