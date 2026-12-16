@@ -12,6 +12,7 @@ dependencies = [
     "mcp>=1.20",
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
+    "pyyaml>=6.0",
     "redis>=5.2",
     "sqlalchemy[asyncio]>=2.0.36",
 ]
@@ -150,7 +151,7 @@ output = "reports/coverage.xml"
 source_paths = ["src/incidentpilot/domain/", "src/incidentpilot/orchestrator/"]
 also_copy = [
     "src/incidentpilot/", "tests/", "docs/", "demo/", "tools/", "benchmark/", "runbooks/",
-    "observability/",
+    "observability/", "config/",
 ]
 pytest_add_cli_args = ["-p", "no:cacheprovider", "-o", "addopts=", "-o", "timeout=60"]
 pytest_add_cli_args_test_selection = [
