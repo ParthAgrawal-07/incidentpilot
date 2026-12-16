@@ -37,10 +37,25 @@ def test_prometheus_scrapes_every_demo_service() -> None:
 def test_alertmanager_webhook_url_is_configurable() -> None:
     template = (OBS / "alertmanager/alertmanager.yml.tmpl").read_text()
     assert "__ALERT_WEBHOOK_URL__" in template
-    rendered = yaml.safe_load(template.replace("__ALERT_WEBHOOK_URL__", "http://x/alerts"))
+    rendered = yaml.safe_load(
+        template.replace("__ALERT_WEBHOOK_URL__", "http://x/alerts").replace(
+            "__ALERT_WEBHOOK_TOKEN__", "t0ken"
+        )
+    )
     receiver = rendered["receivers"][0]["webhook_configs"][0]
     assert receiver["url"] == "http://x/alerts"
     assert receiver["send_resolved"] is True
+    assert receiver["http_config"]["authorization"] == {"type": "Bearer", "credentials": "t0ken"}
+
+
+def test_compose_renders_both_alertmanager_placeholders() -> None:
+    services = _yaml(OBS / "docker-compose.yml")["services"]
+    assert isinstance(services, dict)
+    service = services["alertmanager"]
+    command = " ".join(service["command"])
+    assert "__ALERT_WEBHOOK_URL__" in command
+    assert "__ALERT_WEBHOOK_TOKEN__" in command
+    assert "ALERT_WEBHOOK_TOKEN" in service["environment"]
 
 
 def test_memory_limits_fit_in_6_gb() -> None:

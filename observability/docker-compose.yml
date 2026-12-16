@@ -20,11 +20,14 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - >-
-        sed "s|__ALERT_WEBHOOK_URL__|$${ALERT_WEBHOOK_URL}|"
+        sed -e "s|__ALERT_WEBHOOK_URL__|$${ALERT_WEBHOOK_URL}|"
+        -e "s|__ALERT_WEBHOOK_TOKEN__|$${ALERT_WEBHOOK_TOKEN}|"
         /etc/alertmanager/alertmanager.yml.tmpl > /tmp/alertmanager.yml &&
         exec /bin/alertmanager --config.file=/tmp/alertmanager.yml --storage.path=/alertmanager
     environment:
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-http://alert-sink:8000/alerts}
+      ALERT_WEBHOOK_TOKEN: ${ALERT_WEBHOOK_TOKEN:-change-me}
+    extra_hosts: ["host.docker.internal:host-gateway"]
     volumes:
       - ./alertmanager/alertmanager.yml.tmpl:/etc/alertmanager/alertmanager.yml.tmpl:ro
     ports: ["9093:9093"]

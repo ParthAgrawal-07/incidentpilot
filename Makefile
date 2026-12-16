@@ -6,7 +6,7 @@ SRC := src tests demo tools benchmark
 	test-unit test-blackbox test-whitebox test-property coverage test-system gui-install \
 	test-gui test-load test-stress test-mutation test-stack test-live \
 	up down demo-up demo-down demo-load demo-smoke dashboards obs-check obs-smoke \
-	bench-list bench-one bench-all clean
+	bench-list bench-one bench-all clean api worker e2e
 COMPOSE := docker compose -f demo/docker-compose.yml
 PROMTOOL := docker run --rm -v $(CURDIR)/observability/prometheus:/etc/prometheus:ro -w /etc/prometheus \
 	--entrypoint promtool prom/prometheus:v3.1.0
@@ -14,7 +14,7 @@ AMTOOL := docker run --rm -v $(CURDIR)/observability/alertmanager:/a \
 	--entrypoint /bin/sh prom/alertmanager:v0.28.0 -c
 
 help: ## Show this help
-	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
 
 install: ## Install every dependency group from uv.lock and the git hooks
 	uv sync --locked --all-groups
@@ -115,7 +115,8 @@ dashboards: ## Regenerate Grafana dashboards from tools/gen_dashboards.py
 obs-check: ## Validate Prometheus config, alert rule unit tests and Alertmanager config (Docker)
 	$(PROMTOOL) check config prometheus.yml
 	$(PROMTOOL) test rules tests/demo-alerts.test.yml
-	$(AMTOOL) 'sed "s|__ALERT_WEBHOOK_URL__|http://alert-sink:8000/alerts|" \
+	$(AMTOOL) 'sed -e "s|__ALERT_WEBHOOK_URL__|http://alert-sink:8000/alerts|" \
+		-e "s|__ALERT_WEBHOOK_TOKEN__|change-me|" \
 		/a/alertmanager.yml.tmpl > /tmp/am.yml && amtool check-config /tmp/am.yml'
 
 obs-smoke: ## Check the running stack: scrapes, logs, an alert within 2 min, RAM under 6 GB
@@ -126,6 +127,15 @@ mcp-obs: ## Run the Observability MCP server (stdio, or Streamable HTTP with POR
 
 mcp-repo: ## Run the Repo/Runbook MCP server (stdio, or Streamable HTTP with PORT=8766)
 	uv run python -m incidentpilot.mcp_servers.repo_runbook $(if $(PORT),--http $(PORT))
+
+api: ## Run the HTTP API on :8800 (local mode runs the worker in-process; needs .env)
+	uv run python -m incidentpilot api $(if $(PORT),--port $(PORT))
+
+worker: ## Run one queue worker (external mode: INCIDENTPILOT_DATABASE_URL and Redis set)
+	uv run python -m incidentpilot worker
+
+e2e: ## Alert to report end to end on the running stack with the real LLM (costs cents)
+	./scripts/e2e.sh
 
 demo-up: ## Build and start only the demo services (gateway on :8080)
 	$(COMPOSE) up --build --detach --wait
