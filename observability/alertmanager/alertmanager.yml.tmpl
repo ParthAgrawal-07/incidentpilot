@@ -1,5 +1,7 @@
-# Rendered at container start: __ALERT_WEBHOOK_URL__ becomes $ALERT_WEBHOOK_URL
-# (default: the alert-sink service). Point it at IncidentPilot's API once that exists.
+# Rendered at container start: __ALERT_WEBHOOK_URL__ becomes $ALERT_WEBHOOK_URL (default: the
+# alert-sink service) and __ALERT_WEBHOOK_TOKEN__ becomes $ALERT_WEBHOOK_TOKEN. To investigate
+# alerts, point the URL at IncidentPilot's API (/v1/webhooks/alertmanager) and set the token to
+# INCIDENTPILOT_WEBHOOK_SECRET. Alertmanager cannot sign bodies, so it sends a bearer token.
 route:
   receiver: incidentpilot
   group_by: [alertname, service]
@@ -13,6 +15,10 @@ receivers:
       - url: "__ALERT_WEBHOOK_URL__"
         send_resolved: true
         max_alerts: 0
+        http_config:
+          authorization:
+            type: Bearer
+            credentials: "__ALERT_WEBHOOK_TOKEN__"
 
 inhibit_rules:
   - source_matchers: [alertname="ServiceDown"]

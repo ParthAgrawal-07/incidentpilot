@@ -56,7 +56,11 @@ class Plan(BaseModel):
     usage: Usage = Usage()
 
     def start_run(
-        self, created_at: datetime, budget: Budget | None = None, incident_id: UUID | None = None
+        self,
+        created_at: datetime,
+        budget: Budget | None = None,
+        incident_id: UUID | None = None,
+        run_id: UUID | None = None,
     ) -> Run:
         """A new run for this graph that records the prompt and has the planning cost charged."""
         run = Run.create(
@@ -65,6 +69,7 @@ class Plan(BaseModel):
             budget=budget,
             incident_id=incident_id,
             prompts=(self.prompt,),
+            run_id=run_id,
         )
         return run.charge(self.usage)
 

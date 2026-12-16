@@ -1,0 +1,131 @@
+"""Local mode end to end, with no network: webhook in, planned run, agents, grounded report."""
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from pydantic import SecretStr
+
+from incidentpilot.__main__ import main
+from incidentpilot.adapters.fake_llm import FakeLLM
+from incidentpilot.bootstrap import create_api, default_budget
+from incidentpilot.config import Settings
+from incidentpilot.domain.llm import LLMRequest, LLMTask
+from incidentpilot.domain.tools import ToolItem, ToolResult
+from tests.support.tools import FakeTools
+
+SECRET = "runtime-test-secret-0123456789"  # noqa: S105 - test-only value
+STARTS = datetime.now(UTC) - timedelta(minutes=5)
+
+
+def answer(request: LLMRequest[Any]) -> dict[str, Any]:
+    if request.task is LLMTask.PLAN:
+        return {
+            "rationale": "Check the payments logs.",
+            "steps": [{"id": "logs-payments", "kind": "logs", "service": "payments"}],
+        }
+    return {
+        "summary": "Payments rejects charges: fee_fraction must be below 1.",
+        "claims": [
+            {
+                "claim": "Charges fail validation of fee_fraction.",
+                "citations": ["log:1"],
+                "confidence": 0.9,
+                "category": "code_change",
+            },
+            {"claim": "The disk is full.", "citations": ["log:404"]},
+        ],
+    }
+
+
+LOGS = ToolResult(
+    tool="search_logs",
+    source="loki",
+    query='{service="payments"}',
+    items=(
+        ToolItem(
+            citation_id="log:1", observed_at=STARTS, summary="ERROR fee_fraction must be below 1"
+        ),
+    ),
+)
+
+
+@pytest.fixture
+async def app() -> AsyncIterator[FastAPI]:
+    settings = Settings(webhook_secret=SecretStr(SECRET), _env_file=None)
+    api = create_api(
+        settings, llm=FakeLLM(responder=answer), tools=FakeTools({"search_logs": LOGS})
+    )
+    async with api.router.lifespan_context(api):
+        yield api
+    assert api.state.service is None
+
+
+async def test_an_alert_becomes_a_finished_run_with_a_grounded_report(app: FastAPI) -> None:
+    body = {
+        "version": "4",
+        "status": "firing",
+        "alerts": [
+            {
+                "status": "firing",
+                "labels": {
+                    "alertname": "HighErrorRate",
+                    "service": "payments",
+                    "severity": "critical",
+                },
+                "startsAt": STARTS.isoformat(),
+                "fingerprint": "fp1",
+            }
+        ],
+    }
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://api") as client:
+        hook = await client.post(
+            "/v1/webhooks/alertmanager",
+            content=json.dumps(body),
+            headers={"Authorization": f"Bearer {SECRET}", "content-type": "application/json"},
+        )
+        run_id = hook.json()["alerts"][0]["run_id"]
+        report: dict[str, Any] = {}
+        for _ in range(200):
+            report = (await client.get(f"/v1/runs/{run_id}/report")).json()
+            if report["complete"]:
+                break
+            await asyncio.sleep(0.02)
+
+    assert report["status"] == "succeeded", report
+    assert report["root_cause"]["claim"] == "Charges fail validation of fee_fraction."
+    assert [e["id"] for e in report["root_cause"]["evidence"]] == ["log:1"]
+    assert len(report["findings"]) == 1
+    assert report["steps"][0]["dropped_claims"] == 1
+    assert report["prompts"] == ["planner/v1", "logs/v1"]
+    assert report["usage"]["tokens"] == 300
+
+
+def test_the_default_budget_comes_from_settings() -> None:
+    settings = Settings(run_max_tokens=10, plan_max_steps=3, _env_file=None)
+
+    budget = default_budget(settings)
+
+    assert budget.max_tokens == 10
+    assert budget.max_steps == 7
+
+
+def test_the_command_line_starts_the_api(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr("uvicorn.run", lambda target, **kw: calls.append((target, kw)))
+
+    assert main(["api", "--port", "9999"]) == 0
+    assert calls == [
+        ("incidentpilot.bootstrap:create_api", {"factory": True, "host": "127.0.0.1", "port": 9999})
+    ]
+
+
+def test_the_command_line_needs_a_command() -> None:
+    with pytest.raises(SystemExit):
+        main([])

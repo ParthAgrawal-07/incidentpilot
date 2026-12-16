@@ -5,6 +5,7 @@ import logging
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
@@ -159,6 +160,8 @@ async def test_start_run_records_the_prompt_and_the_planning_cost() -> None:
     assert run.usage == plan.usage
     assert run.budget == budget
     assert run.status is RunStatus.PENDING
+    chosen = uuid4()
+    assert plan.start_run(created_at=NOW, run_id=chosen).id == chosen
 
 
 def test_max_steps_must_be_positive() -> None:

@@ -17,6 +17,7 @@ to later stories.
 | [Tools for agents](tools.md) | component, class, sequence | ToolPort, MCP tool servers, citation ids and caps (IP-10, IP-11) |
 | [Planner](planner.md) | class, sequence, flow | plan checks, one retry, default plan, versioned prompts (IP-12) |
 | [Agents](agents.md) | class, sequence | logs, metrics and code agents, tool allow-lists, grounded claims (IP-13) |
+| [HTTP API](api.md) | class, sequence, flow | routes, idempotent run creation, webhook auth (IP-14) |
 | [Diagnose an alert](sequence-diagnose-alert.md) | sequence | alert in to report out |
 | [Run a benchmark scenario](sequence-benchmark-run.md) | sequence, class | fault catalog, runner and its ports (IP-5) |
 | [Demo deployment](deployment-demo.md) | deployment | demo services (IP-3) and observability stack (IP-4) |
@@ -51,7 +52,7 @@ domain; `make arch` fails CI if that changes.
 ```mermaid
 flowchart TB
     subgraph driving[Driving adapters]
-        api[api: FastAPI webhook and REST<br/><i>planned</i>]
+        api[api: FastAPI webhook and REST,<br/>RunService, problem details]
         cli[benchmark runner<br/><i>planned</i>]
     end
 
@@ -62,15 +63,15 @@ flowchart TB
             models[models: Alert, Incident,<br/>IncidentStatus]
             runs[run, graph, budget, findings, llm:<br/>Run, TaskGraph, Budget, Finding,<br/>LLMRequest, LLMResponse]
             services[services: IncidentService]
-            ports{{ports: Clock, IncidentRepository,<br/>StateStore, RunQueue, EventSink,<br/>LLMClient, ToolPort <i>planned</i>}}
+            ports{{ports: Clock, IncidentRepository,<br/>StateStore, RunQueue, EventSink,<br/>LLMClient, ToolPort,<br/>IdempotencyStore}}
         end
     end
 
     subgraph driven[Driven adapters]
-        mem[in-memory: InMemoryIncidentRepository,<br/>InMemoryStateStore, InMemoryRunQueue,<br/>InMemoryEventSink, FakeLLM,<br/>FixedClock, SystemClock]
+        mem[in-memory: InMemoryIncidentRepository,<br/>InMemoryStateStore, InMemoryRunQueue,<br/>InMemoryEventSink, FakeLLM,<br/>InMemoryIdempotencyStore,<br/>FixedClock, SystemClock]
         ev[events: LoggingEventSink,<br/>FanOutEventSink]
         pg[postgres: PostgresStateStore,<br/>Alembic migrations]
-        rq[redis_queue: RedisRunQueue]
+        rq[redis: RedisRunQueue,<br/>RedisIdempotencyStore]
         groqa[groq: GroqLLMClient, GroqCatalog,<br/>ModelRateLimiter, TokenBucket]
         mcp[MCP tool clients <i>planned</i>]
     end

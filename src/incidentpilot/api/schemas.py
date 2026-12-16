@@ -1,0 +1,130 @@
+"""Request and response bodies of the HTTP API (version 1)."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from incidentpilot.domain.budget import Budget, Usage
+from incidentpilot.domain.findings import Finding
+from incidentpilot.domain.models import Alert
+from incidentpilot.domain.run import Run, RunStatus, StepStatus
+
+
+class StartRun(BaseModel):
+    """POST /v1/runs: investigate this alert, optionally within a tighter budget."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    alert: Alert
+    budget: Budget | None = Field(default=None, description="Defaults to the server's budget.")
+
+
+class StepView(BaseModel):
+    id: str
+    action: str
+    status: StepStatus
+    attempts: int
+    error: str | None = None
+
+
+class RunView(BaseModel):
+    """A run as it is now."""
+
+    id: UUID
+    status: RunStatus
+    reason: str | None = None
+    created_at: datetime
+    prompts: list[str]
+    usage: Usage
+    budget: Budget
+    steps: list[StepView]
+
+    @classmethod
+    def of(cls, run: Run) -> RunView:
+        return cls(
+            id=run.id,
+            status=run.status,
+            reason=run.reason,
+            created_at=run.created_at,
+            prompts=list(run.prompts),
+            usage=run.usage,
+            budget=run.budget,
+            steps=[
+                StepView(
+                    id=step_id,
+                    action=run.graph.step(step_id).action,
+                    status=state.status,
+                    attempts=state.attempts,
+                    error=state.error,
+                )
+                for step_id, state in run.steps.items()
+            ],
+        )
+
+
+class StepSummary(BaseModel):
+    id: str
+    action: str
+    service: str | None = None
+    status: StepStatus
+    summary: str | None = None
+    error: str | None = None
+    dropped_claims: int = 0
+
+
+class Report(BaseModel):
+    """What a run found so far. ``complete`` is false until the run has ended."""
+
+    run_id: UUID
+    status: RunStatus
+    complete: bool
+    reason: str | None = None
+    alert: Alert | None = None
+    root_cause: Finding | None = Field(
+        default=None, description="The finding with the highest confidence, if any."
+    )
+    findings: list[Finding] = Field(description="Every grounded finding, most confident first.")
+    steps: list[StepSummary]
+    usage: Usage
+    prompts: list[str] = Field(description="Every prompt version the run used.")
+
+
+class AlertmanagerAlert(BaseModel):
+    """One alert in an Alertmanager webhook (payload version 4)."""
+
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+
+    status: Literal["firing", "resolved"]
+    labels: dict[str, str]
+    annotations: dict[str, str] = Field(default_factory=dict)
+    starts_at: datetime = Field(alias="startsAt")
+    fingerprint: str = ""
+
+
+class AlertmanagerPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+
+    version: str = "4"
+    status: Literal["firing", "resolved"]
+    receiver: str = ""
+    group_key: str = Field(default="", alias="groupKey")
+    alerts: list[AlertmanagerAlert]
+
+
+class AlertOutcome(BaseModel):
+    fingerprint: str
+    run_id: UUID | None = None
+    duplicate: bool = False
+    ignored: str | None = Field(default=None, description="Why no run was started, if none was.")
+
+
+class WebhookResult(BaseModel):
+    alerts: list[AlertOutcome]
+
+
+class Health(BaseModel):
+    status: Literal["ok"] = "ok"

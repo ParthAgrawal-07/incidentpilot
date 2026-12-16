@@ -1,7 +1,7 @@
 """Investigator agents: gather with their own tools, summarize, keep only grounded claims."""
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -31,9 +31,10 @@ from incidentpilot.domain.graph import Step
 from incidentpilot.domain.llm import LLMTask, LLMUnavailableError, ModelPrice
 from incidentpilot.domain.models import Alert, Severity
 from incidentpilot.domain.plan import StepKind
-from incidentpilot.domain.tools import ToolCallError, ToolItem, ToolResult, ToolSpec
+from incidentpilot.domain.tools import ToolCallError, ToolItem, ToolResult
 from incidentpilot.orchestrator.budget_tracker import BudgetTracker
 from incidentpilot.orchestrator.context import NonRetryableStepError, StepContext
+from tests.support.tools import FakeTools
 
 STARTS = datetime(2026, 12, 15, 20, 0, tzinfo=UTC)
 NOW = STARTS + timedelta(minutes=30)
@@ -44,33 +45,6 @@ ALERT = Alert(
     summary="5xx above 5%",
     starts_at=STARTS,
 )
-
-Answer = ToolResult | ToolCallError | Callable[[Mapping[str, JsonValue]], ToolResult]
-
-
-class FakeTools:
-    """A ToolPort that answers each tool from a script and records every call."""
-
-    def __init__(self, answers: Mapping[str, Answer] | None = None) -> None:
-        self.answers: dict[str, Answer] = dict(answers or {})
-        self.calls: list[tuple[str, dict[str, JsonValue]]] = []
-
-    async def list_tools(self) -> tuple[ToolSpec, ...]:
-        return tuple(ToolSpec(name=name) for name in self.answers)
-
-    async def call(self, tool: str, arguments: Mapping[str, JsonValue]) -> ToolResult:
-        self.calls.append((tool, dict(arguments)))
-        answer = self.answers.get(tool)
-        if answer is None:
-            raise ToolCallError(tool, "not scripted")
-        if isinstance(answer, ToolCallError):
-            raise answer
-        if isinstance(answer, ToolResult):
-            return answer
-        return answer(arguments)
-
-    def tools_called(self) -> list[str]:
-        return [tool for tool, _ in self.calls]
 
 
 class FixedClock:

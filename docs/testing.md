@@ -120,6 +120,14 @@ sink, and a tool outside the agent's list. `test_grounding.py` covers the domain
 One live test (`tests/live/test_agents_live.py`) runs the logs agent against the real model
 with scripted log lines and checks that every finding cites them.
 
+**API.** `test_api.py` drives the FastAPI app in process with in-memory adapters: idempotent
+starts (replay, a changed body, a request still planning, a failed plan freeing its key),
+problem details for every error, and the webhook's secret, bearer, signature, dedupe and
+ignored alerts. `test_api_runtime.py` starts the app in local mode and follows one alert to a
+finished run with a grounded root cause. The `IdempotencyStore` contract runs against the
+in-memory store and, in `tests/integration`, real Redis. `make e2e` repeats the path on the
+running stack with the real model.
+
 ## Integration tests
 Real dependencies in Docker via Testcontainers, plus real uvicorn processes talking HTTP
 (`tests/demo/test_integration.py`). Marked `integration`; they need Docker locally (without

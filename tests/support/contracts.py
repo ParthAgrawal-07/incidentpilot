@@ -18,6 +18,7 @@ import pytest
 from incidentpilot.domain.budget import Budget, Usage
 from incidentpilot.domain.findings import Evidence, Finding, RootCauseCategory
 from incidentpilot.domain.llm import LLMError
+from incidentpilot.domain.ports.idempotency import IdempotencyStore
 from incidentpilot.domain.ports.llm_client import LLMClient
 from incidentpilot.domain.ports.run_queue import Claim, RunQueue
 from incidentpilot.domain.ports.state_store import StateStore
@@ -226,6 +227,34 @@ class RunQueueContract:
 
 ScriptedLLM = Callable[[list[str]], LLMClient]
 """Build a client whose successive ``complete`` calls succeed ("ok") or fail ("fail")."""
+
+
+class IdempotencyStoreContract:
+    """Fixtures needed: ``idem`` (an empty IdempotencyStore) and ``advance`` (lets time pass)."""
+
+    async def test_the_first_caller_stores_its_value(self, idem: IdempotencyStore) -> None:
+        assert await idem.remember("k", "run-1", TTL) is None
+        assert await idem.remember("k", "run-2", TTL) == "run-1"
+        assert await idem.remember("other", "run-3", TTL) is None
+
+    async def test_one_of_many_racing_callers_wins(self, idem: IdempotencyStore) -> None:
+        answers = await asyncio.gather(*(idem.remember("k", f"v{i}", TTL) for i in range(10)))
+        winners = [i for i, answer in enumerate(answers) if answer is None]
+        assert len(winners) == 1
+        assert set(answers) == {None, f"v{winners[0]}"}
+
+    async def test_keys_expire(self, idem: IdempotencyStore, advance: Advance) -> None:
+        await idem.remember("k", "old", TTL)
+        await advance(TTL * 2)
+        assert await idem.remember("k", "new", TTL) is None
+
+    async def test_forget_removes_only_its_own_value(self, idem: IdempotencyStore) -> None:
+        await idem.remember("k", "mine", TTL)
+        await idem.forget("k", "someone else's")
+        assert await idem.remember("k", "x", TTL) == "mine"
+        await idem.forget("k", "mine")
+        assert await idem.remember("k", "x", TTL) is None
+        await idem.forget("missing", "x")
 
 
 class LLMClientContract:

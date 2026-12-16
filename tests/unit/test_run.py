@@ -64,6 +64,12 @@ def test_create_records_prompts_and_starts_with_no_prompts(graph: TaskGraph) -> 
     assert run.prompts == ("planner/v1",)
 
 
+def test_create_takes_a_chosen_id_or_makes_a_new_one(graph: TaskGraph) -> None:
+    chosen = uuid4()
+    assert Run.create(graph, created_at=NOW, run_id=chosen).id == chosen
+    assert Run.create(graph, created_at=NOW).id != Run.create(graph, created_at=NOW).id
+
+
 def test_steps_must_match_the_graph(graph: TaskGraph) -> None:
     with pytest.raises(ValidationError, match="one state per graph step"):
         Run(graph=graph, steps={"plan": StepState()}, created_at=NOW)
