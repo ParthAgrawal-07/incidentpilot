@@ -1,6 +1,7 @@
 # Diagnose an alert (UML sequence diagram)
 
-Target flow for Sprints 2 to 4. Today only `IncidentService.open_incident` exists.
+Target flow for Sprints 2 to 4. Since IP-14 the API starts runs and the agents investigate; the
+critic and the incident link come later. See [api.md](api.md) for the routes as built.
 
 ```mermaid
 sequenceDiagram

@@ -105,6 +105,28 @@ dropped, logged and published as `ClaimDropped` events. Every tool call is publi
 Design: [ADR-0014](docs/adr/0014-investigator-agents-and-grounding.md), diagrams:
 [agents.md](docs/architecture/agents.md).
 
+## HTTP API and alert webhook (IP-14)
+
+`make api` serves the API on port 8800 (OpenAPI at `/docs`). With no
+`INCIDENTPILOT_DATABASE_URL` it runs a worker in the same process and keeps runs in memory;
+with one it uses Postgres and Redis, and `make worker` runs workers.
+
+- `POST /v1/runs` starts a run from an alert. It needs an `Idempotency-Key` header, so a retry
+  returns the same run instead of starting another.
+- `GET /v1/runs/{id}` shows the run's status and steps, and `GET /v1/runs/{id}/report` shows
+  the root cause and findings with the evidence each one cites.
+- `POST /v1/webhooks/alertmanager` starts one run per firing alert. It stays off until
+  `INCIDENTPILOT_WEBHOOK_SECRET` is set, then accepts that secret as a bearer token or an
+  HMAC signature in `X-IncidentPilot-Signature`.
+
+To send the demo's alerts to it, set `ALERT_WEBHOOK_URL=http://host.docker.internal:8800/v1/webhooks/alertmanager`
+and `ALERT_WEBHOOK_TOKEN` to the same secret before `make up`. `make e2e` checks the whole path
+on the running stack: it injects a payments fault, sends an alert and waits for a cited root
+cause (it uses the real model and costs a few cents).
+
+Design: [ADR-0015](docs/adr/0015-http-api-and-alert-webhook.md), diagrams:
+[api.md](docs/architecture/api.md).
+
 ## Layout (hexagonal / ports and adapters)
 
 ```
@@ -116,9 +138,10 @@ src/incidentpilot/
   mcp_servers/     stand-alone MCP tool servers agents call through the ToolPort
   agents/          planner and investigation agents; use the world only through ports
   prompts/         versioned prompt files, <name>/v<N>.md
-  api/             FastAPI driving adapter
+  api/             FastAPI driving adapter: routes, RunService, problem details, webhook auth
   bootstrap.py     composition root: the only place adapters are wired to ports
   config.py        settings from environment variables only
+  __main__.py      `python -m incidentpilot api|worker`
 tests/             unit, black-box, white-box, integration, system, GUI, perf, live (docs/testing.md)
 ```
 
