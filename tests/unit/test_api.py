@@ -104,7 +104,7 @@ async def test_a_new_run_is_planned_saved_and_queued(env: Env, client: httpx.Asy
     assert body["status"] == "pending"
     assert body["prompts"] == ["planner/v1"]
     assert body["budget"]["max_steps"] == 10
-    assert [s["id"] for s in body["steps"]] == ["logs-payments"]
+    assert [s["id"] for s in body["steps"]] == ["logs-payments", "critic"]
     assert body["steps"][0]["action"] == "logs_agent"
     assert list(env.queue.pending) == list(env.store.runs) == [UUID(body["id"])]
 
@@ -217,7 +217,9 @@ async def test_a_run_can_be_read_back(client: httpx.AsyncClient) -> None:
     assert response.json() == created
 
 
-@pytest.mark.parametrize("path", ["/v1/runs/{id}", "/v1/runs/{id}/report"])
+@pytest.mark.parametrize(
+    "path", ["/v1/runs/{id}", "/v1/runs/{id}/report", "/v1/runs/{id}/report.md"]
+)
 async def test_an_unknown_run_is_404(path: str, client: httpx.AsyncClient) -> None:
     response = await client.get(path.format(id=uuid4()))
 
@@ -239,6 +241,21 @@ async def test_the_report_of_a_queued_run_is_not_complete(client: httpx.AsyncCli
     assert report["findings"] == []
     assert report["root_cause"] is None
     assert report["steps"][0]["service"] == "payments"
+
+
+async def test_the_markdown_report_of_a_queued_run_says_it_is_not_reviewed(
+    client: httpx.AsyncClient,
+) -> None:
+    created = (await client.post("/v1/runs", json={"alert": ALERT}, headers=key())).json()
+
+    response = await client.get(f"/v1/runs/{created['id']}/report.md")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/markdown")
+    assert response.text == (
+        "# Root cause report\n\n"
+        f"Run {created['id']}: pending. The critic has not reviewed these findings yet.\n\n"
+    )
 
 
 # ---- the Alertmanager webhook --------------------------------------------------------------

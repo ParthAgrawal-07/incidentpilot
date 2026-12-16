@@ -243,7 +243,9 @@ class InvestigatorAgent(ABC):
         output["summary"] = response.value.summary
         output["prompt"] = prompt.ref
         output["dropped_claims"] = len(grounded.dropped)
-        return StepResult(output=output, findings=grounded.findings)
+        return StepResult(
+            output=output, findings=grounded.findings, evidence=tuple(evidence.values())
+        )
 
 
 def _describe(task: AgentTask, shown: list[Evidence], results: list[ToolResult]) -> str:

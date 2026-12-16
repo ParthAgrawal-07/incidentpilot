@@ -127,6 +127,18 @@ cause (it uses the real model and costs a few cents).
 Design: [ADR-0015](docs/adr/0015-http-api-and-alert-webhook.md), diagrams:
 [api.md](docs/architecture/api.md).
 
+## Reviewing the findings (IP-15)
+
+Every plan ends with the critic. It rejects any claim whose citations are not in the run's
+evidence store, without a model call, then asks the model to judge the rest as supported,
+partial or unsupported. Unsupported claims get one targeted follow-up investigation and a
+second look; whatever is still unsupported is listed under rejected claims. The result is a
+root-cause report (root cause, service, category, confidence, evidence, timeline) served in
+`GET /v1/runs/{id}/report` and as Markdown at `GET /v1/runs/{id}/report.md`.
+
+Design: [ADR-0016](docs/adr/0016-separate-critic-and-evidence-precision.md), diagrams:
+[critic.md](docs/architecture/critic.md).
+
 ## Layout (hexagonal / ports and adapters)
 
 ```
@@ -171,7 +183,7 @@ CI (`.github/workflows/ci.yml`) runs `make check` on every pull request and on p
 - [CONTRIBUTING.md](CONTRIBUTING.md): branch, commit, PR and merge flow
 - [Requirements](docs/requirements.md): numbered functional and non-functional requirements
 - [Testing](docs/testing.md): every test level and technique, and how to run each one
-- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling, ADR-0004 demo faults, ADR-0005 observability, ADR-0006 benchmark, ADR-0007 testing strategy, ADR-0008 run and budget model, ADR-0009 DAG scheduler, ADR-0010 checkpoints and run queue, ADR-0011 LLM port and Groq adapter, ADR-0012 MCP tool servers
+- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling, ADR-0004 demo faults, ADR-0005 observability, ADR-0006 benchmark, ADR-0007 testing strategy, ADR-0008 run and budget model, ADR-0009 DAG scheduler, ADR-0010 checkpoints and run queue, ADR-0011 LLM port and Groq adapter, ADR-0012 MCP tool servers, ADR-0013 planner and prompts, ADR-0014 agents and grounding, ADR-0015 HTTP API and webhook, ADR-0016 critic
 - [UML diagrams](docs/architecture/README.md): context, components, class, state, sequence
 - [Demo system](demo/README.md): the four services IncidentPilot diagnoses, and how to break them
 - [Observability](observability/README.md): Prometheus, Loki, Alertmanager and Grafana for the demo

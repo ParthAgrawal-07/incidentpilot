@@ -29,6 +29,17 @@ def answer(request: LLMRequest[Any]) -> dict[str, Any]:
             "rationale": "Check the payments logs.",
             "steps": [{"id": "logs-payments", "kind": "logs", "service": "payments"}],
         }
+    if request.task is LLMTask.CRITIQUE:
+        return {
+            "verdicts": [
+                {
+                    "claim_id": 0,
+                    "verdict": "supported",
+                    "reason": "The log line shows the validation error.",
+                    "citations": ["log:1"],
+                }
+            ]
+        }
     return {
         "summary": "Payments rejects charges: fee_fraction must be below 1.",
         "claims": [
@@ -97,14 +108,22 @@ async def test_an_alert_becomes_a_finished_run_with_a_grounded_report(app: FastA
             if report["complete"]:
                 break
             await asyncio.sleep(0.02)
+        markdown = (await client.get(f"/v1/runs/{run_id}/report.md")).text
 
     assert report["status"] == "succeeded", report
     assert report["root_cause"]["claim"] == "Charges fail validation of fee_fraction."
     assert [e["id"] for e in report["root_cause"]["evidence"]] == ["log:1"]
     assert len(report["findings"]) == 1
+    assert report["reviewed"] is True
+    assert report["verified"]["category"] == "code_change"
+    assert report["verified"]["rejected_claims"] == []
     assert report["steps"][0]["dropped_claims"] == 1
-    assert report["prompts"] == ["planner/v1", "logs/v1"]
-    assert report["usage"]["tokens"] == 300
+    assert [s["id"] for s in report["steps"]] == ["logs-payments", "critic"]
+    assert report["prompts"] == ["planner/v1", "logs/v1", "critic/v1"]
+    assert report["usage"]["tokens"] == 450
+    assert markdown.startswith(f"<!-- Run {run_id}: succeeded -->\n# Root cause report\n")
+    assert "**Root cause:** Charges fail validation of fee_fraction." in markdown
+    assert "## Rejected claims\n\nNone.\n" in markdown
 
 
 def test_the_default_budget_comes_from_settings() -> None:
@@ -113,7 +132,7 @@ def test_the_default_budget_comes_from_settings() -> None:
     budget = default_budget(settings)
 
     assert budget.max_tokens == 10
-    assert budget.max_steps == 7
+    assert budget.max_steps == 9  # the plan, the critic and its follow-ups
 
 
 def test_the_command_line_starts_the_api(monkeypatch: pytest.MonkeyPatch) -> None:

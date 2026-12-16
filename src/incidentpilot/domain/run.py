@@ -15,8 +15,8 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from incidentpilot.domain.budget import Budget, Usage
-from incidentpilot.domain.findings import Finding
-from incidentpilot.domain.graph import TaskGraph
+from incidentpilot.domain.findings import Evidence, Finding
+from incidentpilot.domain.graph import Step, TaskGraph
 
 
 class RunStatus(StrEnum):
@@ -72,6 +72,8 @@ class StepState(BaseModel):
     error: str | None = None
     output: dict[str, JsonValue] = Field(default_factory=dict)
     findings: tuple[Finding, ...] = ()
+    evidence: tuple[Evidence, ...] = ()
+    """Every cited observation the step's tools returned: its part of the run's evidence store."""
 
 
 class StepResult(BaseModel):
@@ -82,6 +84,10 @@ class StepResult(BaseModel):
 
     output: dict[str, JsonValue] = Field(default_factory=dict)
     findings: tuple[Finding, ...] = ()
+    evidence: tuple[Evidence, ...] = ()
+    """Every cited observation the step's tools returned (``Evidence.id`` set)."""
+    new_steps: tuple[Step, ...] = ()
+    """Steps to add to the run's graph now, e.g. the critic's follow-up investigations."""
 
 
 class Run(BaseModel):
@@ -176,10 +182,36 @@ class Run(BaseModel):
         return frozenset(step_id for step_id, s in self.steps.items() if s.status in statuses)
 
     def ready_steps(self) -> tuple[str, ...]:
-        """Pending steps whose dependencies have all succeeded, in topological order."""
+        """Pending steps that may start, in topological order: their dependencies have all
+        succeeded, or (for a ``join`` step) have all finished one way or another."""
         succeeded = self.ids_in(StepStatus.SUCCEEDED)
+        finished = self.ids_in(StepStatus.SUCCEEDED, StepStatus.FAILED, StepStatus.SKIPPED)
         started = self.graph.ids - self.ids_in(StepStatus.PENDING)
-        return self.graph.ready(completed=succeeded, started=started)
+        return self.graph.ready(completed=succeeded, started=started, finished=finished)
+
+    def extend(self, steps: tuple[Step, ...]) -> Run:
+        """Return a copy with ``steps`` added to the graph, each PENDING.
+
+        Adding steps that are already there (identical) changes nothing, so a resumed worker
+        can replay a stored result safely. Raises a GraphError for an invalid graph.
+        """
+        graph = self.graph.extended(steps)
+        if graph is self.graph:
+            return self
+        new_states = {s.id: StepState() for s in steps if s.id not in self.steps}
+        return self.model_copy(update={"graph": graph, "steps": {**self.steps, **new_states}})
+
+    def evidence_store(self) -> dict[str, Evidence]:
+        """The run's evidence store: every cited observation any step's tools returned, by id.
+
+        The first step (in topological order) to return an id wins, so the store is stable.
+        """
+        store: dict[str, Evidence] = {}
+        for step_id in self._order:
+            for item in self.steps[step_id].evidence:
+                if item.id is not None:
+                    store.setdefault(item.id, item)
+        return store
 
     def findings(self) -> tuple[Finding, ...]:
         """All findings of all steps, in topological step order."""

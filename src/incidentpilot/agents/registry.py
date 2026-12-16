@@ -6,6 +6,7 @@ from collections.abc import Mapping
 
 from incidentpilot.agents.base import AgentDeps, InvestigatorAgent
 from incidentpilot.agents.code import CodeAgent
+from incidentpilot.agents.critic import CriticAgent
 from incidentpilot.agents.logs import LogsAgent
 from incidentpilot.agents.metrics import MetricsAgent
 from incidentpilot.orchestrator.context import StepHandler
@@ -43,4 +44,12 @@ def investigator_registry(deps: AgentDeps) -> AgentRegistry:
     registry = AgentRegistry()
     for agent_type in INVESTIGATORS:
         registry.register_agent(agent_type(deps))
+    return registry
+
+
+def agent_registry(deps: AgentDeps) -> AgentRegistry:
+    """Every agent a planned run can use: the investigators and the critic."""
+    registry = investigator_registry(deps)
+    critic = CriticAgent(deps)
+    registry.register(critic.action, critic)
     return registry

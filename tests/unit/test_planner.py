@@ -55,7 +55,8 @@ UNKNOWN_KIND: dict[str, Any] = {"steps": [{"id": "t", "kind": "traces", "service
 
 
 def planner(llm: FakeLLM, max_steps: int = 5) -> Planner:
-    return Planner(llm, PromptRegistry(), max_steps=max_steps)
+    """A planner without the review step, so tests see only the investigation it planned."""
+    return Planner(llm, PromptRegistry(), max_steps=max_steps, review=False)
 
 
 async def test_a_valid_plan_is_used_as_is() -> None:
@@ -179,3 +180,20 @@ async def test_a_pinned_prompt_version_is_used(tmp_path: Any) -> None:
     assert plan.prompt == "planner/v1"
     assert llm.requests[0].messages[0].content.startswith("v1 ")
     assert isinstance(plan, Plan)
+
+
+async def test_every_plan_ends_with_the_critics_review_by_default() -> None:
+    llm = FakeLLM({LLMTask.PLAN: [GOOD]})
+    plan = await Planner(llm, PromptRegistry(), max_steps=5).plan(ALERT, CATALOG)
+    critic = plan.graph.step("critic")
+    assert critic.action == "critic"
+    assert critic.join is True
+    assert critic.depends_on == {"logs-payments", "metrics-orders", "code-orders"}
+    assert plan.graph.topological_order()[-1] == "critic"
+
+
+async def test_the_fallback_plan_is_reviewed_too() -> None:
+    llm = FakeLLM({LLMTask.PLAN: [LLMUnavailableError("down")]})
+    plan = await Planner(llm, PromptRegistry(), max_steps=3).plan(ALERT, CATALOG)
+    assert plan.source is PlanSource.FALLBACK
+    assert plan.graph.step("critic").depends_on == plan.graph.ids - {"critic"}

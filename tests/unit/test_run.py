@@ -161,3 +161,36 @@ def test_run_round_trips_through_json_for_checkpoints(run: Run) -> None:
         .charge(Usage(tokens=42, cost_usd=Decimal("0.0003")))
     )
     assert Run.model_validate_json(busy.model_dump_json()) == busy
+
+
+def test_extend_adds_pending_steps_and_keeps_the_rest(run: Run) -> None:
+    started = run.with_step("plan", done(StepStatus.SUCCEEDED))
+    bigger = started.extend((step("review", "metrics", "logs"),))
+    assert bigger.steps["review"] == StepState()
+    assert bigger.steps["plan"].status is StepStatus.SUCCEEDED
+    assert "review" in bigger.graph.ids
+    assert bigger.extend((step("review", "metrics", "logs"),)) is bigger
+    assert started.extend(()) is started
+
+
+def test_ready_steps_lets_a_join_step_start_after_a_failure(run: Run) -> None:
+    review = Step(
+        id="review", action="critic", depends_on=frozenset({"metrics", "logs"}), join=True
+    )
+    r = (
+        run.extend((review,))
+        .with_step("plan", done(StepStatus.SUCCEEDED))
+        .with_step("metrics", done(StepStatus.FAILED))
+        .with_step("logs", done(StepStatus.SUCCEEDED))
+    )
+    assert r.ready_steps() == ("review",)
+
+
+def test_the_evidence_store_keeps_the_first_observation_of_each_id(run: Run) -> None:
+    first = Evidence(id="log:1", source="loki", query="q", summary="first", observed_at=NOW)
+    later = first.model_copy(update={"summary": "later"})
+    unnamed = Evidence(source="loki", query="q", summary="no id", observed_at=NOW)
+    r = run.with_step(
+        "plan", StepState(status=StepStatus.SUCCEEDED, attempts=1, evidence=(first, unnamed))
+    ).with_step("logs", StepState(status=StepStatus.SUCCEEDED, attempts=1, evidence=(later,)))
+    assert r.evidence_store() == {"log:1": first}

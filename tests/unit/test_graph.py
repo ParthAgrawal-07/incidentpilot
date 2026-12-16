@@ -133,3 +133,41 @@ def test_deserialising_an_invalid_graph_fails_validation() -> None:
 
 def test_graph_round_trips_through_json(diamond: TaskGraph) -> None:
     assert TaskGraph.model_validate_json(diamond.model_dump_json()) == diamond
+
+
+# ---- steps added while a run is going (IP-15) -------------------------------------------------
+
+
+def test_extended_adds_steps_and_keeps_the_original(diamond: TaskGraph) -> None:
+    more = Step(id="review", action="work", depends_on=frozenset({"report"}))
+    bigger = diamond.extended([more])
+    assert bigger.ids == diamond.ids | {"review"}
+    assert "review" not in diamond.ids
+    assert bigger.topological_order()[-1] == "review"
+
+
+def test_extending_with_identical_steps_changes_nothing(diamond: TaskGraph) -> None:
+    assert diamond.extended([diamond.step("plan")]) is diamond
+    assert diamond.extended([]) is diamond
+
+
+def test_extending_with_a_different_step_under_a_known_id_fails(diamond: TaskGraph) -> None:
+    with pytest.raises(DuplicateStepError):
+        diamond.extended([Step(id="plan", action="other")])
+
+
+def test_extending_with_an_unknown_dependency_fails(diamond: TaskGraph) -> None:
+    with pytest.raises(UnknownDependencyError):
+        diamond.extended([Step(id="e", action="work", depends_on=frozenset({"zz"}))])
+
+
+def test_a_join_step_waits_for_its_dependencies_to_finish_not_succeed() -> None:
+    g = TaskGraph.of(
+        Step(id="a", action="work"),
+        Step(id="b", action="work"),
+        Step(id="j", action="work", depends_on=frozenset({"a", "b"}), join=True),
+        Step(id="n", action="work", depends_on=frozenset({"a", "b"})),
+    )
+    assert g.ready({"a"}, {"a", "b"}, finished={"a"}) == ()
+    assert g.ready({"a"}, {"a", "b"}, finished={"a", "b"}) == ("j",)
+    assert g.ready({"a", "b"}, {"a", "b"}) == ("j", "n")

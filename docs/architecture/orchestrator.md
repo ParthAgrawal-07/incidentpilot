@@ -130,6 +130,14 @@ sequenceDiagram
     end
 ```
 
+A successful result may carry `new_steps`. The scheduler checks they form a valid graph with
+the steps already there (a clash fails the step, and the bad result is not stored), adds them
+as pending and publishes `StepsAdded`. Replaying a stored result adds nothing new. A step marked
+`join` starts once its dependencies have finished, succeeded or not; its context carries the
+dependencies' steps, the findings of those that succeeded and their merged evidence store.
+Steps that can never start are skipped as soon as that is known, so a join step behind them
+can run.
+
 When nothing more can start, the scheduler skips the steps left (their dependency did not
 succeed, or the budget ran out), sets the run's final status from `Run.outcome()`, saves it and
 publishes `RunFinished`.

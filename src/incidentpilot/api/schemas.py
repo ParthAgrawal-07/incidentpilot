@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from incidentpilot.domain.budget import Budget, Usage
 from incidentpilot.domain.findings import Finding
 from incidentpilot.domain.models import Alert
+from incidentpilot.domain.review import RootCauseReport
 from incidentpilot.domain.run import Run, RunStatus, StepStatus
 
 
@@ -85,9 +86,20 @@ class Report(BaseModel):
     reason: str | None = None
     alert: Alert | None = None
     root_cause: Finding | None = Field(
-        default=None, description="The finding with the highest confidence, if any."
+        default=None,
+        description="The root cause: the critic's pick once reviewed, else the most confident "
+        "finding.",
     )
-    findings: list[Finding] = Field(description="Every grounded finding, most confident first.")
+    findings: list[Finding] = Field(
+        description="Verified findings once reviewed, else every grounded finding; most "
+        "confident first."
+    )
+    reviewed: bool = Field(
+        default=False, description="True once the critic has checked every finding."
+    )
+    verified: RootCauseReport | None = Field(
+        default=None, description="The critic's report: verified claims and rejected ones."
+    )
     steps: list[StepSummary]
     usage: Usage
     prompts: list[str] = Field(description="Every prompt version the run used.")

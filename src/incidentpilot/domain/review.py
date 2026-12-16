@@ -1,0 +1,372 @@
+"""Review: the critic's rules and the final root-cause report (IP-15, ADR-0016).
+
+The critic checks every finding twice before it reaches the report:
+
+1. Deterministically (``check_citations``): every piece of evidence the finding cites must be
+   in the run's evidence store, unchanged. A finding that fails this is rejected at once; a
+   model is never asked about evidence that does not exist.
+2. With a model acting as a strict judge (``Critique``): does the cited evidence actually show
+   what the claim says? ``supported`` keeps the claim, ``partial`` keeps it with its confidence
+   halved, ``unsupported`` sends it for one more targeted investigation, and if it is still
+   unsupported after that, it is rejected.
+
+Evidence precision (the share of a report's evidence that supports its claims) is what this
+protects. Everything here is pure: no I/O, no clock, no randomness.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from datetime import datetime
+from enum import StrEnum
+
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
+
+from incidentpilot.domain.findings import Evidence, Finding, RootCauseCategory
+from incidentpilot.domain.graph import Step, TaskGraph
+
+CRITIC_ACTION = "critic"
+"""Step action of the critic (both rounds)."""
+
+MAX_FOLLOW_UPS = 3
+"""Most follow-up investigation steps one review may add."""
+
+PARTIAL_CONFIDENCE_FACTOR = 0.5
+"""A partly supported claim keeps this share of its confidence."""
+
+TIMELINE_LIMIT = 20
+
+
+class Verdict(StrEnum):
+    """What the judge decided about one claim."""
+
+    SUPPORTED = "supported"
+    PARTIAL = "partial"
+    UNSUPPORTED = "unsupported"
+
+
+class ClaimVerdict(BaseModel):
+    """The judge's decision on one claim, as the model returns it."""
+
+    model_config = ConfigDict(frozen=True)
+
+    claim_id: int = Field(description="The id of the claim being judged.")
+    verdict: Verdict = Field(description="supported, partial or unsupported.")
+    reason: str = Field(default="", description="One sentence: what the evidence does show.")
+    citations: list[str] = Field(
+        default_factory=list,
+        description="Evidence ids that support the claim (only ids from that claim's list).",
+    )
+
+
+class Critique(BaseModel):
+    """What the critic's model returns: one verdict per claim."""
+
+    model_config = ConfigDict(frozen=True)
+
+    verdicts: list[ClaimVerdict] = Field(default_factory=list)
+
+
+class RejectedClaim(BaseModel):
+    """A claim kept out of the report, and why."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    step_id: str
+    claim: str
+    reason: str
+    service: str | None = None
+
+
+class PendingClaim(BaseModel):
+    """A finding the judge found unsupported, waiting for its follow-up investigation."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    finding: Finding
+    reason: str
+    follow_up: str
+    """Id of the follow-up step that looks for more evidence."""
+
+
+class Review(BaseModel):
+    """Where a review stands between the critic's two rounds. Kept in the step's output."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    verified: tuple[Finding, ...] = ()
+    pending: tuple[PendingClaim, ...] = ()
+    rejected: tuple[RejectedClaim, ...] = ()
+
+
+class TimelineEntry(BaseModel):
+    """One piece of supporting evidence, in time order."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    at: datetime
+    source: str
+    summary: str
+    evidence_id: str | None = None
+
+
+class RootCauseReport(BaseModel):
+    """The final report: only claims that survived review, and the ones that did not."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    root_cause: str | None = Field(description="The best supported claim, or None.")
+    service: str | None = None
+    category: RootCauseCategory | None = None
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    evidence: tuple[Evidence, ...] = ()
+    """Evidence behind the root cause."""
+    findings: tuple[Finding, ...] = ()
+    """Every verified finding, most confident first (the root cause is the first)."""
+    rejected_claims: tuple[RejectedClaim, ...] = ()
+    timeline: tuple[TimelineEntry, ...] = ()
+
+    @property
+    def verified(self) -> bool:
+        """True when the report names a root cause."""
+        return self.root_cause is not None
+
+    def to_json(self) -> dict[str, JsonValue]:
+        """The report as plain JSON, for a step output or an API response."""
+        data: dict[str, JsonValue] = self.model_dump(mode="json")
+        return data
+
+    def to_markdown(self) -> str:
+        """The report as Markdown, for a person (or a ticket)."""
+        lines = ["# Root cause report", ""]
+        if self.root_cause is None:
+            lines += ["No claim survived review, so no root cause is named.", ""]
+        else:
+            category = self.category.value if self.category is not None else "unknown"
+            lines += [
+                f"**Root cause:** {self.root_cause}",
+                "",
+                f"- Service: {self.service or 'unknown'}",
+                f"- Category: {category}",
+                f"- Confidence: {self.confidence:.2f}",
+                "",
+                "## Supporting evidence",
+                "",
+            ]
+            lines += [_evidence_line(e) for e in self.evidence]
+            lines.append("")
+        others = self.findings[1:]
+        if others:
+            lines += ["## Other verified findings", ""]
+            lines += [f"- {f.claim} (confidence {f.confidence:.2f})" for f in others]
+            lines.append("")
+        if self.timeline:
+            lines += ["## Timeline", ""]
+            lines += [
+                f"- {t.at.isoformat()} [{t.source}]"
+                + (f" `{t.evidence_id}`" if t.evidence_id else "")
+                + f" {t.summary}"
+                for t in self.timeline
+            ]
+            lines.append("")
+        lines += ["## Rejected claims", ""]
+        if self.rejected_claims:
+            lines += [f"- {r.claim} (rejected: {r.reason})" for r in self.rejected_claims]
+        else:
+            lines.append("None.")
+        return "\n".join(lines) + "\n"
+
+
+def _evidence_line(evidence: Evidence) -> str:
+    cite = f" `{evidence.id}`" if evidence.id else ""
+    return f"- [{evidence.source}]{cite} {evidence.summary}"
+
+
+def check_citations(finding: Finding, store: Mapping[str, Evidence]) -> str | None:
+    """Why the finding's citations do not hold up, or None when every one is in the store.
+
+    Each cited item must have a citation id, the id must be in the run's evidence store, and
+    the stored item must be the same observation (so an edited excerpt is caught too).
+    """
+    for item in finding.evidence:
+        if item.id is None:
+            return "cites evidence that has no citation id"
+        stored = store.get(item.id)
+        if stored is None:
+            return f"cites evidence {item.id} that is not in the run's evidence store"
+        if stored != item:
+            return f"cites evidence {item.id} that differs from the stored observation"
+    return None
+
+
+def apply_verdict(
+    finding: Finding, verdict: ClaimVerdict | None, store: Mapping[str, Evidence]
+) -> Finding | None:
+    """The finding as kept after a supported or partial verdict, or None otherwise.
+
+    Extra evidence the judge cites is added when it is in the store; a partial verdict halves
+    the confidence.
+    """
+    if verdict is None or verdict.verdict is Verdict.UNSUPPORTED:
+        return None
+    known = {e.id for e in finding.evidence}
+    extra = tuple(
+        store[c] for c in dict.fromkeys(verdict.citations) if c in store and c not in known
+    )
+    confidence = finding.confidence
+    if verdict.verdict is Verdict.PARTIAL:
+        confidence = round(confidence * PARTIAL_CONFIDENCE_FACTOR, 4)
+    return finding.model_copy(
+        update={"confidence": confidence, "evidence": (*finding.evidence, *extra)}
+    )
+
+
+def verdicts_by_claim(critique: Critique, count: int) -> dict[int, ClaimVerdict]:
+    """The first verdict for each claim id in ``range(count)``; others are ignored."""
+    found: dict[int, ClaimVerdict] = {}
+    for verdict in critique.verdicts:
+        if 0 <= verdict.claim_id < count and verdict.claim_id not in found:
+            found[verdict.claim_id] = verdict
+    return found
+
+
+def review_step(step_id: str, depends_on: Iterable[str]) -> Step:
+    """The critic's first round: a join step after every investigation step."""
+    return Step(
+        id=step_id,
+        action=CRITIC_ACTION,
+        depends_on=frozenset(depends_on),
+        inputs={"round": 1},
+        join=True,
+        timeout_s=120.0,
+    )
+
+
+def with_review(graph: TaskGraph) -> TaskGraph:
+    """The graph plus a critic step that reviews everything the other steps find."""
+    step_id = "critic"
+    n = 1
+    while step_id in graph.ids:
+        n += 1
+        step_id = f"critic-{n}"
+    return graph.extended((review_step(step_id, graph.ids),))
+
+
+def _follow_up_id(critic_id: str, n: int) -> str:
+    return f"{critic_id[:56]}-f{n}"
+
+
+def recheck_id(critic_id: str) -> str:
+    return f"{critic_id[:56]}-recheck"
+
+
+def plan_follow_ups(
+    critic: Step,
+    unsupported: Sequence[tuple[Finding, str]],
+    origins: Mapping[str, Step],
+) -> tuple[tuple[PendingClaim, ...], tuple[RejectedClaim, ...], tuple[Step, ...]]:
+    """One targeted follow-up step per investigation step with unsupported claims.
+
+    At most ``MAX_FOLLOW_UPS`` follow-ups; claims past that, or whose step is unknown, are
+    rejected now. Returns the pending claims, the rejected ones and the steps to add (the
+    follow-ups and one recheck step, a join step after them all).
+    """
+    by_origin: dict[str, list[tuple[Finding, str]]] = {}
+    for finding, reason in unsupported:
+        by_origin.setdefault(finding.step_id, []).append((finding, reason))
+    pending: list[PendingClaim] = []
+    rejected: list[RejectedClaim] = []
+    steps: list[Step] = []
+    for origin_id, claims in by_origin.items():
+        origin = origins.get(origin_id)
+        if origin is None or len(steps) >= MAX_FOLLOW_UPS:
+            why = "no follow-up investigation was possible"
+            rejected += [
+                RejectedClaim(
+                    step_id=f.step_id, claim=f.claim, reason=f"{r}; {why}", service=f.service
+                )
+                for f, r in claims
+            ]
+            continue
+        follow_id = _follow_up_id(critic.id, len(steps) + 1)
+        claims_text = " ".join(f"({i}) {f.claim}" for i, (f, _) in enumerate(claims, start=1))
+        steps.append(
+            Step(
+                id=follow_id,
+                action=origin.action,
+                depends_on=frozenset({critic.id}),
+                inputs={
+                    **origin.inputs,
+                    "question": "Find evidence that confirms or contradicts these claims: "
+                    + claims_text,
+                    "follow_up_of": origin_id,
+                },
+                timeout_s=origin.timeout_s,
+                max_attempts=origin.max_attempts,
+            )
+        )
+        pending += [PendingClaim(finding=f, reason=r, follow_up=follow_id) for f, r in claims]
+    if steps:
+        steps.append(
+            Step(
+                id=recheck_id(critic.id),
+                action=CRITIC_ACTION,
+                depends_on=frozenset({critic.id, *(s.id for s in steps)}),
+                inputs={"round": 2, "review_of": critic.id},
+                join=True,
+                timeout_s=critic.timeout_s,
+            )
+        )
+    return tuple(pending), tuple(rejected), tuple(steps)
+
+
+def build_report(verified: Iterable[Finding], rejected: Iterable[RejectedClaim]) -> RootCauseReport:
+    """The final report from the verified findings and the rejected claims.
+
+    The root cause is the most confident verified finding, preferring one that names a
+    category; the timeline is every verified finding's evidence, oldest first.
+    """
+    ranked = sorted(verified, key=lambda f: (f.category is not None, f.confidence), reverse=True)
+    rejected_claims = tuple(rejected)
+    if not ranked:
+        return RootCauseReport(root_cause=None, rejected_claims=rejected_claims)
+    top = ranked[0]
+    seen: dict[str, Evidence] = {}
+    for finding in ranked:
+        for item in finding.evidence:
+            seen.setdefault(item.id or f"{item.source}:{item.query}:{item.summary}", item)
+    timeline = sorted(seen.values(), key=lambda e: (e.observed_at, e.source, e.summary))
+    return RootCauseReport(
+        root_cause=top.claim,
+        service=top.service,
+        category=top.category,
+        confidence=top.confidence,
+        evidence=top.evidence,
+        findings=tuple(ranked),
+        rejected_claims=rejected_claims,
+        timeline=tuple(
+            TimelineEntry(at=e.observed_at, source=e.source, summary=e.summary, evidence_id=e.id)
+            for e in timeline[:TIMELINE_LIMIT]
+        ),
+    )
+
+
+__all__ = [
+    "CRITIC_ACTION",
+    "ClaimVerdict",
+    "Critique",
+    "PendingClaim",
+    "RejectedClaim",
+    "Review",
+    "RootCauseReport",
+    "TimelineEntry",
+    "Verdict",
+    "apply_verdict",
+    "build_report",
+    "check_citations",
+    "plan_follow_ups",
+    "recheck_id",
+    "review_step",
+    "verdicts_by_claim",
+    "with_review",
+]

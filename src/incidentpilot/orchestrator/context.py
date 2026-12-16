@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 from uuid import UUID
 
 from pydantic import JsonValue
 
+from incidentpilot.domain.findings import Evidence, Finding
 from incidentpilot.domain.graph import Step
 from incidentpilot.domain.run import StepResult
 from incidentpilot.orchestrator.budget_tracker import BudgetTracker
@@ -38,6 +39,12 @@ class StepContext:
     upstream: Mapping[str, Mapping[str, JsonValue]]
     """Outputs of the steps this one depends on, by step id."""
     budget: BudgetTracker
+    upstream_steps: Mapping[str, Step] = field(default_factory=dict)
+    """The steps this one depends on, by id (what they were asked to do)."""
+    upstream_findings: Mapping[str, tuple[Finding, ...]] = field(default_factory=dict)
+    """Findings of the steps this one depends on that succeeded, by step id."""
+    upstream_evidence: Mapping[str, Evidence] = field(default_factory=dict)
+    """The evidence store of the steps this one depends on: cited observations by id."""
 
 
 class StepHandler(Protocol):

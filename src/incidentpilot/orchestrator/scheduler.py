@@ -8,6 +8,9 @@
   retry or a resumed worker reuses it instead of calling the handler again.
 - Once a budget limit has no room left, no new step starts; what is left is skipped and the run
   ends PARTIAL (or FAILED if nothing succeeded) with the limit as its reason.
+- A step may add steps to the graph (``StepResult.new_steps``); they are added when it succeeds
+  and run like any other. A ``join`` step starts once its dependencies have all finished,
+  whether they succeeded or not.
 - Every change is saved to the StateStore and announced to the EventSink.
 """
 
@@ -27,10 +30,12 @@ from incidentpilot.domain.events import (
     StepFailed,
     StepFinished,
     StepRetrying,
+    StepsAdded,
     StepSkipped,
     StepStarted,
 )
-from incidentpilot.domain.graph import Step
+from incidentpilot.domain.findings import Evidence
+from incidentpilot.domain.graph import GraphError, Step
 from incidentpilot.domain.ports.clock import Clock
 from incidentpilot.domain.ports.event_sink import EventSink
 from incidentpilot.domain.ports.state_store import StateStore
@@ -115,6 +120,7 @@ class _Execution:
         in_flight: dict[str, asyncio.Task[None]] = {}
         try:
             while True:
+                await self.skip_blocked()
                 if self.tracker.exhausted() is None:
                     for step_id in self.run.ready_steps():
                         if step_id not in in_flight:
@@ -143,7 +149,11 @@ class _Execution:
             async with self.slots:
                 cached = await self.s.store.get_step_result(key)
                 if cached is not None:
-                    await self.succeed(step_id, attempts, cached, reused=True)
+                    problem = self.bad_new_steps(cached)
+                    if problem is not None:
+                        await self.fail(step_id, attempts, problem)
+                    else:
+                        await self.succeed(step_id, attempts, cached, reused=True)
                     return
                 limit = self.tracker.exhausted()
                 if limit is not None and attempts == 0:
@@ -181,6 +191,10 @@ class _Execution:
                         await self.fail(step_id, attempts, error)
                         return
                 else:
+                    problem = self.bad_new_steps(result)
+                    if problem is not None:
+                        await self.fail(step_id, attempts, problem)
+                        return
                     await self.s.store.put_step_result(key, result)
                     await self.succeed(step_id, attempts, result, reused=False)
                     return
@@ -198,14 +212,27 @@ class _Execution:
             await self.s.sleep(delay)
 
     async def attempt(self, step: Step, attempt: int, key: str) -> StepResult:
+        deps = sorted(step.depends_on)
+        evidence: dict[str, Evidence] = {}
+        for dep in deps:
+            for item in self.run.steps[dep].evidence:
+                if item.id is not None:
+                    evidence.setdefault(item.id, item)
         ctx = StepContext(
             run_id=self.run.id,
             incident_id=self.run.incident_id,
             step=step,
             attempt=attempt,
             idempotency_key=key,
-            upstream={dep: self.run.steps[dep].output for dep in sorted(step.depends_on)},
+            upstream={dep: self.run.steps[dep].output for dep in deps},
             budget=self.tracker,
+            upstream_steps={dep: self.run.graph.step(dep) for dep in deps},
+            upstream_findings={
+                dep: self.run.steps[dep].findings
+                for dep in deps
+                if self.run.steps[dep].status is StepStatus.SUCCEEDED
+            },
+            upstream_evidence=evidence,
         )
         timeout = step.timeout_s
         wall_left = self.tracker.remaining_wall_s()
@@ -218,6 +245,20 @@ class _Execution:
             msg = f"timed out after {timeout:g}s"
             raise TimeoutError(msg) from exc
 
+    def bad_new_steps(self, result: StepResult) -> str | None:
+        """Why the steps a result adds cannot join the graph, or None when they can.
+
+        A step that adds a clashing id, an unknown dependency or a cycle fails (it is not
+        retried: the handler would add the same steps again).
+        """
+        if not result.new_steps:
+            return None
+        try:
+            self.run.graph.extended(result.new_steps)
+        except GraphError as exc:
+            return "could not add steps: " + _describe(exc)
+        return None
+
     async def succeed(
         self, step_id: str, attempts: int, result: StepResult, *, reused: bool
     ) -> None:
@@ -226,8 +267,18 @@ class _Execution:
             attempts=attempts,
             output=result.output,
             findings=result.findings,
+            evidence=result.evidence,
         )
+        added: tuple[str, ...] = ()
+        async with self.lock:
+            before = self.run.graph.ids
+            self.run = self.run.extend(result.new_steps)
+            added = tuple(s.id for s in result.new_steps if s.id not in before)
         await self.set_state(step_id, state)
+        if added:
+            await self.emit(
+                StepsAdded(run_id=self.run.id, at=self.s.clock.now(), step_id=step_id, added=added)
+            )
         await self.emit(
             StepFinished(
                 run_id=self.run.id,
@@ -261,15 +312,37 @@ class _Execution:
             StepSkipped(run_id=self.run.id, at=self.s.clock.now(), step_id=step_id, reason=reason)
         )
 
+    async def skip_blocked(self) -> None:
+        """Skip pending steps that can never start because a dependency failed or was skipped.
+
+        Done as soon as it is known (not only at the end), so a ``join`` step waiting on them
+        can then start.
+        """
+        for step_id in self.run.graph.topological_order():
+            step = self.run.graph.step(step_id)
+            if step.join or self.run.steps[step_id].status is not StepStatus.PENDING:
+                continue
+            blocked = sorted(
+                dep
+                for dep in step.depends_on
+                if self.run.steps[dep].status in (StepStatus.FAILED, StepStatus.SKIPPED)
+            )
+            if blocked:
+                await self.skip(step_id, "dependency did not succeed: " + ", ".join(blocked))
+
     async def skip_leftovers(self) -> None:
         """Skip every step that never ran: its dependency failed, or the budget ran out."""
         for step_id in self.run.graph.topological_order():
             if self.run.steps[step_id].status is not StepStatus.PENDING:
                 continue
+            step = self.run.graph.step(step_id)
+            waiting_for = (
+                {StepStatus.PENDING, StepStatus.RUNNING}
+                if step.join
+                else {StepStatus.PENDING, StepStatus.RUNNING, StepStatus.FAILED, StepStatus.SKIPPED}
+            )
             blocked = sorted(
-                dep
-                for dep in self.run.graph.step(step_id).depends_on
-                if self.run.steps[dep].status is not StepStatus.SUCCEEDED
+                dep for dep in step.depends_on if self.run.steps[dep].status in waiting_for
             )
             if blocked:
                 await self.skip(step_id, "dependency did not succeed: " + ", ".join(blocked))
