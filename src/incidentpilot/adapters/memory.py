@@ -136,3 +136,24 @@ class InMemoryRunQueue:
         if lease is None or lease[1] <= self._monotonic():
             return None
         return lease[0]
+
+
+class InMemoryIdempotencyStore:
+    """IdempotencyStore for tests and single-process runs. Keys expire by ``monotonic``."""
+
+    def __init__(self, monotonic: Callable[[], float] = time.monotonic) -> None:
+        self._values: dict[str, tuple[str, float]] = {}
+        self._monotonic = monotonic
+
+    async def remember(self, key: str, value: str, ttl_s: float) -> str | None:
+        now = self._monotonic()
+        held = self._values.get(key)
+        if held is not None and held[1] > now:
+            return held[0]
+        self._values[key] = (value, now + ttl_s)
+        return None
+
+    async def forget(self, key: str, value: str) -> None:
+        held = self._values.get(key)
+        if held is not None and held[0] == value:
+            del self._values[key]

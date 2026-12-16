@@ -116,9 +116,15 @@ class Run(BaseModel):
         budget: Budget | None = None,
         incident_id: UUID | None = None,
         prompts: tuple[str, ...] = (),
+        run_id: UUID | None = None,
     ) -> Run:
-        """A new PENDING run with every step PENDING and nothing spent."""
+        """A new PENDING run with every step PENDING and nothing spent.
+
+        Pass ``run_id`` when the id must be known before the run exists (e.g. to reserve an
+        idempotency key while the run is still being planned).
+        """
         return cls(
+            id=run_id or uuid4(),
             graph=graph,
             budget=budget or Budget(),
             incident_id=incident_id,

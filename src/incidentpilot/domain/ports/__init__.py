@@ -5,6 +5,7 @@ Adapters implement these protocols; only bootstrap.py chooses which adapter to u
 
 from incidentpilot.domain.ports.clock import Clock
 from incidentpilot.domain.ports.event_sink import EventSink
+from incidentpilot.domain.ports.idempotency import IdempotencyStore
 from incidentpilot.domain.ports.incident_repository import IncidentRepository
 from incidentpilot.domain.ports.llm_client import LLMClient
 from incidentpilot.domain.ports.run_queue import Claim, RunQueue
@@ -15,6 +16,7 @@ __all__ = [
     "Claim",
     "Clock",
     "EventSink",
+    "IdempotencyStore",
     "IncidentRepository",
     "LLMClient",
     "RunQueue",
