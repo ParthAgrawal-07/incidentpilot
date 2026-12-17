@@ -8,6 +8,7 @@ Started with everything else by `make up` from the repo root.
 | Prometheus | http://localhost:9090 | Scrapes demo services every 5 s; alert rules in `prometheus/rules/` |
 | Alertmanager | http://localhost:9093 | Sends alert webhooks to `ALERT_WEBHOOK_URL` |
 | Loki | http://localhost:3100 | Logs, shipped by Alloy from containers labelled `incidentpilot.demo=true` |
+| Jaeger | http://localhost:16686 | Traces of IncidentPilot runs (ADR-0023); OTLP over HTTP on :4318, kept in memory |
 | alert-sink | http://localhost:9000/alerts | Records webhook payloads (stand-in for IncidentPilot) |
 
 ## Alerts

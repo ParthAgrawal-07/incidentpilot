@@ -20,6 +20,7 @@ flowchart LR
             loki[(Loki :3100)]
             alloy[Alloy log shipper]
             graf[Grafana :3000]
+            jaeger[(Jaeger :16686<br/>OTLP :4318)]
         end
         subgraph ip[IncidentPilot: one image]
             api[api :8800<br/>migrations at start]
@@ -33,6 +34,7 @@ flowchart LR
 
     you --> graf
     you --> api
+    you --> jaeger
     gw --> svc
     prom -- "scrape" --> demo
     alloy -- "push logs" --> loki
@@ -47,6 +49,8 @@ flowchart LR
     worker -. "fix sandbox" .-> sock
     api -- "LLM calls" --> groq
     worker -- "LLM calls" --> groq
+    api -- "spans" --> jaeger
+    worker -- "spans" --> jaeger
 ```
 
 The API and the worker run the same image (`Dockerfile`) with different commands, as a

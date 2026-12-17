@@ -40,6 +40,7 @@ from incidentpilot.domain.review import RootCauseReport
 from incidentpilot.domain.run import StepResult
 from incidentpilot.orchestrator.context import NonRetryableStepError, StepContext
 from incidentpilot.orchestrator.llm import BudgetedLLMClient
+from incidentpilot.orchestrator.tracing import agent_span
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +73,13 @@ class FixAgent:
         self.repairs = repairs
 
     async def __call__(self, ctx: StepContext) -> StepResult:
+        with agent_span("fix") as span:
+            span.set_attribute("incidentpilot.prompt", self._prompt_ref())
+            result = await self._propose(ctx)
+            span.set_attribute("incidentpilot.fix.status", str(result.output.get("status", "")))
+            return result
+
+    async def _propose(self, ctx: StepContext) -> StepResult:
         report = _report(ctx)
         if not is_fixable(report.category) or report.service is None:
             return _no_fix(self._prompt_ref(), "the root cause is not a code change")
@@ -111,7 +119,11 @@ class FixAgent:
         problem = "the model gave no diff"
         for _ in range(self.repairs + 1):
             request = LLMRequest(
-                task=LLMTask.FIX, messages=tuple(messages), schema=FixDraft, temperature=0.0
+                task=LLMTask.FIX,
+                messages=tuple(messages),
+                schema=FixDraft,
+                temperature=0.0,
+                prompt=prompt.ref,
             )
             response = await BudgetedLLMClient(self.deps.llm, ctx.budget).complete(request)
             draft: FixDraft = response.value

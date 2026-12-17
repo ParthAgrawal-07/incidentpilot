@@ -63,6 +63,16 @@ class Settings(BaseSettings):
         le=2,
         description="Force this temperature on every LLM call (the benchmark runs at 0).",
     )
+    otel_endpoint: str | None = Field(
+        default=None,
+        description="OTLP/HTTP collector root for traces, e.g. http://localhost:4318 for the "
+        "Jaeger in compose.yaml (INCIDENTPILOT_OTEL_ENDPOINT). Unset: no traces are exported.",
+    )
+    otel_service_name: str = Field(
+        default="incidentpilot",
+        min_length=1,
+        description="service.name on every span; the API and worker add -api or -worker.",
+    )
     webhook_secret: SecretStr | None = Field(
         default=None,
         description="Shared secret of the Alertmanager webhook (INCIDENTPILOT_WEBHOOK_SECRET)."

@@ -216,6 +216,7 @@ async def test_a_run_can_be_read_back(client: httpx.AsyncClient) -> None:
 
     assert response.status_code == 200
     assert response.json() == created
+    assert created["trace_id"] == UUID(created["id"]).hex
 
 
 @pytest.mark.parametrize(
@@ -238,6 +239,7 @@ async def test_the_report_of_a_queued_run_is_not_complete(client: httpx.AsyncCli
 
     assert report["complete"] is False
     assert report["status"] == "pending"
+    assert report["trace_id"] == created["trace_id"]
     assert report["alert"]["service"] == "payments"
     assert report["findings"] == []
     assert report["root_cause"] is None
@@ -261,7 +263,8 @@ async def test_the_markdown_report_of_a_queued_run_says_it_is_not_reviewed(
     assert response.headers["content-type"].startswith("text/markdown")
     assert response.text == (
         "# Root cause report\n\n"
-        f"Run {created['id']}: pending. The critic has not reviewed these findings yet.\n\n"
+        f"Run {created['id']}: pending (trace {UUID(created['id']).hex}). "
+        "The critic has not reviewed these findings yet.\n\n"
     )
 
 

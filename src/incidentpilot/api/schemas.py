@@ -83,6 +83,9 @@ class RunView(BaseModel):
     """A run as it is now."""
 
     id: UUID
+    trace_id: str = Field(
+        default="", description="OpenTelemetry trace id; open it in Jaeger to see every span."
+    )
     status: RunStatus
     reason: str | None = None
     created_at: datetime
@@ -96,6 +99,7 @@ class RunView(BaseModel):
     def of(cls, run: Run) -> RunView:
         return cls(
             id=run.id,
+            trace_id=run.trace_id,
             status=run.status,
             reason=run.reason,
             created_at=run.created_at,
@@ -130,6 +134,9 @@ class Report(BaseModel):
     """What a run found so far. ``complete`` is false until the run has ended."""
 
     run_id: UUID
+    trace_id: str = Field(
+        default="", description="OpenTelemetry trace id; open it in Jaeger to see every span."
+    )
     status: RunStatus
     complete: bool
     reason: str | None = None

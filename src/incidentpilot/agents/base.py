@@ -41,6 +41,7 @@ from incidentpilot.domain.run import StepResult
 from incidentpilot.domain.tools import ToolCallError, ToolResult
 from incidentpilot.orchestrator.context import NonRetryableStepError, StepContext
 from incidentpilot.orchestrator.llm import BudgetedLLMClient
+from incidentpilot.orchestrator.tracing import agent_span
 
 logger = logging.getLogger(__name__)
 
@@ -200,6 +201,16 @@ class InvestigatorAgent(ABC):
 
     @final
     async def __call__(self, ctx: StepContext) -> StepResult:
+        with agent_span(self.kind.value) as span:
+            result = await self._investigate(ctx)
+            span.set_attribute("incidentpilot.findings", len(result.findings))
+            span.set_attribute("incidentpilot.evidence", len(result.evidence))
+            prompt = result.output.get("prompt")
+            if isinstance(prompt, str):
+                span.set_attribute("incidentpilot.prompt", prompt)
+            return result
+
+    async def _investigate(self, ctx: StepContext) -> StepResult:
         task = AgentTask.from_context(
             ctx, self.deps.clock.now(), self.window_before, self.window_after
         )
@@ -239,6 +250,7 @@ class InvestigatorAgent(ABC):
                 Message(role="user", content=_describe(task, shown, calls.results)),
             ),
             schema=AgentReport,
+            prompt=prompt.ref,
         )
         response = await BudgetedLLMClient(self.deps.llm, ctx.budget).complete(request)
         grounded = ground_claims(ctx.step.id, response.value, evidence, task.service)

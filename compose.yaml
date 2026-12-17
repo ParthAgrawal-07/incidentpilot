@@ -1,6 +1,7 @@
 # Everything for local development: `docker compose up --build`
 #   demo services      gateway :8080, orders :8081, payments :8082, inventory :8083
 #   observability      Grafana :3000, Prometheus :9090, Alertmanager :9093, Loki :3100
+#   traces             Jaeger UI :16686, OTLP over HTTP :4318
 #   alert sink         :9000 (receives Alertmanager webhooks)
 name: incidentpilot
 

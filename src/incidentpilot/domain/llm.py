@@ -90,6 +90,9 @@ class LLMRequest[T: BaseModel](BaseModel):
     schema_: type[T] = Field(alias="schema")
     max_tokens: int = Field(default=2048, gt=0)
     temperature: float = Field(default=0.2, ge=0, le=2)
+    prompt: str | None = Field(
+        default=None, description="Which prompt asked, e.g. ``logs/v1``; recorded on traces."
+    )
 
 
 class Attempt(BaseModel):
