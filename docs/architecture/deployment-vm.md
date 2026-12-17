@@ -52,4 +52,5 @@ flowchart LR
 The API and the worker run the same image (`Dockerfile`) with different commands, as a
 non-root user. The worker waits for the API to be healthy, so migrations run once before it
 starts. `alert-sink` is left out (profile `alert-sink`): Alertmanager sends to the API instead.
-A unit test checks the ports, the wiring and that the memory limits fit a 12 GB VM.
+A unit test checks the ports, the wiring and that the memory limits fit a 4 GB VM with 2 GB of
+swap.

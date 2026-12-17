@@ -20,8 +20,11 @@ DEPLOY = ROOT / "compose.deploy.yaml"
 FIXES = ROOT / "compose.fixes.yaml"
 APP_SERVICES = ("api", "worker")
 REQUIRED_SECRETS = ("POSTGRES_PASSWORD", "INCIDENTPILOT_WEBHOOK_SECRET", "GRAFANA_ADMIN_PASSWORD")
-VM_MEMORY_MIB = 12 * 1024
-OS_HEADROOM_MIB = 2 * 1024
+# docs/deploy.md: an EC2 t4g.medium (4 GB) with 2 GB of swap. Limits are ceilings, so they may
+# use swap; the idle deploy uses under 1 GB.
+VM_MEMORY_MIB = 4 * 1024
+SWAP_MIB = 2 * 1024
+OS_HEADROOM_MIB = 512
 
 
 class _ComposeLoader(yaml.SafeLoader):
@@ -163,7 +166,7 @@ def test_secrets_are_required_and_documented(deploy: dict[str, dict[str, Any]]) 
     assert "admin}" not in text
 
 
-def test_memory_limits_fit_a_12_gb_vm(deploy: dict[str, dict[str, Any]]) -> None:
+def test_memory_limits_fit_a_4_gb_vm_with_swap(deploy: dict[str, dict[str, Any]]) -> None:
     total = 0
     for path in BASE:
         for name, service in _services(path).items():
@@ -175,7 +178,8 @@ def test_memory_limits_fit_a_12_gb_vm(deploy: dict[str, dict[str, Any]]) -> None
         else:
             assert "image" not in service, f"{name} needs mem_limit"
             assert "build" not in service, f"{name} needs mem_limit"
-    assert total <= VM_MEMORY_MIB - OS_HEADROOM_MIB, f"memory limits add up to {total} MiB"
+    budget = VM_MEMORY_MIB + SWAP_MIB - OS_HEADROOM_MIB
+    assert total <= budget, f"memory limits add up to {total} MiB"
 
 
 def test_image_runs_as_a_user_and_ships_its_data() -> None:

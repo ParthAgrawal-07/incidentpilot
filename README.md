@@ -200,8 +200,8 @@ cross-encoder plug in behind the same ports. Design:
 services, the observability stack, IncidentPilot's API and worker, Postgres with pgvector and
 Redis. Alertmanager sends alerts straight to the API, and every port stays on 127.0.0.1, so you
 reach Grafana and the API over an SSH tunnel. `make deploy-smoke` checks it without calling
-the LLM, and `make deploy-up FIXES=1` adds fix proposals. Step by step, on Oracle Cloud's free
-ARM VM: [docs/deploy.md](docs/deploy.md). Design:
+the LLM, and `make deploy-up FIXES=1` adds fix proposals. Step by step, on an AWS EC2
+Graviton instance: [docs/deploy.md](docs/deploy.md). Design:
 [ADR-0020](docs/adr/0020-one-vm-docker-compose-deploy.md), diagram:
 [deployment-vm.md](docs/architecture/deployment-vm.md).
 

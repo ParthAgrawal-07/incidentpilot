@@ -2,20 +2,46 @@
 
 IncidentPilot and everything it investigates run on one Linux VM with Docker Compose
 ([ADR-0020](adr/0020-one-vm-docker-compose-deploy.md), diagram:
-[deployment-vm.md](architecture/deployment-vm.md)). The steps below use Oracle Cloud's Always
-Free Ampere VM; any Linux VM with 2 CPUs, 8 GB of RAM or more, and Docker works the same way.
+[deployment-vm.md](architecture/deployment-vm.md)). The steps below use an AWS EC2 instance
+with an ARM (Graviton) CPU; every image the deploy uses is built for both ARM64 and x86-64, and
+CI builds the app on ARM64. Any Linux VM with 2 CPUs, 4 GB of RAM plus swap, and Docker works
+the same way.
 
-## 1. Create the VM
+## 1. Create the EC2 instance
 
-On Oracle Cloud, create a compute instance with the `VM.Standard.A1.Flex` shape, 2 OCPUs and
-12 GB of memory (the Always Free allowance since June 2026), an Ubuntu image and your SSH key.
-Leave the network's ingress rules at SSH (port 22) only: nothing else needs to be reachable.
+In the EC2 console, pick a region near you (for example Asia Pacific (Mumbai), `ap-south-1`)
+and launch an instance with:
 
-Oracle may reclaim an Always Free VM that stays under 20% CPU, network and memory for 7 days.
-Running the load generator now and then (`make demo-load`, needs uv) keeps it busy.
+| Setting | Value |
+| --- | --- |
+| AMI | Ubuntu Server 24.04 LTS, 64-bit (Arm) |
+| Instance type | `t4g.medium` (2 vCPUs, 4 GB). `t3.medium` (x86) works too but costs more |
+| Key pair | your SSH key |
+| Security group | inbound SSH (port 22) from **My IP** only; nothing else needs to be reachable |
+| Storage | 30 GB gp3 |
+| IAM instance profile | none: the deploy calls no AWS API |
+| Advanced details, metadata | IMDSv2 only (**Metadata version: V2 only**), **response hop limit 1** |
 
-Without Oracle: Azure for Students gives $100 of credit for 12 months with no card; a VM
-with 2 vCPUs and 8 GB is enough.
+The hop limit of 1 keeps the containers from reaching the instance metadata service; the fix
+sandbox already runs with no network at all.
+
+The public IP changes when you stop and start the instance; attach an Elastic IP if you want
+it to stay. To keep the bill predictable, create a monthly budget with an email alert in
+**Billing and Cost Management, Budgets**. Stopping the instance stops the instance charge, but
+the disk (and an Elastic IP) are still billed.
+
+Then add 2 GB of swap: the memory limits of all the containers add up to more than 4 GB,
+although the whole deploy uses well under 1 GB when idle.
+
+```bash
+sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile
+sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+```
+
+Not on AWS: Oracle Cloud's Always Free `VM.Standard.A1.Flex` (2 OCPUs, 12 GB, Ubuntu) works
+with the same steps and needs no swap, but Oracle may reclaim an Always Free VM that stays
+idle for 7 days.
 
 ## 2. Install Docker and get the code
 
@@ -30,6 +56,9 @@ git clone https://github.com/ParthAgrawal-07/incidentpilot.git
 cd incidentpilot
 docker compose version             # v2.24 or newer
 ```
+
+The repository is private, so the VM needs read access to clone it: add a read-only deploy key
+(the repository's Settings, Deploy keys) or sign in with `gh auth login`.
 
 ## 3. Fill in .env
 
@@ -64,7 +93,8 @@ later to add resolved incidents to hybrid search.
 Every port is on the VM's 127.0.0.1, so open an SSH tunnel:
 
 ```bash
-ssh -N -L 3000:localhost:3000 -L 8800:localhost:8800 -L 8080:localhost:8080 ubuntu@<vm-ip>
+ssh -i <your-key.pem> -N -L 3000:localhost:3000 -L 8800:localhost:8800 -L 8080:localhost:8080 \
+  ubuntu@<instance-public-ip>
 ```
 
 Then Grafana is at http://localhost:3000, the API docs at http://localhost:8800/docs and the
@@ -96,3 +126,5 @@ make deploy-down                  # stops everything; the data volumes stay
 docker compose -f compose.yaml -f compose.deploy.yaml exec -T postgres \
   pg_dump -U incidentpilot incidentpilot > backup.sql
 ```
+
+For a whole-machine backup, take a snapshot of the instance's EBS volume in the EC2 console.

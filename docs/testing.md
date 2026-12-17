@@ -39,6 +39,7 @@ flowchart TB
 | Integration | Our adapters work with real Postgres (with pgvector), Redis and real processes | `tests/integration`, `@pytest.mark.integration` | `make test-integration` | every PR |
 | System | The deployed stack works end to end across containers | `tests/system` | `make up && make test-system` | every PR (full-stack job) |
 | Deploy smoke | The one-VM deploy starts and is wired right: API, worker, git checkout, webhook secret, Alertmanager route, runbook index, ports on 127.0.0.1 only (ADR-0020); no LLM calls | `scripts/deploy_smoke.sh`, plus `tests/unit/test_deploy_config.py` for the config | `make deploy-up && make deploy-smoke` | every PR (deploy job) |
+| ARM64 build | The app and demo images build and start on ARM64, the CPU of AWS Graviton instances (docs/deploy.md) | `.github/workflows/ci.yml` (deploy-arm64 job, under QEMU) | `docker buildx build --platform linux/arm64 .` | every PR (deploy-arm64 job) |
 | GUI | Dashboards and web UIs render, with live data and no errors | `tests/gui` | `make up && make gui-install && make test-gui` | every PR (full-stack job) |
 | Load | Expected traffic meets the latency and error budget | `tests/perf/test_load.py` | `make up && make test-load` | weekly, by hand, perf-related PRs |
 | Stress | Where the system breaks, and that it recovers afterwards | `tests/perf/test_stress.py` | `make up && make test-stress` | weekly, by hand, perf-related PRs |
