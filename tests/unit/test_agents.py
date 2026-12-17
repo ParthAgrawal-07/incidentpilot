@@ -149,7 +149,7 @@ async def test_grounded_claims_become_findings_with_their_evidence() -> None:
     assert finding.category is RootCauseCategory.DATABASE
     assert [e.id for e in finding.evidence] == ["log:1", "log:2"]
     assert out.output["summary"] == "Payments threw timeouts."
-    assert out.output["prompt"] == "logs/v1"
+    assert out.output["prompt"] == "logs/v2"
     assert out.output["evidence"] == 2
     assert out.output["dropped_claims"] == 0
 

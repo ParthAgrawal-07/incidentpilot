@@ -14,6 +14,7 @@ from incidentpilot.adapters.memory import InMemoryEventSink, InMemoryStateStore
 from incidentpilot.agents.base import AgentDeps
 from incidentpilot.agents.critic import CriticAgent
 from incidentpilot.agents.prompts import PromptRegistry
+from incidentpilot.agents.quoting import unquote
 from incidentpilot.domain.budget import Budget, Usage
 from incidentpilot.domain.events import ClaimRejected
 from incidentpilot.domain.findings import Evidence, Finding, RootCauseCategory
@@ -163,13 +164,13 @@ async def test_supported_claims_go_straight_into_the_report() -> None:
     assert [f.confidence for f in report.findings] == [0.6, 0.45]  # partial halves it
     assert result.new_steps == ()
     assert result.output["follow_ups"] == []
-    assert result.output["prompt"] == "critic/v1"
+    assert result.output["prompt"] == "critic/v2"
     assert result.output["summary"] == (
         "Reviewed 2 claim(s): 2 verified, 0 sent for a follow-up, 0 rejected."
     )
     request = llm.requests[0]
     assert (request.task, request.temperature) == (LLMTask.CRITIQUE, 0.0)
-    shown = json.loads(request.messages[1].content)
+    shown = json.loads(unquote(request.messages[1].content))
     assert shown["alert"] == ALERT
     assert [c["claim_id"] for c in shown["claims"]] == [0, 1]
     assert shown["claims"][0]["evidence"][0]["id"] == "log:1"
@@ -237,7 +238,7 @@ async def test_a_claim_the_follow_up_confirms_is_kept() -> None:
     assert [f.claim for f in report.findings] == [weak.claim, found.claim]
     kept = report.findings[0]
     assert [e.id for e in kept.evidence] == ["log:1"]
-    shown = json.loads(llm.requests[0].messages[1].content)
+    shown = json.loads(unquote(llm.requests[0].messages[1].content))
     assert [e["id"] for e in shown["claims"][0]["evidence"]] == ["log:1", "deploy:7"]
     assert result.new_steps == ()  # round 2 never adds steps
 
@@ -290,7 +291,7 @@ class ScriptedInvestigator:
 
 def judge(answers: Callable[[list[dict[str, Any]]], list[str]]) -> Callable[[LLMRequest[Any]], Any]:
     def respond(request: LLMRequest[Any]) -> dict[str, Any]:
-        claims = json.loads(request.messages[1].content)["claims"]
+        claims = json.loads(unquote(request.messages[1].content))["claims"]
         return verdicts(*enumerate(answers(claims)))
 
     return respond

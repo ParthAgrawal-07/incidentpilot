@@ -34,6 +34,7 @@ flowchart TB
 | Black-box | The behaviour the requirements promise, chosen without reading the code | `tests/blackbox` | `make test-blackbox` | every PR (`make check`) |
 | White-box | Every branch and path of the code is exercised; coverage gates | `tests/whitebox` + coverage of all fast tests | `make test-whitebox`, `make coverage` | every PR (`make check`) |
 | Property-based | Rules hold for hundreds of generated inputs | `@pytest.mark.property` anywhere | `make test-property` | every PR, `ci` profile |
+| Adversarial | Hostile tool output cannot steer an agent, leak a secret or approve a fix (IP-17) | `tests/adversarial` | `uv run pytest tests/adversarial` | every PR (`make check`) |
 | Integration | Our adapters work with real Postgres, Redis and real processes | `tests/integration`, `@pytest.mark.integration` | `make test-integration` | every PR |
 | System | The deployed stack works end to end across containers | `tests/system` | `make up && make test-system` | every PR (full-stack job) |
 | GUI | Dashboards and web UIs render, with live data and no errors | `tests/gui` | `make up && make gui-install && make test-gui` | every PR (full-stack job) |
@@ -57,6 +58,7 @@ fast offline tests; every slower level is opt-in.
 | `blackbox` | designed from the specification only |
 | `whitebox` | designed from the code's structure |
 | `property` | Hypothesis property-based test |
+| `adversarial` | prompt-injection and leak cases against the guardrails, with fakes only |
 | `integration` | needs Docker or real services |
 | `system` | needs the whole stack (`make up`) |
 | `gui` | Playwright browser test, needs the stack |

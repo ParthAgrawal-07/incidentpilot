@@ -16,6 +16,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from incidentpilot.agents.prompts import PromptRegistry
+from incidentpilot.agents.quoting import quote_untrusted
 from incidentpilot.domain.budget import Budget, Usage
 from incidentpilot.domain.catalog import ServiceCatalog
 from incidentpilot.domain.graph import TaskGraph
@@ -178,4 +179,6 @@ def _describe(alert: Alert, catalog: ServiceCatalog) -> str:
         }
         for name in catalog.names
     ]
-    return json.dumps({"alert": alert.model_dump(mode="json"), "services": services})
+    return quote_untrusted(
+        json.dumps({"alert": alert.model_dump(mode="json"), "services": services})
+    )

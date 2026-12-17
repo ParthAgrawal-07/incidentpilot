@@ -23,6 +23,7 @@ from typing import ClassVar
 from pydantic import JsonValue, ValidationError
 
 from incidentpilot.agents.base import AgentDeps
+from incidentpilot.agents.quoting import quote_untrusted
 from incidentpilot.domain.events import ClaimRejected
 from incidentpilot.domain.findings import Evidence, Finding
 from incidentpilot.domain.fix import FIX_ACTION, fix_step_id, is_fixable
@@ -216,7 +217,7 @@ class CriticAgent:
             }
             for i, (finding, evidence) in enumerate(items)
         ]
-        return json.dumps({"alert": alert, "claims": claims})
+        return quote_untrusted(json.dumps({"alert": alert, "claims": claims}))
 
     def _prompt_ref(self) -> str:
         return self.deps.prompts.get(PROMPT_NAME, self.deps.prompt_versions.get(PROMPT_NAME)).ref

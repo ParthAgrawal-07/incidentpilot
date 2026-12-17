@@ -17,6 +17,7 @@ from incidentpilot.adapters.clock import SystemClock
 from incidentpilot.adapters.codebase import RepoCodebase
 from incidentpilot.adapters.events import LoggingEventSink
 from incidentpilot.adapters.groq import DEFAULT_CATALOG, GroqLLMClient
+from incidentpilot.adapters.groq.prompt_guard import GroqPromptGuard
 from incidentpilot.adapters.mcp import McpToolPort, stdio_server
 from incidentpilot.adapters.memory import (
     InMemoryIdempotencyStore,
@@ -30,6 +31,7 @@ from incidentpilot.adapters.redis_queue import RedisRunQueue
 from incidentpilot.adapters.sandbox import DockerSandbox
 from incidentpilot.agents.base import AgentDeps
 from incidentpilot.agents.fix import FixAgent
+from incidentpilot.agents.guard import ToolResultGuard, default_guard
 from incidentpilot.agents.planner import Planner
 from incidentpilot.agents.prompts import PromptRegistry
 from incidentpilot.agents.registry import agent_registry
@@ -41,6 +43,7 @@ from incidentpilot.domain.ports.change_request import ChangeRequestPort
 from incidentpilot.domain.ports.clock import Clock
 from incidentpilot.domain.ports.event_sink import EventSink
 from incidentpilot.domain.ports.idempotency import IdempotencyStore
+from incidentpilot.domain.ports.injection_classifier import InjectionClassifier
 from incidentpilot.domain.ports.llm_client import LLMClient
 from incidentpilot.domain.ports.run_queue import RunQueue
 from incidentpilot.domain.ports.state_store import StateStore
@@ -136,15 +139,61 @@ def default_budget(settings: Settings) -> Budget:
     )
 
 
+@asynccontextmanager
+async def injection_classifier(
+    settings: Settings | None = None,
+) -> AsyncIterator[InjectionClassifier | None]:
+    """Llama Prompt Guard 2 on Groq when INCIDENTPILOT_PROMPT_GUARD_ENABLED is set, else None
+    (the guardrails then use their pattern checks only)."""
+    resolved = settings or Settings()
+    if not resolved.prompt_guard_enabled:
+        yield None
+        return
+    if resolved.groq_api_key is None:
+        msg = "INCIDENTPILOT_PROMPT_GUARD_ENABLED needs GROQ_API_KEY in your local .env"
+        raise RuntimeError(msg)
+    async with httpx.AsyncClient(timeout=resolved.llm_timeout_s) as http:
+        yield GroqPromptGuard(
+            http,
+            resolved.groq_api_key,
+            model=resolved.prompt_guard_model,
+            base_url=resolved.groq_base_url,
+        )
+
+
+def tool_guard(
+    settings: Settings | None = None, classifier: InjectionClassifier | None = None
+) -> ToolResultGuard:
+    """The guardrails every tool result passes before an agent keeps it (ADR-0018)."""
+    resolved = settings or Settings()
+    return default_guard(
+        classifier,
+        max_chars=resolved.guard_max_chars,
+        threshold=resolved.prompt_guard_threshold,
+        fail_closed=resolved.prompt_guard_fail_closed,
+    )
+
+
 def investigator_handlers(
     tools: ToolPort,
     llm: LLMClient,
     events: EventSink,
     clock: Clock,
     settings: Settings | None = None,
+    classifier: InjectionClassifier | None = None,
 ) -> Mapping[str, StepHandler]:
-    """The logs, metrics and code agents, the critic and (when enabled) the fix agent."""
-    deps = AgentDeps(tools=tools, llm=llm, prompts=PromptRegistry(), events=events, clock=clock)
+    """The logs, metrics and code agents, the critic and (when enabled) the fix agent.
+
+    Every tool result they receive passes the guardrails first (``tool_guard``).
+    """
+    deps = AgentDeps(
+        tools=tools,
+        llm=llm,
+        prompts=PromptRegistry(),
+        events=events,
+        clock=clock,
+        guard=tool_guard(settings, classifier),
+    )
     fix: FixAgent | None = None
     if settings is not None and settings.fix_enabled:
         sandbox = DockerSandbox(image=settings.sandbox_image, socket_path=settings.docker_socket)
@@ -196,8 +245,9 @@ async def api_runtime(
             store, queue = InMemoryStateStore(), InMemoryRunQueue()
             idempotency = InMemoryIdempotencyStore()
             port = tools if tools is not None else await stack.enter_async_context(tool_port())
+            screen = await stack.enter_async_context(injection_classifier(resolved))
             scheduler = DagScheduler(
-                investigator_handlers(port, model, events, clock, resolved),
+                investigator_handlers(port, model, events, clock, resolved, screen),
                 store,
                 events,
                 clock,
@@ -274,8 +324,12 @@ async def run_worker(settings: Settings | None = None) -> int:
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
-    async with llm_client(resolved) as llm, tool_port() as tools:
-        handlers = investigator_handlers(tools, llm, events, clock, resolved)
+    async with (
+        llm_client(resolved) as llm,
+        tool_port() as tools,
+        injection_classifier(resolved) as screen,
+    ):
+        handlers = investigator_handlers(tools, llm, events, clock, resolved, screen)
         async with worker_runtime(
             handlers, resolved, events=events, concurrency=resolved.worker_concurrency
         ) as worker:

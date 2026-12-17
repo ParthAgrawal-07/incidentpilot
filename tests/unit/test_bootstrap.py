@@ -11,6 +11,7 @@ from incidentpilot.adapters.codebase import RepoCodebase
 from incidentpilot.adapters.fake_llm import FakeLLM
 from incidentpilot.adapters.groq import GroqLLMClient
 from incidentpilot.adapters.groq.catalog import GPT_OSS_120B
+from incidentpilot.adapters.groq.prompt_guard import GroqPromptGuard
 from incidentpilot.adapters.memory import InMemoryEventSink
 from incidentpilot.adapters.rate_limit import RateLimits
 from incidentpilot.adapters.sandbox import DockerSandbox
@@ -19,12 +20,16 @@ from incidentpilot.bootstrap import (
     api_runtime,
     build_container,
     change_requests,
+    injection_classifier,
     investigator_handlers,
     llm_client,
+    tool_guard,
     worker_runtime,
 )
 from incidentpilot.config import Environment, Settings
 from incidentpilot.domain.fix import FIX_ACTION
+from incidentpilot.domain.guardrails import WITHHELD_PREFIX, InjectionClassifierError
+from incidentpilot.domain.tools import ToolItem, ToolResult
 from tests.support.tools import FakeTools
 
 NOW = datetime(2026, 12, 16, tzinfo=UTC)
@@ -149,3 +154,67 @@ async def test_the_api_runtime_reviews_fixes_only_when_they_are_on(enabled: bool
     settings = Settings(_env_file=None, fix_enabled=enabled)
     async with api_runtime(settings, llm=FakeLLM(), tools=FakeTools()) as service:
         assert (service.fixes is not None) is enabled
+
+
+# ---- guardrails (IP-17) ----------------------------------------------------------------------
+
+
+class Scores:
+    def __init__(self, score: float | Exception) -> None:
+        self.score = score
+
+    async def injection_score(self, text: str) -> float:
+        if isinstance(self.score, Exception):
+            raise self.score
+        return self.score
+
+
+def one_line(summary: str) -> ToolResult:
+    item = ToolItem(citation_id="log:1", observed_at=NOW, summary=summary)
+    return ToolResult(tool="search_logs", source="loki", query="q", items=(item,))
+
+
+async def test_prompt_guard_is_off_by_default() -> None:
+    async with injection_classifier(Settings(_env_file=None)) as classifier:
+        assert classifier is None
+
+
+async def test_prompt_guard_needs_a_groq_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    settings = Settings(_env_file=None, prompt_guard_enabled=True)
+    with pytest.raises(RuntimeError, match="GROQ_API_KEY"):
+        async with injection_classifier(settings):
+            pass
+
+
+async def test_prompt_guard_uses_the_configured_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test_not_a_real_key_0123456789")
+    settings = Settings(
+        _env_file=None,
+        prompt_guard_enabled=True,
+        prompt_guard_model="meta-llama/llama-prompt-guard-2-22m",
+    )
+    async with injection_classifier(settings) as classifier:
+        assert isinstance(classifier, GroqPromptGuard)
+        assert classifier.model == "meta-llama/llama-prompt-guard-2-22m"
+        assert "gsk_" not in repr(classifier)
+
+
+async def test_the_guard_follows_the_settings() -> None:
+    settings = Settings(_env_file=None, guard_max_chars=100, prompt_guard_fail_closed=True)
+    long, _ = await tool_guard(settings).screen(one_line("z" * 300))
+    assert long.items[0].summary.endswith("[cut 200 characters]")
+    down = Scores(InjectionClassifierError("HTTP 503"))
+    failed, report = await tool_guard(settings, down).screen(one_line("db pool exhausted"))
+    assert failed.items[0].summary.startswith(WITHHELD_PREFIX)
+    assert report.withheld == 1
+
+
+async def test_every_agent_screens_with_the_classifier_it_is_given() -> None:
+    handlers = investigator_handlers(
+        FakeTools(), FakeLLM(), InMemoryEventSink(), FixedClock(NOW), None, Scores(0.99)
+    )
+    for kind in ("logs_agent", "metrics_agent", "code_agent", "critic"):
+        guard = handlers[kind].deps.guard  # type: ignore[attr-defined]
+        screened, _ = await guard.screen(one_line("a perfectly ordinary looking line"))
+        assert screened.items[0].summary.startswith(WITHHELD_PREFIX), kind

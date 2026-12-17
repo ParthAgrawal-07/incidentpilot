@@ -108,3 +108,22 @@ class Settings(BaseSettings):
     github_repo: str | None = Field(
         default=None, description="'owner/name' that approved fixes are proposed to."
     )
+    guard_max_chars: int = Field(
+        default=1500, ge=100, description="Longest tool text a model is shown, in characters."
+    )
+    prompt_guard_enabled: bool = Field(
+        default=False,
+        description="Also screen tool output with Llama Prompt Guard 2 on Groq"
+        " (INCIDENTPILOT_PROMPT_GUARD_ENABLED). Needs GROQ_API_KEY.",
+    )
+    prompt_guard_model: str = Field(
+        default="meta-llama/llama-prompt-guard-2-86m", description="Prompt Guard model on Groq."
+    )
+    prompt_guard_threshold: float = Field(
+        default=0.5, gt=0, le=1, description="Scores at or above this are withheld."
+    )
+    prompt_guard_fail_closed: bool = Field(
+        default=False,
+        description="Withhold text when Prompt Guard cannot be reached, instead of passing it"
+        " on with a note (the pattern checks and quoting still apply either way).",
+    )

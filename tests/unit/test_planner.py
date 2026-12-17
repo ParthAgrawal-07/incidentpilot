@@ -12,6 +12,7 @@ import pytest
 from incidentpilot.adapters.fake_llm import FakeLLM
 from incidentpilot.agents.planner import Plan, Planner, PlanSource
 from incidentpilot.agents.prompts import PromptRegistry
+from incidentpilot.agents.quoting import unquote
 from incidentpilot.domain.budget import Budget, Usage
 from incidentpilot.domain.catalog import ServiceCatalog, ServiceInfo
 from incidentpilot.domain.llm import LLMRequest, LLMTask, LLMUnavailableError, ModelPrice
@@ -66,7 +67,7 @@ async def test_a_valid_plan_is_used_as_is() -> None:
     assert plan.graph.topological_order() == ("logs-payments", "metrics-orders", "code-orders")
     assert plan.rationale == GOOD["rationale"]
     assert plan.problems == ()
-    assert plan.prompt == "planner/v1"
+    assert plan.prompt == "planner/v2"
     assert len(llm.requests) == 1
 
 
@@ -82,7 +83,7 @@ async def test_the_request_asks_for_a_plan_with_the_rules_and_the_alert() -> Non
     assert "Use only these step kinds: logs, metrics, code." in system.content
     assert "Investigate only these services: orders, payments." in system.content
     assert user.role == "user"
-    sent = json.loads(user.content)
+    sent = json.loads(unquote(user.content))
     assert sent["alert"]["name"] == "HighErrorRate"
     assert sent["alert"]["service"] == "orders"
     assert sent["services"] == [
@@ -157,7 +158,7 @@ async def test_start_run_records_the_prompt_and_the_planning_cost() -> None:
     budget = Budget(max_steps=10)
     run = plan.start_run(created_at=NOW, budget=budget)
     assert run.graph == plan.graph
-    assert run.prompts == ("planner/v1",)
+    assert run.prompts == ("planner/v2",)
     assert run.usage == plan.usage
     assert run.budget == budget
     assert run.status is RunStatus.PENDING
