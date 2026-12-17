@@ -12,7 +12,7 @@ x-app: &app
   env_file: [.env]
   environment:
     INCIDENTPILOT_ENVIRONMENT: production
-    INCIDENTPILOT_DATABASE_URL: postgresql://incidentpilot:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/incidentpilot
+    INCIDENTPILOT_DATABASE_URL: postgresql://incidentpilot:${POSTGRES_PASSWORD:?}@postgres:5432/incidentpilot
     INCIDENTPILOT_REDIS_URL: redis://redis:6379/0
     INCIDENTPILOT_OBS_PROMETHEUS_URL: http://prometheus:9090
     INCIDENTPILOT_OBS_LOKI_URL: http://loki:3100
@@ -48,7 +48,7 @@ services:
     environment:
       POSTGRES_USER: incidentpilot
       POSTGRES_DB: incidentpilot
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
     volumes: ["postgres-data:/var/lib/postgresql/data"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U incidentpilot -d incidentpilot"]
@@ -74,14 +74,14 @@ services:
   alertmanager:
     environment:
       ALERT_WEBHOOK_URL: http://api:8800/v1/webhooks/alertmanager
-      ALERT_WEBHOOK_TOKEN: ${INCIDENTPILOT_WEBHOOK_SECRET:?set INCIDENTPILOT_WEBHOOK_SECRET in .env}
+      ALERT_WEBHOOK_TOKEN: ${INCIDENTPILOT_WEBHOOK_SECRET:?}
     ports: !override ["127.0.0.1:9093:9093"]
   alert-sink:
     profiles: [alert-sink]
 
   grafana:
     environment:
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?}
     ports: !override ["127.0.0.1:3000:3000"]
   prometheus:
     ports: !override ["127.0.0.1:9090:9090"]
