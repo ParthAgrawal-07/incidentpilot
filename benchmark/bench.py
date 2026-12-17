@@ -34,6 +34,7 @@ from benchmark.runner import ScenarioResult
 from benchmark.scoring import Diagnosis, Score, SystemSummary, markdown_table, score, summarise
 
 RESULTS_DIR = Path(__file__).with_name("results")
+SUBSETS_DIR = Path(__file__).with_name("subsets")
 
 
 class ScenarioOutcome(BaseModel):
@@ -202,6 +203,15 @@ def write_results(name: str, out: Path, runs: Runs, settings: dict[str, Any]) ->
     return json_path, md_path
 
 
+def read_subset(name_or_path: str) -> str:
+    """The ids in a subset file (``benchmark/subsets/<name>.txt`` or a path), comma-joined."""
+    path = Path(name_or_path)
+    if not path.exists():
+        path = SUBSETS_DIR / f"{name_or_path}.txt"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return ",".join(line.strip() for line in lines if line.strip() and not line.startswith("#"))
+
+
 def select(scenarios: Sequence[Scenario], only: str | None, limit: int | None) -> list[Scenario]:
     chosen = list(scenarios)
     if only:
@@ -232,6 +242,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="diagnoses run at once while a fault is active (scenarios always run one by one)",
     )
     parser.add_argument("--only", help="comma-separated scenario ids")
+    parser.add_argument(
+        "--subset", help="a file of ids, or a name in benchmark/subsets/ (e.g. nightly)"
+    )
     parser.add_argument("--limit", type=int, help="first N scenarios only")
     parser.add_argument("--name", default=datetime.now(UTC).strftime("%Y-%m-%d"))
     parser.add_argument("--out", type=Path, default=RESULTS_DIR)
@@ -246,9 +259,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     catalog = load_benchmark(args.catalog)
     try:
-        scenarios = select(catalog.scenarios, args.only, args.limit)
-    except KeyError as exc:
-        print(exc.args[0], file=sys.stderr)
+        only = read_subset(args.subset) if args.subset else args.only
+        scenarios = select(catalog.scenarios, only, args.limit)
+    except (KeyError, OSError) as exc:
+        print(exc.args[0] if isinstance(exc, KeyError) else exc, file=sys.stderr)
         return 2
     if args.list:
         for scenario in scenarios:

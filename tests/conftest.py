@@ -17,7 +17,7 @@ from incidentpilot.adapters.clock import FixedClock
 from incidentpilot.adapters.memory import InMemoryIncidentRepository
 from incidentpilot.domain.models import Alert, Severity
 
-pytest_plugins = ["tests.support.demo_fixtures"]
+pytest_plugins = ["tests.support.demo_fixtures", "tests.support.no_live_llm"]
 
 # GUI tests need the optional `gui` dependency group (Playwright). Skip collecting them in
 # environments that only installed the default groups, instead of failing on the import.

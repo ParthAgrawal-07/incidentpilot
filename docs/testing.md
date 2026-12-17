@@ -45,7 +45,9 @@ flowchart TB
 | Load | Expected traffic meets the latency and error budget | `tests/perf/test_load.py` | `make up && make test-load` | weekly, by hand, perf-related PRs |
 | Stress | Where the system breaks, and that it recovers afterwards | `tests/perf/test_stress.py` | `make up && make test-stress` | weekly, by hand, perf-related PRs |
 | Mutation | The tests fail when the code is wrong | `[tool.mutmut]` in `pyproject.toml` | `make test-mutation` | weekly, by hand, PRs touching the core |
-| Live LLM | Real model calls work (added with IP-9) | `tests/live` | `make test-live` | nightly, only with a key |
+| Live LLM | Real model calls work (IP-9); DeepEval, RAGAS and live injection evals (IP-20, ADR-0022) | `tests/live` | `make test-live` (evals need `uv run --with deepeval --with ragas --with openai`) | nightly, only with a key |
+| Nightly smoke benchmark | Top-3 accuracy and evidence precision on 15 scenarios stay within 5 points of `benchmark/baseline.json` (IP-20) | `benchmark/compare.py`, `benchmark/subsets/nightly.txt` | `make up`, then `make bench ARGS="--subset nightly --repeats 1"` | nightly, only with a key |
+| Garak | Red-team probes against the Groq model, report only (IP-20) | `.github/workflows/nightly-evals.yml` | workflow_dispatch | nightly, only with a key |
 
 `make test-stack` starts the stack, runs system, GUI, load and stress tests, and stops it.
 
@@ -205,12 +207,27 @@ uv run --group mutation mutmut results     # list survivors
 uv run --group mutation mutmut show <name> # see the diff of one
 ```
 
-## Live LLM tests
-`tests/live` makes a few real calls to Groq: a plan with hypotheses, a summary, and a check
-that one call is charged to the budget for less than a cent. They need `GROQ_API_KEY` in your
-`.env` and are skipped without it, so `make test-live` is safe to run anywhere. In CI they run
-only in the nightly workflow (`.github/workflows/nightly.yml`), and only when the repository has
-a `GROQ_API_KEY` secret; without the secret the job ends with a notice instead of failing.
+## Live LLM tests and nightly evals
+PR CI never calls an LLM (ADR-0022). `tests/support/no_live_llm.py` fails any test that sends a
+request to an LLM host, or that sends `GROQ_API_KEY` anywhere when CI sets it to its canary
+value (`ci-canary-not-a-real-key`). Only `pytest -m live` lifts that guard.
+
+`tests/live` makes real calls to Groq: a plan with hypotheses, a summary, Prompt Guard, the logs
+agent on scripted log lines, DeepEval faithfulness and root-cause rubric on its findings
+(`test_deepeval_live.py`), RAGAS context precision and faithfulness on runbook retrieval
+(`test_ragas_live.py`), and hostile log lines worded to slip past the pattern checks
+(`test_adversarial_live.py`). They need `GROQ_API_KEY` in your `.env` and are skipped without
+it. DeepEval and RAGAS are not project dependencies, so their tests skip under a plain
+`make test-live`; run them with:
+
+```bash
+RAGAS_DO_NOT_TRACK=true DEEPEVAL_TELEMETRY_OPT_OUT=YES \
+  uv run --with deepeval==4.3.7 --with ragas==0.4.4 --with openai pytest -m live
+```
+
+In CI they run in `.github/workflows/nightly-evals.yml` (nightly and by hand), next to a
+15-scenario smoke benchmark that is compared with `benchmark/baseline.json` and garak probes.
+Without a `GROQ_API_KEY` repository secret every job ends with a notice instead of failing.
 Everything else about the Groq adapter is tested against a fake of the API
 (`tests/support/llm.py`, an `httpx.MockTransport`) and by the shared `LLMClientContract`
 suite that both `FakeLLM` and `GroqLLMClient` pass.
