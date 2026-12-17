@@ -9,9 +9,11 @@ from dataclasses import dataclass
 from uuid import UUID, uuid4
 
 from incidentpilot.agents.planner import Planner
+from incidentpilot.api.approvals import FixReview, decide
 from incidentpilot.api.schemas import AlertmanagerAlert, AlertmanagerPayload, AlertOutcome
 from incidentpilot.domain.budget import Budget
 from incidentpilot.domain.catalog import ServiceCatalog
+from incidentpilot.domain.fix import Decision
 from incidentpilot.domain.models import Alert, Severity
 from incidentpilot.domain.ports.clock import Clock
 from incidentpilot.domain.ports.idempotency import IdempotencyStore
@@ -57,6 +59,7 @@ class RunService:
         *,
         default_budget: Budget | None = None,
         key_ttl_s: float = 24 * 3600,
+        fixes: FixReview | None = None,
     ) -> None:
         self.planner = planner
         self.catalog = catalog
@@ -66,6 +69,7 @@ class RunService:
         self.clock = clock
         self.default_budget = default_budget or Budget()
         self.key_ttl_s = key_ttl_s
+        self.fixes = fixes
 
     async def start(self, alert: Alert, key: str, budget: Budget | None = None) -> Started:
         """Plan, save and queue a run for the alert, unless ``key`` already started one.
@@ -109,6 +113,22 @@ class RunService:
         if run is None:
             raise RunNotFoundError(run_id)
         return run
+
+    async def decide(
+        self, run_id: UUID, decision: Decision, approver: str, comment: str | None = None
+    ) -> Run:
+        """A person approves or rejects the run's tested fix (see ``api.approvals``)."""
+        run = await self.get(run_id)
+        return await decide(
+            run,
+            decision,
+            approver,
+            comment,
+            store=self.store,
+            idempotency=self.idempotency,
+            clock=self.clock,
+            fixes=self.fixes,
+        )
 
     async def from_alertmanager(self, payload: AlertmanagerPayload) -> list[AlertOutcome]:
         """Start one run per firing alert. A repeat of the same alert starts nothing new."""

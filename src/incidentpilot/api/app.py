@@ -12,10 +12,16 @@ from fastapi import Depends, FastAPI, Header, Request, Response, status
 from fastapi.responses import PlainTextResponse
 from pydantic import SecretStr, ValidationError
 
+from incidentpilot.api.approvals import (
+    ChangeRequestFailedError,
+    FixesDisabledError,
+    NotWaitingError,
+)
 from incidentpilot.api.problems import ProblemError, install_problem_handlers, problem_responses
 from incidentpilot.api.report import build_report, report_markdown
 from incidentpilot.api.schemas import (
     AlertmanagerPayload,
+    DecideFix,
     Health,
     Report,
     RunView,
@@ -28,7 +34,8 @@ from incidentpilot.api.service import (
     RunNotFoundError,
     RunService,
 )
-from incidentpilot.api.webhook import SIGNATURE_HEADER, authorized
+from incidentpilot.api.webhook import SIGNATURE_HEADER, authorized, bearer_matches
+from incidentpilot.domain.fix import Decision
 from incidentpilot.domain.run import Run
 
 IDEMPOTENCY_KEY = "Idempotency-Key"
@@ -65,11 +72,13 @@ def create_app(
     service: RunService | None = None,
     *,
     webhook_secret: SecretStr | None = None,
+    approval_token: SecretStr | None = None,
     lifespan: Lifespan | None = None,
 ) -> FastAPI:
     """The API. Pass ``service`` directly (tests) or set ``app.state.service`` in ``lifespan``.
 
-    The webhook refuses every request (503) when no ``webhook_secret`` is configured.
+    The webhook refuses every request (503) when no ``webhook_secret`` is configured, and the
+    approve and reject routes refuse every request when no ``approval_token`` is configured.
     """
     app = FastAPI(
         title="IncidentPilot API",
@@ -204,5 +213,65 @@ def create_app(
                 f"not an Alertmanager webhook payload: {exc.error_count()} error(s)",
             ) from exc
         return WebhookResult(alerts=await svc.from_alertmanager(payload))
+
+    async def decide_fix(
+        run_id: UUID,
+        body: DecideFix,
+        svc: RunService,
+        authorization: str | None,
+        decision: Decision,
+    ) -> RunView:
+        if approval_token is None or not approval_token.get_secret_value():
+            raise ProblemError(
+                503,
+                "approvals-disabled",
+                "Approvals are not configured",
+                "set INCIDENTPILOT_APPROVAL_TOKEN to let people approve or reject fixes",
+            )
+        if not bearer_matches(authorization, approval_token):
+            raise ProblemError(
+                401,
+                "unauthorized",
+                "Missing or wrong approval token",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        await _load(svc, run_id)
+        try:
+            run = await svc.decide(run_id, decision, body.approver, body.comment)
+        except NotWaitingError as exc:
+            raise ProblemError(
+                409, "not-waiting", "The run is not waiting for a decision", str(exc)
+            ) from exc
+        except FixesDisabledError as exc:
+            raise ProblemError(
+                503, "fixes-disabled", "Approving fixes is not configured", str(exc)
+            ) from exc
+        except ChangeRequestFailedError as exc:
+            raise ProblemError(
+                502, "change-request-failed", "The fix could not be put on a branch", str(exc)
+            ) from exc
+        return RunView.of(run)
+
+    decide_responses = problem_responses(401, 404, 409, 422, 502, 503)
+
+    @app.post("/v1/runs/{run_id}/approve", tags=["fixes"], responses=decide_responses)
+    async def approve_fix(
+        run_id: UUID,
+        body: DecideFix,
+        svc: Service,
+        authorization: Annotated[str | None, Header()] = None,
+    ) -> RunView:
+        """Approve the run's tested fix: it goes on a branch (and a draft PR), never merged."""
+        return await decide_fix(run_id, body, svc, authorization, Decision.APPROVED)
+
+    @app.post("/v1/runs/{run_id}/reject", tags=["fixes"], responses=decide_responses)
+    async def reject_fix(
+        run_id: UUID,
+        body: DecideFix,
+        svc: Service,
+        authorization: Annotated[str | None, Header()] = None,
+    ) -> RunView:
+        """Reject the run's fix. The diagnosis stands; nothing is changed anywhere."""
+        return await decide_fix(run_id, body, svc, authorization, Decision.REJECTED)
 
     return app

@@ -28,6 +28,11 @@ def authorized(
 ) -> bool:
     if signature is not None:
         return hmac.compare_digest(signature.strip().encode(), sign(body, secret).encode())
+    return bearer_matches(authorization, secret)
+
+
+def bearer_matches(authorization: str | None, secret: SecretStr) -> bool:
+    """True when ``authorization`` is ``Bearer <secret>``, compared in constant time."""
     if authorization is None:
         return False
     scheme, _, token = authorization.strip().partition(" ")

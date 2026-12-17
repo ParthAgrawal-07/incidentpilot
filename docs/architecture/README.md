@@ -18,6 +18,7 @@ to later stories.
 | [Planner](planner.md) | class, sequence, flow | plan checks, one retry, default plan, versioned prompts (IP-12) |
 | [Agents](agents.md) | class, sequence | logs, metrics and code agents, tool allow-lists, grounded claims (IP-13) |
 | [Critic](critic.md) | class, flow | claim review, one follow-up round, the root-cause report (IP-15) |
+| [Fix and approval](fix-and-approval.md) | class, sequence | fix agent, Docker sandbox, approve and reject, change requests (IP-16) |
 | [HTTP API](api.md) | class, sequence, flow | routes, idempotent run creation, webhook auth (IP-14) |
 | [Diagnose an alert](sequence-diagnose-alert.md) | sequence | alert in to report out |
 | [Run a benchmark scenario](sequence-benchmark-run.md) | sequence, class | fault catalog, runner and its ports (IP-5) |

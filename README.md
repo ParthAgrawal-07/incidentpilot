@@ -139,6 +139,26 @@ root-cause report (root cause, service, category, confidence, evidence, timeline
 Design: [ADR-0016](docs/adr/0016-separate-critic-and-evidence-precision.md), diagrams:
 [critic.md](docs/architecture/critic.md).
 
+## Proposing a fix (IP-16)
+
+With `INCIDENTPILOT_FIX_ENABLED=true`, a report that blames a code change in a named service
+gets one more step: the fix agent asks the model for a small unified diff to that service, and
+runs the demo tests with it in a throwaway Docker container (no network, read-only root, user
+nobody, 1 CPU, 512 MB, 120 s). A passing fix pauses the run in `waiting_approval` until a
+person calls `POST /v1/runs/{id}/approve` or `/reject` with the bearer token in
+`INCIDENTPILOT_APPROVAL_TOKEN`. Approving opens a draft PR on `INCIDENTPILOT_GITHUB_REPO` (with
+`INCIDENTPILOT_GITHUB_TOKEN`), or makes a local branch when no token is set. Nothing is merged.
+
+```bash
+make sandbox-image   # builds incidentpilot-sandbox:latest (demo deps + pytest)
+curl -X POST localhost:8800/v1/runs/$RUN/approve \
+  -H "Authorization: Bearer $INCIDENTPILOT_APPROVAL_TOKEN" \
+  -H 'content-type: application/json' -d '{"approver": "parth"}'
+```
+
+Design: [ADR-0017](docs/adr/0017-fix-sandbox-and-human-approval.md), diagrams:
+[fix-and-approval.md](docs/architecture/fix-and-approval.md).
+
 ## Layout (hexagonal / ports and adapters)
 
 ```
@@ -148,7 +168,7 @@ src/incidentpilot/
   orchestrator/    DAG scheduler and workers: concurrency, retries, budgets, resume after a crash
   adapters/        implementations of ports (in-memory, Postgres, Groq, MCP, HTTP, ...)
   mcp_servers/     stand-alone MCP tool servers agents call through the ToolPort
-  agents/          planner and investigation agents; use the world only through ports
+  agents/          planner, investigation, critic and fix agents; use the world only through ports
   prompts/         versioned prompt files, <name>/v<N>.md
   api/             FastAPI driving adapter: routes, RunService, problem details, webhook auth
   bootstrap.py     composition root: the only place adapters are wired to ports
@@ -183,7 +203,7 @@ CI (`.github/workflows/ci.yml`) runs `make check` on every pull request and on p
 - [CONTRIBUTING.md](CONTRIBUTING.md): branch, commit, PR and merge flow
 - [Requirements](docs/requirements.md): numbered functional and non-functional requirements
 - [Testing](docs/testing.md): every test level and technique, and how to run each one
-- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling, ADR-0004 demo faults, ADR-0005 observability, ADR-0006 benchmark, ADR-0007 testing strategy, ADR-0008 run and budget model, ADR-0009 DAG scheduler, ADR-0010 checkpoints and run queue, ADR-0011 LLM port and Groq adapter, ADR-0012 MCP tool servers, ADR-0013 planner and prompts, ADR-0014 agents and grounding, ADR-0015 HTTP API and webhook, ADR-0016 critic
+- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling, ADR-0004 demo faults, ADR-0005 observability, ADR-0006 benchmark, ADR-0007 testing strategy, ADR-0008 run and budget model, ADR-0009 DAG scheduler, ADR-0010 checkpoints and run queue, ADR-0011 LLM port and Groq adapter, ADR-0012 MCP tool servers, ADR-0013 planner and prompts, ADR-0014 agents and grounding, ADR-0015 HTTP API and webhook, ADR-0016 critic, ADR-0017 fix sandbox and approval
 - [UML diagrams](docs/architecture/README.md): context, components, class, state, sequence
 - [Demo system](demo/README.md): the four services IncidentPilot diagnoses, and how to break them
 - [Observability](observability/README.md): Prometheus, Loki, Alertmanager and Grafana for the demo

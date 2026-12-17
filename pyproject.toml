@@ -41,6 +41,11 @@ demo = [
     "httpx>=0.28",
     "prometheus-client>=0.21",
 ]
+sandbox = [
+    { include-group = "demo" },
+    "pytest>=8.3",
+    "pytest-asyncio>=1.5.0",
+]
 perf = [
     "locust>=2.48.0",
 ]
@@ -187,6 +192,16 @@ forbidden_modules = [
     "incidentpilot.orchestrator",
     "incidentpilot.domain",
     "incidentpilot.bootstrap",
+]
+
+[[tool.importlinter.contracts]]
+name = "No agent or scheduler can approve a fix or reach GitHub (IP-16, ADR-0017)"
+type = "forbidden"
+source_modules = ["incidentpilot.agents", "incidentpilot.orchestrator"]
+forbidden_modules = [
+    "incidentpilot.api.approvals",
+    "incidentpilot.adapters.change_request",
+    "incidentpilot.domain.ports.change_request",
 ]
 
 [[tool.importlinter.contracts]]

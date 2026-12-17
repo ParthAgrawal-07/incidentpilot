@@ -769,6 +769,14 @@ mutation = [
 perf = [
     { name = "locust" },
 ]
+sandbox = [
+    { name = "fastapi" },
+    { name = "httpx" },
+    { name = "prometheus-client" },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "uvicorn", extra = ["standard"] },
+]
 
 [package.metadata]
 requires-dist = [
@@ -809,6 +817,14 @@ dev = [
 gui = [{ name = "pytest-playwright", specifier = ">=0.10.0" }]
 mutation = [{ name = "mutmut", specifier = ">=3.10.0" }]
 perf = [{ name = "locust", specifier = ">=2.48.0" }]
+sandbox = [
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "httpx", specifier = ">=0.28" },
+    { name = "prometheus-client", specifier = ">=0.21" },
+    { name = "pytest", specifier = ">=8.3" },
+    { name = "pytest-asyncio", specifier = ">=1.5.0" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
+]
 
 [[package]]
 name = "iniconfig"

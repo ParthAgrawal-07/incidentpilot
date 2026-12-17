@@ -93,3 +93,30 @@ flowchart TD
     firing -- yes --> start[start run, key = fingerprint + startsAt]
     start --> e202[202 with run ids, duplicates marked]
 ```
+
+## Approving or rejecting a fix (IP-16)
+
+`POST /v1/runs/{id}/approve` and `POST /v1/runs/{id}/reject` take
+`{"approver": "...", "comment": "..."}` and an `Authorization: Bearer` token. The decision is
+made by `RunService.decide`; see [fix-and-approval.md](fix-and-approval.md) for the full flow.
+
+```mermaid
+flowchart TD
+    req[POST approve or reject] --> tok{approval token set?}
+    tok -- no --> e503a[503 approvals-disabled]
+    tok -- yes --> auth{bearer matches?}
+    auth -- no --> e401[401 unauthorized]
+    auth -- yes --> found{run exists?}
+    found -- no --> e404[404 run-not-found]
+    found -- yes --> wait{waiting for approval<br/>and first decision?}
+    wait -- no --> e409[409 not-waiting]
+    wait -- yes, reject --> ok[200 run, approval recorded]
+    wait -- yes, approve --> on{fixes enabled?}
+    on -- no --> e503f[503 fixes-disabled]
+    on -- yes --> cr{patch still applies and<br/>change request opened?}
+    cr -- no --> e502[502 change-request-failed, run still waits]
+    cr -- yes --> ok
+```
+
+`GET /v1/runs/{id}` includes `fix`: the proposal, the sandbox result and the decision, once a
+fix step has succeeded.

@@ -79,3 +79,32 @@ class Settings(BaseSettings):
         default=24 * 3600, gt=0, description="How long an Idempotency-Key or alert is remembered."
     )
     worker_concurrency: int = Field(default=4, ge=1, description="Steps run at once per run.")
+    fix_enabled: bool = Field(
+        default=False,
+        description="Propose fixes for code-caused incidents and test them in a Docker sandbox"
+        " (INCIDENTPILOT_FIX_ENABLED). Needs the sandbox image and a Docker daemon.",
+    )
+    sandbox_image: str = Field(
+        default="incidentpilot-sandbox:latest", description="Image the fix sandbox runs."
+    )
+    docker_socket: str = Field(
+        default="/var/run/docker.sock", description="Docker daemon socket the sandbox uses."
+    )
+    repo_root: Path = Field(
+        default=Path(),
+        description="Checkout of the code under investigation (INCIDENTPILOT_REPO_ROOT).",
+    )
+    fix_base_branch: str = Field(default="main", description="Branch approved fixes start from.")
+    approval_token: SecretStr | None = Field(
+        default=None,
+        description="Bearer token for approving or rejecting fixes (INCIDENTPILOT_APPROVAL_TOKEN)."
+        " Approvals are off while it is unset.",
+    )
+    github_token: SecretStr | None = Field(
+        default=None,
+        description="Token that may push branches and open PRs on github_repo"
+        " (INCIDENTPILOT_GITHUB_TOKEN). Without it, approved fixes stay on a local branch.",
+    )
+    github_repo: str | None = Field(
+        default=None, description="'owner/name' that approved fixes are proposed to."
+    )
