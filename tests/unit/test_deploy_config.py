@@ -114,6 +114,9 @@ def test_app_uses_the_deploy_postgres_and_redis(deploy: dict[str, dict[str, Any]
         env = deploy[name]["environment"]
         assert _host(env["INCIDENTPILOT_DATABASE_URL"]) == "postgres"
         assert _host(env["INCIDENTPILOT_REDIS_URL"]) == "redis"
+        # No password in the URL: secret scanners flag one, and asyncpg reads PGPASSWORD.
+        assert ":" not in env["INCIDENTPILOT_DATABASE_URL"].split("//", 1)[1].split("@", 1)[0]
+        assert env["PGPASSWORD"] == "${POSTGRES_PASSWORD:?}"
     assert deploy["postgres"]["image"].startswith("pgvector/pgvector:")
     assert "noeviction" in deploy["redis"]["command"]
 

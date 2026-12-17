@@ -43,7 +43,7 @@ Set these in `.env` (it is git-ignored and never leaves the VM):
 | --- | --- |
 | `GROQ_API_KEY` | your Groq key |
 | `INCIDENTPILOT_WEBHOOK_SECRET` | `openssl rand -hex 24`; Alertmanager sends it to the API |
-| `POSTGRES_PASSWORD` | `openssl rand -hex 24` (hex, so it is safe inside a URL) |
+| `POSTGRES_PASSWORD` | `openssl rand -hex 24` |
 | `GRAFANA_ADMIN_PASSWORD` | a password for Grafana's admin user |
 
 Leave `INCIDENTPILOT_DATABASE_URL` and `INCIDENTPILOT_REDIS_URL` as they are: the deploy sets

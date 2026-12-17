@@ -12,7 +12,9 @@ x-app: &app
   env_file: [.env]
   environment:
     INCIDENTPILOT_ENVIRONMENT: production
-    INCIDENTPILOT_DATABASE_URL: postgresql://incidentpilot:${POSTGRES_PASSWORD:?}@postgres:5432/incidentpilot
+    # The password stays out of the URL: asyncpg reads it from PGPASSWORD.
+    INCIDENTPILOT_DATABASE_URL: postgresql://incidentpilot@postgres:5432/incidentpilot
+    PGPASSWORD: ${POSTGRES_PASSWORD:?}
     INCIDENTPILOT_REDIS_URL: redis://redis:6379/0
     INCIDENTPILOT_OBS_PROMETHEUS_URL: http://prometheus:9090
     INCIDENTPILOT_OBS_LOKI_URL: http://loki:3100
