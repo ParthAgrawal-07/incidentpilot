@@ -2,13 +2,35 @@
 
 from __future__ import annotations
 
+from pydantic import ValidationError
+
 from incidentpilot.api.schemas import Report, StepSummary
 from incidentpilot.domain.models import Alert
-from incidentpilot.domain.run import Run
+from incidentpilot.domain.review import CRITIC_ACTION, RootCauseReport
+from incidentpilot.domain.run import Run, StepStatus
+
+
+def reviewed_report(run: Run) -> RootCauseReport | None:
+    """The critic's final report, if its last round has run."""
+    for step_id in reversed(run.graph.topological_order()):
+        state = run.steps[step_id]
+        if run.graph.step(step_id).action != CRITIC_ACTION:
+            continue
+        if state.status is not StepStatus.SUCCEEDED or "report" not in state.output:
+            continue
+        try:
+            return RootCauseReport.model_validate(state.output["report"])
+        except ValidationError:
+            return None
+    return None
 
 
 def build_report(run: Run) -> Report:
-    findings = sorted(run.findings(), key=lambda f: f.confidence, reverse=True)
+    verified = reviewed_report(run)
+    if verified is not None:
+        findings = list(verified.findings)
+    else:
+        findings = sorted(run.findings(), key=lambda f: f.confidence, reverse=True)
     prompts = list(run.prompts)
     steps: list[StepSummary] = []
     alert: Alert | None = None
@@ -41,7 +63,24 @@ def build_report(run: Run) -> Report:
         alert=alert,
         root_cause=findings[0] if findings else None,
         findings=findings,
+        reviewed=verified is not None,
+        verified=verified,
         steps=steps,
         usage=run.usage,
         prompts=prompts,
     )
+
+
+def report_markdown(report: Report) -> str:
+    """The report as Markdown: the critic's report once reviewed, else a status note."""
+    header = f"Run {report.run_id}: {report.status.value}"
+    if report.verified is not None:
+        return f"<!-- {header} -->\n" + report.verified.to_markdown()
+    lines = [
+        "# Root cause report",
+        "",
+        f"{header}. The critic has not reviewed these findings yet.",
+        "",
+    ]
+    lines += [f"- {f.claim} (confidence {f.confidence:.2f})" for f in report.findings]
+    return "\n".join(lines) + "\n"

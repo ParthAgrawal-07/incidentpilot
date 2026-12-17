@@ -270,3 +270,95 @@ async def test_cancelled_execution_leaves_a_resumable_run() -> None:
 def test_concurrency_must_be_positive() -> None:
     with pytest.raises(ValueError, match="at least 1"):
         harness(concurrency=0)
+
+
+# ---- join steps and steps added while running (IP-15) ------------------------------------------
+
+
+async def test_a_join_step_runs_after_a_dependency_fails() -> None:
+    h = harness(Recorder(script={"b": [ValueError("bad")]}))
+    run = new_run(step("a"), step("b", max_attempts=1), step("review", "a", "b", join=True))
+    done = await h.scheduler.execute(run)
+    assert done.steps["b"].status is StepStatus.FAILED
+    assert done.steps["review"].status is StepStatus.SUCCEEDED
+    ctx = next(c for c in h.handler.contexts if c.step.id == "review")
+    assert set(ctx.upstream_steps) == {"a", "b"}
+    assert set(ctx.upstream_findings) == {"a"}  # only succeeded steps report findings
+    assert done.status is RunStatus.PARTIAL
+
+
+async def test_a_join_step_runs_after_its_dependencies_are_skipped() -> None:
+    h = harness(Recorder(script={"a": [ValueError("bad")]}))
+    run = new_run(step("a", max_attempts=1), step("b", "a"), step("review", "a", "b", join=True))
+    done = await h.scheduler.execute(run)
+    assert done.steps["b"].status is StepStatus.SKIPPED
+    assert done.steps["review"].status is StepStatus.SUCCEEDED
+
+
+class Extender:
+    """Adds a follow-up step and a second review the first time ``review`` runs."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    async def __call__(self, ctx: StepContext) -> StepResult:
+        self.calls.append(ctx.step.id)
+        if ctx.step.id != "review":
+            return StepResult(output={"step": ctx.step.id})
+        follow = step("review-f1", "review")
+        again = step("review-recheck", "review", "review-f1", join=True)
+        return StepResult(output={"step": "review"}, new_steps=(follow, again))
+
+
+async def test_steps_a_handler_adds_join_the_graph_and_run() -> None:
+    extender = Extender()
+    h = harness(handlers={"work": extender})
+    done = await h.scheduler.execute(new_run(step("a"), step("review", "a", join=True)))
+    assert extender.calls == ["a", "review", "review-f1", "review-recheck"]
+    assert done.status is RunStatus.SUCCEEDED
+    assert done.graph.ids == {"a", "review", "review-f1", "review-recheck"}
+    added = [e for e in h.sink.events if e.kind == "steps_added"]
+    assert [(e.step_id, e.added) for e in added] == [("review", ("review-f1", "review-recheck"))]
+
+
+async def test_replaying_a_stored_result_does_not_add_its_steps_twice() -> None:
+    extender = Extender()
+    h = harness(handlers={"work": extender})
+    first = await h.scheduler.execute(new_run(step("a"), step("review", "a", join=True)))
+    # Run the same run again from the start: every result is reused from the store.
+    again = harness(handlers={"work": Extender()}, store=h.store)
+    fresh = first.model_copy(
+        update={
+            "status": RunStatus.PENDING,
+            "steps": {k: StepState() for k in first.steps},
+        }
+    )
+    done = await again.scheduler.execute(fresh)
+    assert done.status is RunStatus.SUCCEEDED
+    assert done.graph == first.graph
+    assert [e.reused for e in again.sink.events if e.kind == "step_finished"] == [True] * 4
+    assert [e for e in again.sink.events if e.kind == "steps_added"] == []
+
+
+async def test_a_step_added_under_a_known_id_with_other_content_fails_the_step() -> None:
+    async def clash(ctx: StepContext) -> StepResult:
+        return StepResult(output={}, new_steps=(step("a", action="other"),))
+
+    h = harness(handlers={"work": clash})
+    done = await h.scheduler.execute(new_run(step("a"), step("b", "a")))
+    assert done.steps["a"].status is StepStatus.FAILED
+    assert done.steps["a"].error == (
+        "could not add steps: DuplicateStepError: step id 'a' is used more than once"
+    )
+    assert done.steps["a"].attempts == 1
+    assert h.store.results == {}  # a bad result is not kept for replay
+
+
+async def test_a_stored_result_whose_steps_clash_fails_the_step() -> None:
+    h = harness()
+    run = new_run(step("a"))
+    bad = StepResult(output={}, new_steps=(step("a", action="other"),))
+    await h.store.put_step_result(run.idempotency_key("a"), bad)
+    done = await h.scheduler.execute(run)
+    assert done.steps["a"].status is StepStatus.FAILED
+    assert h.handler.calls == []

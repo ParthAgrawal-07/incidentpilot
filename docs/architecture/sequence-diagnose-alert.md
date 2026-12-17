@@ -1,7 +1,8 @@
 # Diagnose an alert (UML sequence diagram)
 
-Target flow for Sprints 2 to 4. Since IP-14 the API starts runs and the agents investigate; the
-critic and the incident link come later. See [api.md](api.md) for the routes as built.
+Target flow for Sprints 2 to 4. Since IP-14 the API starts runs and the agents investigate, and
+since IP-15 the critic reviews every claim ([critic.md](critic.md)); the incident link comes
+later. See [api.md](api.md) for the routes as built.
 
 ```mermaid
 sequenceDiagram

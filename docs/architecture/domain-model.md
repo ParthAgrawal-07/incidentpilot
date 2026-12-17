@@ -62,11 +62,13 @@ classDiagram
     }
 
     class RootCauseReport {
-        <<planned>>
+        +str root_cause
         +str service
-        +str category
+        +RootCauseCategory category
         +float confidence
         +list~Finding~ findings
+        +list~RejectedClaim~ rejected_claims
+        +to_markdown() str
     }
 
     Alert --> Severity
@@ -79,6 +81,9 @@ classDiagram
     RootCauseReport o-- Finding
     Incident ..> RootCauseReport : planned
 ```
+
+`RootCauseReport` is built by the critic (IP-15, [critic.md](critic.md)); linking it to an
+`Incident` comes later.
 
 Runs, task graphs and budgets (IP-6). A run executes a DAG of steps for one incident; every
 change returns a new `Run`, so any version can be checkpointed. See

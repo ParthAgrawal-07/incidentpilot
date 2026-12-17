@@ -28,7 +28,7 @@ from incidentpilot.adapters.redis_queue import RedisRunQueue
 from incidentpilot.agents.base import AgentDeps
 from incidentpilot.agents.planner import Planner
 from incidentpilot.agents.prompts import PromptRegistry
-from incidentpilot.agents.registry import investigator_registry
+from incidentpilot.agents.registry import agent_registry
 from incidentpilot.api import RunService, create_app
 from incidentpilot.config import Settings
 from incidentpilot.domain.budget import Budget
@@ -122,7 +122,7 @@ def default_budget(settings: Settings) -> Budget:
     return Budget(
         max_tokens=settings.run_max_tokens,
         max_cost_usd=settings.run_max_cost_usd,
-        max_steps=settings.plan_max_steps + 4,
+        max_steps=settings.plan_max_steps + 6,
         max_wall_s=settings.run_max_wall_s,
     )
 
@@ -130,9 +130,9 @@ def default_budget(settings: Settings) -> Budget:
 def investigator_handlers(
     tools: ToolPort, llm: LLMClient, events: EventSink, clock: Clock
 ) -> Mapping[str, StepHandler]:
-    """The logs, metrics and code agents, by step action."""
+    """The logs, metrics and code agents and the critic, by step action."""
     deps = AgentDeps(tools=tools, llm=llm, prompts=PromptRegistry(), events=events, clock=clock)
-    return investigator_registry(deps).handlers()
+    return agent_registry(deps).handlers()
 
 
 @asynccontextmanager

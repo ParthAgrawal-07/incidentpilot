@@ -23,6 +23,7 @@ from incidentpilot.domain.llm import LLMError, LLMRequest, LLMResponse, LLMTask,
 from incidentpilot.domain.models import Alert
 from incidentpilot.domain.plan import PlanError, PlanSpec, StepKind, build_graph, default_plan
 from incidentpilot.domain.ports.llm_client import LLMClient
+from incidentpilot.domain.review import with_review
 from incidentpilot.domain.run import Run
 
 logger = logging.getLogger(__name__)
@@ -88,6 +89,7 @@ class Planner:
         *,
         max_steps: int = 8,
         prompt_version: int | None = None,
+        review: bool = True,
     ) -> None:
         if max_steps < 1:
             msg = f"max_steps must be at least 1, got {max_steps}"
@@ -96,6 +98,7 @@ class Planner:
         self._prompts = prompts
         self._max_steps = max_steps
         self._prompt_version = prompt_version
+        self._review = review
 
     async def plan(self, alert: Alert, catalog: ServiceCatalog) -> Plan:
         """A validated plan for the alert. Never raises for a bad model reply."""
@@ -138,7 +141,7 @@ class Planner:
                 ]
                 continue
             return Plan(
-                graph=graph,
+                graph=self._finish(graph),
                 source=source,
                 prompt=prompt.ref,
                 rationale=spec.rationale,
@@ -152,13 +155,17 @@ class Planner:
         )
         fallback = default_plan(alert, catalog, self._max_steps)
         return Plan(
-            graph=build_graph(fallback, alert, catalog, self._max_steps),
+            graph=self._finish(build_graph(fallback, alert, catalog, self._max_steps)),
             source=PlanSource.FALLBACK,
             prompt=prompt.ref,
             rationale=fallback.rationale,
             problems=tuple(problems),
             usage=usage,
         )
+
+    def _finish(self, graph: TaskGraph) -> TaskGraph:
+        """The investigation graph, plus the critic's review step unless review is off."""
+        return with_review(graph) if self._review else graph
 
 
 def _describe(alert: Alert, catalog: ServiceCatalog) -> str:

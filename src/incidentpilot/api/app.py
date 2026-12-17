@@ -9,10 +9,11 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, Request, Response, status
+from fastapi.responses import PlainTextResponse
 from pydantic import SecretStr, ValidationError
 
 from incidentpilot.api.problems import ProblemError, install_problem_handlers, problem_responses
-from incidentpilot.api.report import build_report
+from incidentpilot.api.report import build_report, report_markdown
 from incidentpilot.api.schemas import (
     AlertmanagerPayload,
     Health,
@@ -142,6 +143,20 @@ def create_app(
     async def get_report(run_id: UUID, svc: Service) -> Report:
         """What the run found, most confident first. ``complete`` is false while it runs."""
         return build_report(await _load(svc, run_id))
+
+    @app.get(
+        "/v1/runs/{run_id}/report.md",
+        tags=["runs"],
+        response_class=PlainTextResponse,
+        responses={
+            200: {"content": {"text/markdown": {}}, "description": "The report as Markdown"},
+            **problem_responses(404, 422),
+        },
+    )
+    async def get_report_markdown(run_id: UUID, svc: Service) -> PlainTextResponse:
+        """The same report as Markdown, for a person or a ticket."""
+        text = report_markdown(build_report(await _load(svc, run_id)))
+        return PlainTextResponse(text, media_type="text/markdown; charset=utf-8")
 
     @app.post(
         "/v1/webhooks/alertmanager",

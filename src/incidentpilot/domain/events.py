@@ -82,6 +82,23 @@ class ClaimDropped(_Event):
     reason: str
 
 
+class StepsAdded(_Event):
+    """A step added steps to the run's graph while it ran (e.g. the critic's follow-ups)."""
+
+    kind: Literal["steps_added"] = "steps_added"
+    step_id: str
+    added: tuple[str, ...]
+
+
+class ClaimRejected(_Event):
+    """The critic took a claim out of the report: its evidence does not support it."""
+
+    kind: Literal["claim_rejected"] = "claim_rejected"
+    step_id: str
+    claim: str
+    reason: str
+
+
 class RunFinished(_Event):
     kind: Literal["run_finished"] = "run_finished"
     status: RunStatus
@@ -98,6 +115,8 @@ RunEvent = Annotated[
     | StepSkipped
     | ToolCalled
     | ClaimDropped
+    | StepsAdded
+    | ClaimRejected
     | RunFinished,
     Field(discriminator="kind"),
 ]

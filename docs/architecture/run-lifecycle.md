@@ -31,7 +31,7 @@ Each step inside a run has its own, simpler status:
 stateDiagram-v2
     direction LR
     [*] --> pending
-    pending --> running : dependencies succeeded
+    pending --> running : dependencies succeeded (a join step: finished)
     running --> running : retry after a failed attempt
     running --> succeeded
     running --> failed : attempts used up or timed out
@@ -40,3 +40,8 @@ stateDiagram-v2
     failed --> [*]
     skipped --> [*]
 ```
+
+A *join* step (the critic) starts once its dependencies have finished, whether they
+succeeded, failed or were skipped. A step's handler may also add steps to the running graph
+(`StepResult.new_steps`); they start pending, and the run's outcome counts them like any other
+step.

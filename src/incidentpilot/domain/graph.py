@@ -58,6 +58,11 @@ class Step(BaseModel):
     inputs: dict[str, JsonValue] = Field(default_factory=dict)
     timeout_s: float = Field(default=60.0, gt=0, description="Limit for one attempt.")
     max_attempts: int = Field(default=3, ge=1, description="Attempts before the step fails.")
+    join: bool = Field(
+        default=False,
+        description="Run once every dependency has finished, whether it succeeded or not "
+        "(e.g. the critic, which reviews whatever the investigators found).",
+    )
 
 
 def check_steps(steps: Iterable[Step]) -> None:
@@ -158,6 +163,24 @@ class TaskGraph(BaseModel):
                     heapq.heappush(heap, dependent)
         return tuple(order)
 
+    def extended(self, steps: Iterable[Step]) -> TaskGraph:
+        """A new graph with ``steps`` added (steps added while a run is going, e.g. by the critic).
+
+        A step whose id is already in the graph is accepted only if it is identical, so adding
+        the same steps twice (a resumed run replaying a stored result) changes nothing. Raises
+        a GraphError if the result is not a valid DAG.
+        """
+        added: list[Step] = []
+        for new in steps:
+            existing = self._by_id.get(new.id)
+            if existing is None:
+                added.append(new)
+            elif existing != new:
+                raise DuplicateStepError(new.id)
+        if not added:
+            return self
+        return TaskGraph.of(*self.steps, *added)
+
     def step(self, step_id: str) -> Step:
         """Return the step with this id, or raise KeyError."""
         return self._by_id[step_id]
@@ -183,12 +206,23 @@ class TaskGraph(BaseModel):
                     frontier.append(dependent)
         return frozenset(found)
 
-    def ready(self, completed: Set[str], started: Set[str] = frozenset()) -> tuple[str, ...]:
-        """Steps not yet started whose dependencies have all completed, in topological order."""
+    def ready(
+        self,
+        completed: Set[str],
+        started: Set[str] = frozenset(),
+        finished: Set[str] | None = None,
+    ) -> tuple[str, ...]:
+        """Steps not yet started whose dependencies allow them to start, in topological order.
+
+        A normal step waits until its dependencies have ``completed`` (succeeded). A ``join``
+        step waits until they have ``finished`` (succeeded, failed or skipped); ``finished``
+        defaults to ``completed``.
+        """
+        done = completed if finished is None else finished
         return tuple(
             step_id
             for step_id in self.topological_order()
             if step_id not in completed
             and step_id not in started
-            and self.step(step_id).depends_on <= completed
+            and self.step(step_id).depends_on <= (done if self.step(step_id).join else completed)
         )
