@@ -49,6 +49,7 @@ from incidentpilot.orchestrator.context import (
     UnknownActionError,
 )
 from incidentpilot.orchestrator.retry import RetryPolicy
+from incidentpilot.orchestrator.tracing import run_span
 
 logger = logging.getLogger(__name__)
 
@@ -241,12 +242,21 @@ class _Execution:
         wall_left = self.tracker.remaining_wall_s()
         if wall_left is not None:
             timeout = min(timeout, wall_left)
-        try:
-            async with asyncio.timeout(timeout):
-                return await self.s.handlers[step.action](ctx)
-        except TimeoutError as exc:
-            msg = f"timed out after {timeout:g}s"
-            raise TimeoutError(msg) from exc
+        attributes: dict[str, str | int] = {
+            "incidentpilot.step": step.id,
+            "incidentpilot.action": step.action,
+            "incidentpilot.attempt": attempt,
+        }
+        with run_span(self.run.id, f"step {step.id}", attributes) as span:
+            try:
+                async with asyncio.timeout(timeout):
+                    result = await self.s.handlers[step.action](ctx)
+            except TimeoutError as exc:
+                msg = f"timed out after {timeout:g}s"
+                raise TimeoutError(msg) from exc
+            span.set_attribute("incidentpilot.findings", len(result.findings))
+            span.set_attribute("incidentpilot.new_steps", len(result.new_steps))
+            return result
 
     def bad_new_steps(self, result: StepResult) -> str | None:
         """Why the steps a result adds cannot join the graph, or None when they can.

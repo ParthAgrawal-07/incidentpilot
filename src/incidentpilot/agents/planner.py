@@ -130,7 +130,12 @@ class Planner:
         for source in (PlanSource.MODEL, PlanSource.RETRY):
             try:
                 response = await self._llm.complete(
-                    LLMRequest(task=LLMTask.PLAN, messages=tuple(messages), schema=PlanSpec)
+                    LLMRequest(
+                        task=LLMTask.PLAN,
+                        messages=tuple(messages),
+                        schema=PlanSpec,
+                        prompt=prompt.ref,
+                    )
                 )
             except LLMError as exc:
                 usage += _spent(exc)

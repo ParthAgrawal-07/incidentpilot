@@ -45,6 +45,7 @@ from incidentpilot.domain.review import (
 from incidentpilot.domain.run import StepResult
 from incidentpilot.orchestrator.context import NonRetryableStepError, StepContext
 from incidentpilot.orchestrator.llm import BudgetedLLMClient
+from incidentpilot.orchestrator.tracing import agent_span
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +69,11 @@ class CriticAgent:
         """Add a fix step (IP-16) after the final round when the root cause is a code change."""
 
     async def __call__(self, ctx: StepContext) -> StepResult:
+        with agent_span("critic") as span:
+            span.set_attribute("incidentpilot.prompt", self._prompt_ref())
+            return await self._review(ctx)
+
+    async def _review(self, ctx: StepContext) -> StepResult:
         store = dict(ctx.upstream_evidence)
         if ctx.step.inputs.get("round", 1) == 2:
             return await self._recheck(ctx, store)
@@ -188,6 +194,7 @@ class CriticAgent:
             ),
             schema=Critique,
             temperature=0.0,
+            prompt=prompt.ref,
         )
         response = await BudgetedLLMClient(self.deps.llm, ctx.budget).complete(request)
         found = verdicts_by_claim(response.value, len(items))
