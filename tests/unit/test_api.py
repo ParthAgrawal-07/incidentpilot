@@ -19,6 +19,7 @@ from incidentpilot.adapters.memory import (
 )
 from incidentpilot.agents.planner import Planner
 from incidentpilot.agents.prompts import PromptRegistry
+from incidentpilot.agents.quoting import unquote
 from incidentpilot.api import RunService, create_app
 from incidentpilot.api.problems import PROBLEM_JSON
 from incidentpilot.api.webhook import SIGNATURE_HEADER, sign
@@ -102,7 +103,7 @@ async def test_a_new_run_is_planned_saved_and_queued(env: Env, client: httpx.Asy
     body = response.json()
     assert response.headers["location"] == f"/v1/runs/{body['id']}"
     assert body["status"] == "pending"
-    assert body["prompts"] == ["planner/v1"]
+    assert body["prompts"] == ["planner/v2"]
     assert body["budget"]["max_steps"] == 10
     assert [s["id"] for s in body["steps"]] == ["logs-payments", "critic"]
     assert body["steps"][0]["action"] == "logs_agent"
@@ -310,7 +311,7 @@ async def test_a_firing_alert_starts_a_run(env: Env, client: httpx.AsyncClient) 
     run = await env.store.load_run(UUID(outcome["run_id"]))
     assert run is not None
     assert run.status is RunStatus.PENDING
-    plan_input = json.loads(env.llm.requests[0].messages[1].content)
+    plan_input = json.loads(unquote(env.llm.requests[0].messages[1].content))
     assert plan_input["alert"]["name"] == "HighErrorRate"
 
 

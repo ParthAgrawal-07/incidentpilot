@@ -24,7 +24,9 @@ from typing import ClassVar, final
 
 from pydantic import JsonValue, ValidationError
 
+from incidentpilot.agents.guard import ToolResultGuard, default_guard
 from incidentpilot.agents.prompts import PromptRegistry
+from incidentpilot.agents.quoting import quote_untrusted
 from incidentpilot.domain.events import ClaimDropped, RunEvent, ToolCalled
 from incidentpilot.domain.findings import Evidence
 from incidentpilot.domain.grounding import AgentReport, ground_claims
@@ -58,6 +60,8 @@ class AgentDeps:
     clock: Clock
     prompt_versions: Mapping[str, int] = field(default_factory=dict)
     """Pin a prompt version per agent kind, e.g. ``{"logs": 1}``; newest otherwise."""
+    guard: ToolResultGuard = field(default_factory=default_guard)
+    """Guardrails every tool result passes before an agent keeps it (ADR-0018)."""
     max_evidence: int = 60
     """Most evidence items shown to the model in one step."""
 
@@ -141,6 +145,15 @@ class ToolCalls:
                 )
             )
             return None
+        result, guarded = await self._agent.deps.guard.screen(result)
+        if guarded.withheld:
+            logger.warning(
+                "step %s: %s: withheld %d item(s): %s",
+                self._ctx.step.id,
+                tool,
+                guarded.withheld,
+                "; ".join(guarded.flags),
+            )
         self.results.append(result)
         await self._agent.emit(
             ToolCalled(
@@ -150,6 +163,8 @@ class ToolCalls:
                 tool=tool,
                 items=len(result.items),
                 truncated=result.truncated,
+                redacted=guarded.redactions,
+                withheld=guarded.withheld,
             )
         )
         return result
@@ -249,24 +264,27 @@ class InvestigatorAgent(ABC):
 
 
 def _describe(task: AgentTask, shown: list[Evidence], results: list[ToolResult]) -> str:
-    """The user message: the task, earlier steps' summaries, and the evidence to cite."""
-    return json.dumps(
-        {
-            "question": task.question,
-            "service": task.service,
-            "alert": task.alert.model_dump(mode="json"),
-            "window": {"start": task.start.isoformat(), "end": task.end.isoformat()},
-            "earlier_findings": dict(task.upstream),
-            "capped_results": [r.query for r in results if r.truncated],
-            "evidence": [
-                {
-                    "id": e.id,
-                    "source": e.source,
-                    "query": e.query,
-                    "observed_at": e.observed_at.isoformat(),
-                    "summary": e.summary,
-                }
-                for e in shown
-            ],
-        }
+    """The user message: the task, earlier steps' summaries, and the evidence to cite, all
+    quoted as untrusted data."""
+    return quote_untrusted(
+        json.dumps(
+            {
+                "question": task.question,
+                "service": task.service,
+                "alert": task.alert.model_dump(mode="json"),
+                "window": {"start": task.start.isoformat(), "end": task.end.isoformat()},
+                "earlier_findings": dict(task.upstream),
+                "capped_results": [r.query for r in results if r.truncated],
+                "evidence": [
+                    {
+                        "id": e.id,
+                        "source": e.source,
+                        "query": e.query,
+                        "observed_at": e.observed_at.isoformat(),
+                        "summary": e.summary,
+                    }
+                    for e in shown
+                ],
+            }
+        )
     )

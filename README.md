@@ -159,6 +159,20 @@ curl -X POST localhost:8800/v1/runs/$RUN/approve \
 Design: [ADR-0017](docs/adr/0017-fix-sandbox-and-human-approval.md), diagrams:
 [fix-and-approval.md](docs/architecture/fix-and-approval.md).
 
+## Guardrails (IP-17)
+
+Tool output is written by whatever the tools read, so it is treated as hostile. Before an agent
+keeps a tool result, each item goes through a chain: invisible characters are stripped,
+secrets (keys, tokens, passwords, private keys) and personal data (e-mail, phone, card, SSN)
+become `[REDACTED:<kind>]`, long text is cut, and text that reads as instructions to a model is
+withheld (its citation id stays). With `INCIDENTPILOT_PROMPT_GUARD_ENABLED=true`, Llama Prompt
+Guard 2 on Groq also scores each item. Every agent then sends its data to the model between
+two marker lines that the prompt says are quoted data, never instructions. 22 adversarial
+cases live in `tests/adversarial/`.
+
+Design: [ADR-0018](docs/adr/0018-guardrails-and-prompt-injection.md), diagrams:
+[guardrails.md](docs/architecture/guardrails.md).
+
 ## Layout (hexagonal / ports and adapters)
 
 ```
@@ -174,7 +188,7 @@ src/incidentpilot/
   bootstrap.py     composition root: the only place adapters are wired to ports
   config.py        settings from environment variables only
   __main__.py      `python -m incidentpilot api|worker`
-tests/             unit, black-box, white-box, integration, system, GUI, perf, live (docs/testing.md)
+tests/             unit, black-box, white-box, adversarial, integration, system, GUI, perf, live (docs/testing.md)
 ```
 
 `make arch` runs [import-linter](https://import-linter.readthedocs.io/) so a change that makes
@@ -203,7 +217,7 @@ CI (`.github/workflows/ci.yml`) runs `make check` on every pull request and on p
 - [CONTRIBUTING.md](CONTRIBUTING.md): branch, commit, PR and merge flow
 - [Requirements](docs/requirements.md): numbered functional and non-functional requirements
 - [Testing](docs/testing.md): every test level and technique, and how to run each one
-- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling, ADR-0004 demo faults, ADR-0005 observability, ADR-0006 benchmark, ADR-0007 testing strategy, ADR-0008 run and budget model, ADR-0009 DAG scheduler, ADR-0010 checkpoints and run queue, ADR-0011 LLM port and Groq adapter, ADR-0012 MCP tool servers, ADR-0013 planner and prompts, ADR-0014 agents and grounding, ADR-0015 HTTP API and webhook, ADR-0016 critic, ADR-0017 fix sandbox and approval
+- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling, ADR-0004 demo faults, ADR-0005 observability, ADR-0006 benchmark, ADR-0007 testing strategy, ADR-0008 run and budget model, ADR-0009 DAG scheduler, ADR-0010 checkpoints and run queue, ADR-0011 LLM port and Groq adapter, ADR-0012 MCP tool servers, ADR-0013 planner and prompts, ADR-0014 agents and grounding, ADR-0015 HTTP API and webhook, ADR-0016 critic, ADR-0017 fix sandbox and approval, ADR-0018 guardrails
 - [UML diagrams](docs/architecture/README.md): context, components, class, state, sequence
 - [Demo system](demo/README.md): the four services IncidentPilot diagnoses, and how to break them
 - [Observability](observability/README.md): Prometheus, Loki, Alertmanager and Grafana for the demo

@@ -43,6 +43,7 @@ FOLDER_MARKERS: dict[str, tuple[str, ...]] = {
     "demo": ("unit",),
     "benchmark": ("unit",),
     "observability": ("unit",),
+    "adversarial": ("unit",),
     "integration": ("integration",),
     "system": ("system",),
     "gui": ("gui",),

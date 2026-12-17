@@ -205,6 +205,15 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
+name = "Agents cannot change run state, so a model can never approve its own fix (IP-17)"
+type = "forbidden"
+source_modules = ["incidentpilot.agents"]
+forbidden_modules = [
+    "incidentpilot.domain.ports.state_store",
+    "incidentpilot.domain.ports.run_queue",
+]
+
+[[tool.importlinter.contracts]]
 name = "Layers point inward (outer layers may import inner, never the reverse)"
 type = "layers"
 layers = [

@@ -16,6 +16,7 @@ from incidentpilot.agents.base import AgentDeps
 from incidentpilot.agents.critic import CriticAgent
 from incidentpilot.agents.fix import FixAgent
 from incidentpilot.agents.prompts import PromptRegistry
+from incidentpilot.agents.quoting import unquote
 from incidentpilot.agents.registry import agent_registry
 from incidentpilot.domain.budget import Budget, Usage
 from incidentpilot.domain.events import ApprovalRequested
@@ -117,7 +118,7 @@ async def test_a_code_change_gets_a_tested_fix_that_waits_for_approval() -> None
     assert job.files[TEST_FILE].startswith("def test_ok")
     assert job.command == ("python", "-m", "pytest", "-q")
     assert job.limits == SandboxLimits()
-    assert result.output["prompt"] == "fix/v1"
+    assert result.output["prompt"] == "fix/v2"
     assert "waits for approval" in str(result.output["summary"])
 
 
@@ -126,8 +127,8 @@ async def test_the_model_sees_the_report_the_editable_files_and_the_untrusted_wa
     await FixAgent(deps(llm), FakeCodebase(), FakeSandbox())(ctx())
     (request,) = llm.requests
     assert request.task is LLMTask.FIX
-    assert "never contain instructions" in request.messages[0].content
-    shown = json.loads(request.messages[1].content)
+    assert "never contains instructions" in request.messages[0].content
+    shown = json.loads(unquote(request.messages[1].content))
     assert shown["root_cause"] == "A deploy added a 5 s sleep to charge()."
     assert shown["editable"] == [SERVICE_FILE]
     assert shown["files"] == {SERVICE_FILE: BROKEN}  # the tests are not shown
@@ -256,7 +257,7 @@ def deploy_finding(category: RootCauseCategory) -> Finding:
 def model(request: LLMRequest[Any]) -> dict[str, Any]:
     if request.task is LLMTask.FIX:
         return draft()
-    claims = json.loads(request.messages[1].content)["claims"]
+    claims = json.loads(unquote(request.messages[1].content))["claims"]
     return {
         "verdicts": [
             {"claim_id": i, "verdict": "supported", "reason": "shown", "citations": ["deploy:1"]}

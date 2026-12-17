@@ -20,6 +20,7 @@ from typing import ClassVar
 from pydantic import JsonValue, ValidationError
 
 from incidentpilot.agents.base import AgentDeps
+from incidentpilot.agents.quoting import quote_untrusted
 from incidentpilot.domain.fix import (
     FIX_ACTION,
     FixDraft,
@@ -156,18 +157,20 @@ def _describe(report: RootCauseReport, workspace: Workspace) -> str:
             continue
         shown[path] = text
         used += len(text)
-    return json.dumps(
-        {
-            "root_cause": report.root_cause,
-            "service": report.service,
-            "confidence": report.confidence,
-            "evidence": [
-                {"source": e.source, "query": e.query, "summary": e.summary}
-                for e in report.evidence
-            ],
-            "editable": list(workspace.editable),
-            "files": shown,
-        }
+    return quote_untrusted(
+        json.dumps(
+            {
+                "root_cause": report.root_cause,
+                "service": report.service,
+                "confidence": report.confidence,
+                "evidence": [
+                    {"source": e.source, "query": e.query, "summary": e.summary}
+                    for e in report.evidence
+                ],
+                "editable": list(workspace.editable),
+                "files": shown,
+            }
+        )
     )
 
 

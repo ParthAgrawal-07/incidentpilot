@@ -71,6 +71,10 @@ class ToolCalled(_Event):
     items: int = Field(default=0, ge=0)
     truncated: bool = False
     error: str | None = None
+    redacted: int = Field(default=0, ge=0)
+    """Secrets and personal data the guardrails took out of the result (IP-17)."""
+    withheld: int = Field(default=0, ge=0)
+    """Items withheld from the model because they read as instructions (IP-17)."""
 
 
 class ClaimDropped(_Event):

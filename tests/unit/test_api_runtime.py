@@ -119,7 +119,7 @@ async def test_an_alert_becomes_a_finished_run_with_a_grounded_report(app: FastA
     assert report["verified"]["rejected_claims"] == []
     assert report["steps"][0]["dropped_claims"] == 1
     assert [s["id"] for s in report["steps"]] == ["logs-payments", "critic"]
-    assert report["prompts"] == ["planner/v1", "logs/v1", "critic/v1"]
+    assert report["prompts"] == ["planner/v2", "logs/v2", "critic/v2"]
     assert report["usage"]["tokens"] == 450
     assert markdown.startswith(f"<!-- Run {run_id}: succeeded -->\n# Root cause report\n")
     assert "**Root cause:** Charges fail validation of fee_fraction." in markdown
