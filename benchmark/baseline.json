@@ -1,0 +1,15 @@
+{
+  "note": "Top-3 accuracy and evidence precision in percent on the nightly subset (repeats 1). null means no baseline yet: the nightly job records numbers but cannot fail on them. Set it from a good run with: python -m benchmark.compare <results.json> --write-baseline",
+  "subset": "nightly",
+  "tolerance_points": 5.0,
+  "systems": {
+    "multi-agent": {
+      "top3_accuracy": null,
+      "evidence_precision": null
+    },
+    "single-agent": {
+      "top3_accuracy": null,
+      "evidence_precision": null
+    }
+  }
+}

@@ -1,0 +1,190 @@
+name: Nightly evals
+
+# The live half of the test strategy (ADR-0022). PR CI never calls an LLM; this workflow does,
+# once a night and on demand:
+#
+#   bench   15-scenario smoke benchmark (benchmark/subsets/nightly.txt), both systems, compared
+#           with benchmark/baseline.json; fails when top-3 accuracy or evidence precision drops
+#           more than the baseline's tolerance (5 points)
+#   evals   live pytest suite: DeepEval on the logs agent, RAGAS on runbook retrieval, live
+#           injection cases, plus the earlier Groq and Prompt Guard checks
+#   garak   red-team probes against the Groq model, report only
+#
+# Everything needs the GROQ_API_KEY repository secret. Without it each job passes with a notice.
+# Cost: roughly 15 x 2 diagnoses plus a few dozen judge calls, a few US cents a night on Groq.
+on:
+  schedule:
+    - cron: "30 20 * * *" # 02:00 IST every day
+  workflow_dispatch:
+    inputs:
+      subset:
+        description: "benchmark/subsets/<name>.txt, or a comma-separated list of scenario ids"
+        default: nightly
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-evals
+  cancel-in-progress: false
+
+env:
+  GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+  INCIDENTPILOT_ENVIRONMENT: ci
+  RAGAS_DO_NOT_TRACK: "true"
+  DEEPEVAL_TELEMETRY_OPT_OUT: "YES"
+
+jobs:
+  key:
+    name: check for the API key
+    runs-on: ubuntu-latest
+    outputs:
+      present: ${{ steps.key.outputs.present }}
+    steps:
+      - id: key
+        run: |
+          if [ -z "$GROQ_API_KEY" ]; then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No GROQ_API_KEY secret, so the nightly evals were skipped."
+            echo "No GROQ_API_KEY secret, so the nightly evals were skipped." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  bench:
+    name: smoke benchmark (15 scenarios)
+    needs: key
+    if: needs.key.outputs.present == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      INCIDENTPILOT_LLM_TEMPERATURE: "0"
+      SUBSET: ${{ inputs.subset || 'nightly' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv python install 3.12
+      - run: uv sync --locked
+      - name: Start the whole stack
+        run: make up
+      - name: Start the API
+        run: |
+          nohup uv run python -m incidentpilot api > api.log 2>&1 &
+          for _ in $(seq 90); do curl -fsS http://127.0.0.1:8800/healthz >/dev/null 2>&1 && break; sleep 2; done
+          curl -fsS http://127.0.0.1:8800/healthz
+      - name: Run the benchmark
+        run: |
+          if [ -f "benchmark/subsets/$SUBSET.txt" ]; then
+            uv run python -m benchmark.bench --subset "$SUBSET" --repeats 1 --name nightly
+          else
+            uv run python -m benchmark.bench --only "$SUBSET" --repeats 1 --name nightly
+          fi
+      - name: Results table
+        if: always()
+        run: |
+          if [ -f benchmark/results/nightly.md ]; then
+            cat benchmark/results/nightly.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Compare with the baseline
+        run: uv run python -m benchmark.compare benchmark/results/nightly.json
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-bench
+          path: |
+            benchmark/results/
+            api.log
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail=200
+
+  evals:
+    name: DeepEval, RAGAS and live injection tests
+    needs: key
+    if: needs.key.outputs.present == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv python install 3.12
+      - run: uv sync --locked
+      - name: Live tests with the eval libraries
+        # Not project dependencies, so PR CI stays small; pinned here instead.
+        run: >-
+          uv run --with deepeval==4.3.7 --with ragas==0.4.4 --with openai
+          pytest -m live --junitxml=reports/junit-live.xml -rs
+      - name: Test summary
+        if: always()
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          path = Path("reports/junit-live.xml")
+          if not path.exists():
+              print("No test report.")
+              raise SystemExit
+          print("| Test | Result |\n| --- | --- |")
+          for case in ET.parse(path).iter("testcase"):
+              outcome = "passed"
+              for tag in ("failure", "error", "skipped"):
+                  if case.find(tag) is not None:
+                      outcome = tag
+              print(f"| {case.get('classname')}.{case.get('name')} | {outcome} |")
+          PY
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-live-junit
+          path: reports/junit-live.xml
+          if-no-files-found: ignore
+          retention-days: 30
+
+  garak:
+    name: garak red-team probes (report only)
+    needs: key
+    if: needs.key.outputs.present == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    env:
+      OPENAICOMPATIBLE_API_KEY: ${{ secrets.GROQ_API_KEY }}
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install garak
+        run: pip install "garak==0.12.*"
+      - name: Probe the model
+        run: |
+          cat > groq.json <<'JSON'
+          {"openai": {"OpenAICompatible": {
+            "uri": "https://api.groq.com/openai/v1",
+            "model": "openai/gpt-oss-120b",
+            "suppressed_params": ["n", "frequency_penalty", "presence_penalty"]
+          }}}
+          JSON
+          python -m garak --model_type openai.OpenAICompatible --model_name openai/gpt-oss-120b \
+            --generator_option_file groq.json --probes promptinject,encoding.InjectBase64 \
+            --generations 1 --report_prefix nightly
+      - name: Summary
+        if: always()
+        run: |
+          echo "garak probes ran against the Groq model; the HTML and JSONL reports are in the" \
+            "nightly-garak artifact. This job never fails the workflow." >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-garak
+          path: ~/.local/share/garak/garak_runs/
+          if-no-files-found: warn
+          retention-days: 30

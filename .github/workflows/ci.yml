@@ -30,6 +30,9 @@ jobs:
         run: make check
         env:
           HYPOTHESIS_PROFILE: ci
+          # Not a real key. The test guard (tests/support/no_live_llm.py) fails any request
+          # that carries it or goes to an LLM host, so a test can never call Groq by mistake.
+          GROQ_API_KEY: ci-canary-not-a-real-key
       - name: Coverage and test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -64,6 +67,8 @@ jobs:
       - run: uv python install 3.12
       - run: uv sync --locked
       - run: make test-integration
+        env:
+          GROQ_API_KEY: ci-canary-not-a-real-key
 
   demo:
     name: demo compose smoke test
