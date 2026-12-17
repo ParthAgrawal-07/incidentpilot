@@ -113,6 +113,8 @@ class _Execution:
         self.lock = asyncio.Lock()
         self.slots = asyncio.Semaphore(scheduler.concurrency)
         self.budget_stop: BudgetLimit | None = None
+        self.unblocked_checked = False
+        """True while no step has failed or been skipped since ``skip_blocked`` last looked."""
 
     async def go(self, *, resumed: bool) -> Run:
         await self.save(self.run)
@@ -290,6 +292,7 @@ class _Execution:
         )
 
     async def fail(self, step_id: str, attempts: int, error: str) -> None:
+        self.unblocked_checked = False
         await self.set_state(
             step_id, StepState(status=StepStatus.FAILED, attempts=attempts, error=error)
         )
@@ -304,6 +307,7 @@ class _Execution:
         )
 
     async def skip(self, step_id: str, reason: str) -> None:
+        self.unblocked_checked = False
         attempts = self.run.steps[step_id].attempts
         await self.set_state(
             step_id, StepState(status=StepStatus.SKIPPED, attempts=attempts, error=reason)
@@ -316,8 +320,12 @@ class _Execution:
         """Skip pending steps that can never start because a dependency failed or was skipped.
 
         Done as soon as it is known (not only at the end), so a ``join`` step waiting on them
-        can then start.
+        can then start. Only a failure or a skip can block a step, so the graph is walked only
+        after one of those; a run where everything succeeds never walks it.
         """
+        if self.unblocked_checked:
+            return
+        self.unblocked_checked = True
         for step_id in self.run.graph.topological_order():
             step = self.run.graph.step(step_id)
             if step.join or self.run.steps[step_id].status is not StepStatus.PENDING:
