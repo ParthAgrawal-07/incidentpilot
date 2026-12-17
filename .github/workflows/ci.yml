@@ -82,6 +82,34 @@ jobs:
         if: always()
         run: make demo-down
 
+  deploy:
+    # The one-VM deploy (ADR-0020) with throwaway secrets and a dummy Groq key: no LLM calls.
+    name: one-VM deploy smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Throwaway .env
+        run: |
+          {
+            echo "GROQ_API_KEY=ci-dummy-key"
+            echo "INCIDENTPILOT_WEBHOOK_SECRET=$(openssl rand -hex 24)"
+            echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
+            echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 12)"
+          } > .env
+      - name: Start the deploy
+        run: make deploy-up
+      - name: Smoke test
+        run: make deploy-smoke
+      - name: Fix overlay renders
+        run: HOST_UID=1000 HOST_GID=1000 DOCKER_GID=999 docker compose -f compose.yaml -f compose.deploy.yaml -f compose.fixes.yaml config --quiet
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -f compose.yaml -f compose.deploy.yaml logs --no-color --tail=200
+      - name: Stop
+        if: always()
+        run: make deploy-down
+
   observability:
     # One stack start serves the smoke tests, the system tests and the GUI tests.
     name: full stack - smoke, system and GUI tests

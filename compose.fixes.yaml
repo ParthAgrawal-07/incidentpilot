@@ -1,0 +1,23 @@
+# Adds fix proposals (IP-16, ADR-0017) to the one-VM deploy: `make deploy-up FIXES=1`.
+# Build the sandbox image first with `make sandbox-image`.
+#
+# The worker gets the Docker socket so it can start sandbox containers. Whoever controls that
+# socket controls the VM, so turn this on only for a VM you use alone. The API commits approved
+# fixes in the checkout, so it runs as the VM's user (HOST_UID and HOST_GID, set by make) and
+# gets the checkout read-write.
+services:
+  worker:
+    environment:
+      INCIDENTPILOT_FIX_ENABLED: "true"
+    group_add: ["${DOCKER_GID:?run this through make deploy-up FIXES=1}"]
+    volumes: !override
+      - .:/repo:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  api:
+    environment:
+      INCIDENTPILOT_FIX_ENABLED: "true"
+      HOME: /tmp
+    user: "${HOST_UID:?run this through make deploy-up FIXES=1}:${HOST_GID:?run this through make deploy-up FIXES=1}"
+    volumes: !override
+      - .:/repo

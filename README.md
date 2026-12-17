@@ -194,6 +194,17 @@ cross-encoder plug in behind the same ports. Design:
 [ADR-0019](docs/adr/0019-hybrid-retrieval-and-incident-memory.md), diagrams:
 [retrieval.md](docs/architecture/retrieval.md).
 
+## Deploy on one VM
+
+`make deploy-up` runs the whole system on one Linux VM with Docker Compose: the demo
+services, the observability stack, IncidentPilot's API and worker, Postgres with pgvector and
+Redis. Alertmanager sends alerts straight to the API, and every port stays on 127.0.0.1, so you
+reach Grafana and the API over an SSH tunnel. `make deploy-smoke` checks it without calling
+the LLM, and `make deploy-up FIXES=1` adds fix proposals. Step by step, on Oracle Cloud's free
+ARM VM: [docs/deploy.md](docs/deploy.md). Design:
+[ADR-0020](docs/adr/0020-one-vm-docker-compose-deploy.md), diagram:
+[deployment-vm.md](docs/architecture/deployment-vm.md).
+
 ## Layout (hexagonal / ports and adapters)
 
 ```
@@ -238,8 +249,9 @@ CI (`.github/workflows/ci.yml`) runs `make check` on every pull request and on p
 - [CONTRIBUTING.md](CONTRIBUTING.md): branch, commit, PR and merge flow
 - [Requirements](docs/requirements.md): numbered functional and non-functional requirements
 - [Testing](docs/testing.md): every test level and technique, and how to run each one
-- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling, ADR-0004 demo faults, ADR-0005 observability, ADR-0006 benchmark, ADR-0007 testing strategy, ADR-0008 run and budget model, ADR-0009 DAG scheduler, ADR-0010 checkpoints and run queue, ADR-0011 LLM port and Groq adapter, ADR-0012 MCP tool servers, ADR-0013 planner and prompts, ADR-0014 agents and grounding, ADR-0015 HTTP API and webhook, ADR-0016 critic, ADR-0017 fix sandbox and approval, ADR-0018 guardrails, ADR-0019 hybrid retrieval
+- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling, ADR-0004 demo faults, ADR-0005 observability, ADR-0006 benchmark, ADR-0007 testing strategy, ADR-0008 run and budget model, ADR-0009 DAG scheduler, ADR-0010 checkpoints and run queue, ADR-0011 LLM port and Groq adapter, ADR-0012 MCP tool servers, ADR-0013 planner and prompts, ADR-0014 agents and grounding, ADR-0015 HTTP API and webhook, ADR-0016 critic, ADR-0017 fix sandbox and approval, ADR-0018 guardrails, ADR-0019 hybrid retrieval, ADR-0020 one-VM deploy
 - [UML diagrams](docs/architecture/README.md): context, components, class, state, sequence
+- [Deploy](docs/deploy.md): run everything on one VM with Docker Compose
 - [Demo system](demo/README.md): the four services IncidentPilot diagnoses, and how to break them
 - [Observability](observability/README.md): Prometheus, Loki, Alertmanager and Grafana for the demo
 - [Benchmark](benchmark/README.md): 10 fault scenarios with ground truth, and the runner that replays them

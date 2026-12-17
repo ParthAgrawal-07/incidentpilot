@@ -1,0 +1,100 @@
+# One-VM deploy (ADR-0020, docs/deploy.md): everything in compose.yaml plus IncidentPilot's
+# API and worker, Postgres with pgvector and Redis. Start it with `make deploy-up`.
+#
+# Every port is published on 127.0.0.1 only, so nothing is open to the internet: reach Grafana
+# and the API over an SSH tunnel. Alertmanager sends its alerts straight to the API's webhook.
+# Secrets come from the git-ignored .env next to this file (see .env.example).
+
+x-app: &app
+  build: { context: ., dockerfile: Dockerfile }
+  image: incidentpilot:latest
+  restart: unless-stopped
+  env_file: [.env]
+  environment:
+    INCIDENTPILOT_ENVIRONMENT: production
+    INCIDENTPILOT_DATABASE_URL: postgresql://incidentpilot:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/incidentpilot
+    INCIDENTPILOT_REDIS_URL: redis://redis:6379/0
+    INCIDENTPILOT_OBS_PROMETHEUS_URL: http://prometheus:9090
+    INCIDENTPILOT_OBS_LOKI_URL: http://loki:3100
+    INCIDENTPILOT_OBS_ALERTMANAGER_URL: http://alertmanager:9093
+    # The checkout under investigation: this repo, read-only (compose.fixes.yaml makes it writable).
+    INCIDENTPILOT_REPO_ROOT: /repo
+    # The checkout belongs to the VM's user, not to the container's; let git read it anyway.
+    GIT_CONFIG_COUNT: "1"
+    GIT_CONFIG_KEY_0: safe.directory
+    GIT_CONFIG_VALUE_0: /repo
+  volumes: [".:/repo:ro"]
+  mem_limit: 768m
+
+services:
+  api:
+    <<: *app
+    command: ["python", "-m", "incidentpilot", "api", "--host", "0.0.0.0", "--port", "8800"]
+    ports: ["127.0.0.1:8800:8800"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "incidentpilot", "worker"]
+    healthcheck: { disable: true }
+    # The API applies the database migrations at startup; the worker waits for it.
+    depends_on:
+      api: { condition: service_healthy }
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: incidentpilot
+      POSTGRES_DB: incidentpilot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes: ["postgres-data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U incidentpilot -d incidentpilot"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 512m
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    # The run queue must never lose a job to eviction.
+    command: ["redis-server", "--maxmemory", "96mb", "--maxmemory-policy", "noeviction"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 128m
+    restart: unless-stopped
+
+  # Alerts go to IncidentPilot now, not to the stand-in alert sink.
+  alertmanager:
+    environment:
+      ALERT_WEBHOOK_URL: http://api:8800/v1/webhooks/alertmanager
+      ALERT_WEBHOOK_TOKEN: ${INCIDENTPILOT_WEBHOOK_SECRET:?set INCIDENTPILOT_WEBHOOK_SECRET in .env}
+    ports: !override ["127.0.0.1:9093:9093"]
+  alert-sink:
+    profiles: [alert-sink]
+
+  grafana:
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+    ports: !override ["127.0.0.1:3000:3000"]
+  prometheus:
+    ports: !override ["127.0.0.1:9090:9090"]
+  loki:
+    ports: !override ["127.0.0.1:3100:3100"]
+  gateway:
+    ports: !override ["127.0.0.1:8080:8000"]
+  orders:
+    ports: !override ["127.0.0.1:8081:8000"]
+  payments:
+    ports: !override ["127.0.0.1:8082:8000"]
+  inventory:
+    ports: !override ["127.0.0.1:8083:8000"]
+
+volumes:
+  postgres-data:
