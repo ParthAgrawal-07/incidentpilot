@@ -57,6 +57,7 @@ def build_report(run: Run) -> Report:
         )
     return Report(
         run_id=run.id,
+        trace_id=run.trace_id,
         status=run.status,
         complete=run.is_terminal,
         reason=run.reason,
@@ -74,7 +75,7 @@ def build_report(run: Run) -> Report:
 
 def report_markdown(report: Report) -> str:
     """The report as Markdown: the critic's report once reviewed, else a status note."""
-    header = f"Run {report.run_id}: {report.status.value}"
+    header = f"Run {report.run_id}: {report.status.value} (trace {report.trace_id})"
     if report.verified is not None:
         return f"<!-- {header} -->\n" + report.verified.to_markdown()
     lines = [

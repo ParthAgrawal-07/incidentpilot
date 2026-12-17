@@ -5,6 +5,7 @@ import json
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import httpx
 import pytest
@@ -123,7 +124,10 @@ async def test_an_alert_becomes_a_finished_run_with_a_grounded_report(app: FastA
     assert [s["id"] for s in report["steps"]] == ["logs-payments", "critic"]
     assert report["prompts"] == ["planner/v3", "logs/v2", "critic/v2"]
     assert report["usage"]["tokens"] == 450
-    assert markdown.startswith(f"<!-- Run {run_id}: succeeded -->\n# Root cause report\n")
+    assert report["trace_id"] == UUID(run_id).hex
+    assert markdown.startswith(
+        f"<!-- Run {run_id}: succeeded (trace {UUID(run_id).hex}) -->\n# Root cause report\n"
+    )
     assert "**Root cause:** Charges fail validation of fee_fraction." in markdown
     assert "## Rejected claims\n\nNone.\n" in markdown
 

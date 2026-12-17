@@ -1,8 +1,9 @@
 # One-VM deploy (ADR-0020, docs/deploy.md): everything in compose.yaml plus IncidentPilot's
 # API and worker, Postgres with pgvector and Redis. Start it with `make deploy-up`.
 #
-# Every port is published on 127.0.0.1 only, so nothing is open to the internet: reach Grafana
-# and the API over an SSH tunnel. Alertmanager sends its alerts straight to the API's webhook.
+# Every port is published on 127.0.0.1 only, so nothing is open to the internet: reach Grafana,
+# Jaeger and the API over an SSH tunnel. Alertmanager sends its alerts straight to the API's
+# webhook.
 # Secrets come from the git-ignored .env next to this file (see .env.example).
 
 x-app: &app
@@ -19,6 +20,8 @@ x-app: &app
     INCIDENTPILOT_OBS_PROMETHEUS_URL: http://prometheus:9090
     INCIDENTPILOT_OBS_LOKI_URL: http://loki:3100
     INCIDENTPILOT_OBS_ALERTMANAGER_URL: http://alertmanager:9093
+    # One trace per run, viewed in Jaeger (ADR-0023).
+    INCIDENTPILOT_OTEL_ENDPOINT: http://jaeger:4318
     # The checkout under investigation: this repo, read-only (compose.fixes.yaml makes it writable).
     INCIDENTPILOT_REPO_ROOT: /repo
     # The checkout belongs to the VM's user, not to the container's; let git read it anyway.
@@ -89,6 +92,8 @@ services:
     ports: !override ["127.0.0.1:9090:9090"]
   loki:
     ports: !override ["127.0.0.1:3100:3100"]
+  jaeger:
+    ports: !override ["127.0.0.1:16686:16686", "127.0.0.1:4318:4318"]
   gateway:
     ports: !override ["127.0.0.1:8080:8000"]
   orders:

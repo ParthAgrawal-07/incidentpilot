@@ -20,6 +20,7 @@ flowchart LR
             loki[(Loki :3100)]
             alloy[Alloy log shipper]
             graf[Grafana :3000]
+            jaeger[(Jaeger :16686<br/>OTLP :4318)]
         end
         sink[alert-sink :9000<br/>stand-in for IncidentPilot]
         sock[[docker.sock]]
@@ -37,6 +38,7 @@ flowchart LR
     graf -- "PromQL" --> prom
     graf -- "LogQL" --> loki
     eng --> graf
+    eng --> jaeger
 ```
 
 Each demo container runs the same image (`demo/Dockerfile`, `SERVICE` build arg), listens on 8000

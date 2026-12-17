@@ -1,4 +1,4 @@
-# Observability for the demo: metrics, logs, alerts and dashboards.
+# Observability for the demo: metrics, logs, traces, alerts and dashboards.
 # Included by ../compose.yaml; run everything from the repo root with `docker compose up`.
 services:
   prometheus:
@@ -82,6 +82,17 @@ services:
     ports: ["3000:3000"]
     depends_on: [prometheus, loki]
     mem_limit: 384m
+    restart: unless-stopped
+
+  # Traces (ADR-0023). IncidentPilot sends OTLP over HTTP to :4318 when
+  # INCIDENTPILOT_OTEL_ENDPOINT is set; the UI is on :16686. Traces live in memory and are gone
+  # when the container restarts. The image is multi-arch, so it runs on Graviton too.
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    environment:
+      GOMEMLIMIT: 200MiB
+    ports: ["16686:16686", "4318:4318"]
+    mem_limit: 256m
     restart: unless-stopped
 
 volumes:
