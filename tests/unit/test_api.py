@@ -242,6 +242,12 @@ async def test_the_report_of_a_queued_run_is_not_complete(client: httpx.AsyncCli
     assert report["findings"] == []
     assert report["root_cause"] is None
     assert report["steps"][0]["service"] == "payments"
+    assert report["evidence_quality"] == {
+        "cited": 0,
+        "supported": 0,
+        "reviewed": False,
+        "precision": None,
+    }
 
 
 async def test_the_markdown_report_of_a_queued_run_says_it_is_not_reviewed(

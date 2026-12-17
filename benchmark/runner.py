@@ -119,15 +119,25 @@ class ScenarioRunner:
     now: Callable[[], datetime] = lambda: datetime.now(UTC)
     log: Callable[[str], None] = print
 
-    def run(self, scenario: Scenario) -> ScenarioResult:
+    def run(
+        self,
+        scenario: Scenario,
+        during: Callable[[ScenarioResult], None] | None = None,
+    ) -> ScenarioResult:
+        """Inject the scenario, wait for its alert, then undo it.
+
+        ``during`` is called with the alerted result while the fault is still active (the
+        eval runner diagnoses the incident there). An exception in it is recorded as an error.
+        """
         started_at = self.now()
         injected_at: datetime | None = None
         applied: list[Step] = []
         try:
             self._wait_until_quiet()
             self.load.start()
-            self.log(f"[{scenario.id}] warming up for {self.settings.warmup_s:.0f}s")
-            self.sleep(self.settings.warmup_s)
+            warmup = self.settings.warmup_s if scenario.warmup_s is None else scenario.warmup_s
+            self.log(f"[{scenario.id}] warming up for {warmup:.0f}s")
+            self.sleep(warmup)
             self.stack.clear_alerts()
             for step in scenario.injection:
                 self._apply(step, applied)
@@ -138,7 +148,7 @@ class ScenarioRunner:
             if found is None:
                 return self._result(scenario, "timeout", started_at, injected_at)
             alert, payload = found
-            return self._result(
+            result = self._result(
                 scenario,
                 "alerted",
                 started_at,
@@ -147,6 +157,9 @@ class ScenarioRunner:
                 alert=alert,
                 payload=payload,
             )
+            if during is not None:
+                during(result)
+            return result
         except Exception as exc:  # recorded in the result, cleanup still runs
             return self._result(scenario, "error", started_at, injected_at, error=repr(exc))
         finally:

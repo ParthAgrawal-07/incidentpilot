@@ -1,9 +1,53 @@
 # Benchmark: fault catalog with ground truth
 
 `faults.yaml` lists 10 ways to break the demo, the alert each one must fire, and the true root
-cause. IncidentPilot's diagnoses are scored against it (FR-8). Design notes:
-[ADR-0006](../docs/adr/0006-benchmark-fault-catalog.md) and the
+cause. `scenarios.yaml` grows them into 54 labelled scenarios, and `make bench` scores
+IncidentPilot against a single-agent baseline on all of them (FR-8). Design notes:
+[ADR-0006](../docs/adr/0006-benchmark-fault-catalog.md),
+[ADR-0021](../docs/adr/0021-benchmark-design-and-limits.md) and the
 [sequence diagram](../docs/architecture/sequence-benchmark-run.md).
+
+## Score the systems (`make bench`)
+
+```bash
+make up                                        # stack; start the API with INCIDENTPILOT_LLM_TEMPERATURE=0
+make api                                       # in another terminal, with GROQ_API_KEY set
+make bench                                     # 54 scenarios x 2 systems x 3 repeats
+make bench ARGS="--limit 15 --repeats 1"       # a quick subset
+make bench ARGS="--only payments-error-rate --systems single-agent"
+```
+
+For each scenario the runner injects the fault once, waits for the alert, then asks each
+system to diagnose it three times while the fault is still active, and cleans up. Results:
+
+- `results/<date>.jsonl`: every diagnosis as it finishes. Run the same command again to resume;
+  finished scenarios are not injected again.
+- `results/<date>.json`: settings, every score and the summary per system.
+- `results/<date>.md`: the table below, filled in.
+
+| Metric | multi-agent | single-agent |
+| --- | --- | --- |
+| Top-1 root-cause accuracy (%) | mean ± sd | mean ± sd |
+| Top-3 root-cause accuracy (%) | | |
+| Evidence precision (%) | | |
+| Median and p95 time to diagnosis (s) | | |
+| Tokens and cost per incident | | |
+
+A diagnosis is right when the candidate's service (or one the ground truth accepts) and its
+category both match. Evidence precision is the share of cited evidence ids that exist and that
+the critic kept (for the baseline: that a tool returned). `--parallel N` runs N diagnoses at
+once during a scenario; scenarios always run one by one. The results folder is git-ignored;
+commit a run you want to keep with `git add -f`.
+
+## The 54 scenarios (`scenarios.yaml`)
+
+`make bench-generate` rewrites `scenarios.yaml` from `faults.yaml` and the templates in
+`generate.py`: seven fault families (error rate, latency, slow query, memory leak, dependency
+timeout, bad config, service down) across services and intensities, each with a seeded warm-up
+of 20, 45 or 90 s. About a third also run a mild *noise* fault (80 ms latency or 1% errors) on an
+unrelated service, under every alert threshold, so the labelled root cause stays the only one.
+Ids say what each one is, for example `latency-payments-1500ms-w45-noisy`. Edit the templates,
+never the YAML; `make check` fails if the file and the generator disagree.
 
 ## Run it
 

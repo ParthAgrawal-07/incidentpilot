@@ -12,7 +12,7 @@ from incidentpilot.domain.budget import Budget, Usage
 from incidentpilot.domain.findings import Finding
 from incidentpilot.domain.fix import FIX_ACTION, Approval, FixProposal, SandboxResult
 from incidentpilot.domain.models import Alert
-from incidentpilot.domain.review import RootCauseReport
+from incidentpilot.domain.review import EvidenceQuality, RootCauseReport
 from incidentpilot.domain.run import Run, RunStatus, StepStatus
 
 
@@ -152,6 +152,10 @@ class Report(BaseModel):
     steps: list[StepSummary]
     usage: Usage
     prompts: list[str] = Field(description="Every prompt version the run used.")
+    evidence_quality: EvidenceQuality = Field(
+        default_factory=EvidenceQuality,
+        description="Cited evidence ids, and how many exist and back a claim the critic kept.",
+    )
 
 
 class AlertmanagerAlert(BaseModel):

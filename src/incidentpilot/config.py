@@ -57,6 +57,12 @@ class Settings(BaseSettings):
     llm_tokens_per_minute: int | None = Field(
         default=None, gt=0, description="Override every model's token-per-minute limit."
     )
+    llm_temperature: float | None = Field(
+        default=None,
+        ge=0,
+        le=2,
+        description="Force this temperature on every LLM call (the benchmark runs at 0).",
+    )
     webhook_secret: SecretStr | None = Field(
         default=None,
         description="Shared secret of the Alertmanager webhook (INCIDENTPILOT_WEBHOOK_SECRET)."

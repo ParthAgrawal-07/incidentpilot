@@ -119,3 +119,43 @@ classDiagram
     Stack <|.. ComposeStack
     LoadGenerator <|.. LoadgenProcess
 ```
+
+## Scoring the systems on a scenario (IP-19)
+
+`python -m benchmark.bench` (`make bench`) uses the same runner and passes it a `during`
+callback. While the fault is still active, each system diagnoses the alert `--repeats` times;
+every diagnosis is appended to the journal so a stopped run resumes. ADR-0021 explains why.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Bench
+    participant R as ScenarioRunner
+    participant J as Journal (results/<name>.jsonl)
+    participant M as ApiDiagnoser (multi-agent)
+    participant API as IncidentPilot API
+    participant SA as BaselineDiagnoser (single-agent)
+    participant LLM as Groq (temperature 0)
+
+    B->>J: which diagnoses are missing for this scenario?
+    B->>R: run(scenario, during)
+    R->>R: inject, wait for the alert (as above)
+    R->>B: during(alerted result)
+    loop each system, each repeat still missing
+        alt multi-agent
+            B->>M: diagnose(result, repeat)
+            M->>API: POST /v1/runs (alert, new Idempotency-Key)
+            loop until complete or waiting for approval
+                M->>API: GET /v1/runs/{id}/report
+            end
+            API-->>M: findings, evidence_quality, usage
+        else single-agent
+            B->>SA: diagnose(result, repeat)
+            SA->>LLM: one prompt, every tool, up to 6 turns
+            SA-->>B: grounded hypotheses, cited ids, tokens, cost
+        end
+        B->>J: append Diagnosis
+    end
+    R->>R: clean up
+    B->>B: score every diagnosis, write results/<name>.json and .md
+```
