@@ -1,0 +1,56 @@
+# One-VM deployment (UML deployment diagram)
+
+What `make deploy-up` starts on one Linux VM ([ADR-0020](../adr/0020-one-vm-docker-compose-deploy.md),
+[docs/deploy.md](../deploy.md)): everything in the [demo deployment](deployment-demo.md) plus
+IncidentPilot itself. Every port is published on 127.0.0.1 only.
+
+```mermaid
+flowchart LR
+    you([You, over an SSH tunnel])
+    groq[[Groq LLM API]]
+
+    subgraph vm[Linux VM: compose.yaml + compose.deploy.yaml]
+        subgraph demo[Demo services]
+            gw[gateway :8080]
+            svc[orders, payments, inventory]
+        end
+        subgraph obs[Observability]
+            prom[(Prometheus :9090)]
+            am[Alertmanager :9093]
+            loki[(Loki :3100)]
+            alloy[Alloy log shipper]
+            graf[Grafana :3000]
+        end
+        subgraph ip[IncidentPilot: one image]
+            api[api :8800<br/>migrations at start]
+            worker[worker<br/>MCP tool servers as child processes]
+        end
+        pg[(Postgres + pgvector<br/>runs, documents)]
+        redis[(Redis<br/>run queue)]
+        repo[[this checkout at /repo]]
+        sock[[docker.sock<br/>only with compose.fixes.yaml]]
+    end
+
+    you --> graf
+    you --> api
+    gw --> svc
+    prom -- "scrape" --> demo
+    alloy -- "push logs" --> loki
+    prom -- "firing alerts" --> am
+    am -- "webhook, bearer secret" --> api
+    api -- "plan, queue" --> redis
+    api --> pg
+    worker -- "claim runs" --> redis
+    worker -- "checkpoints, incident memory" --> pg
+    worker -- "PromQL, LogQL, alerts" --> obs
+    worker -- "git log, diffs, runbooks" --> repo
+    worker -. "fix sandbox" .-> sock
+    api -- "LLM calls" --> groq
+    worker -- "LLM calls" --> groq
+```
+
+The API and the worker run the same image (`Dockerfile`) with different commands, as a
+non-root user. The worker waits for the API to be healthy, so migrations run once before it
+starts. `alert-sink` is left out (profile `alert-sink`): Alertmanager sends to the API instead.
+A unit test checks the ports, the wiring and that the memory limits fit a 4 GB VM with 2 GB of
+swap.

@@ -25,6 +25,7 @@ to later stories.
 | [Diagnose an alert](sequence-diagnose-alert.md) | sequence | alert in to report out |
 | [Run a benchmark scenario](sequence-benchmark-run.md) | sequence, class | fault catalog, runner and its ports (IP-5) |
 | [Demo deployment](deployment-demo.md) | deployment | demo services (IP-3) and observability stack (IP-4) |
+| [One-VM deployment](deployment-vm.md) | deployment | the whole system on one VM with Docker Compose (ADR-0020) |
 
 ## 1. System context
 

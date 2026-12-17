@@ -1,0 +1,191 @@
+"""Structural checks of the one-VM deploy (ADR-0020); CI's deploy job starts it for real."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from incidentpilot.api.app import create_app
+from incidentpilot.config import Settings
+from incidentpilot.mcp_servers.observability.settings import ObservabilitySettings
+from incidentpilot.mcp_servers.repo_runbook.settings import RepoSettings
+
+ROOT = Path(__file__).parents[2]
+BASE = (ROOT / "demo/docker-compose.yml", ROOT / "observability/docker-compose.yml")
+DEPLOY = ROOT / "compose.deploy.yaml"
+FIXES = ROOT / "compose.fixes.yaml"
+APP_SERVICES = ("api", "worker")
+REQUIRED_SECRETS = ("POSTGRES_PASSWORD", "INCIDENTPILOT_WEBHOOK_SECRET", "GRAFANA_ADMIN_PASSWORD")
+# docs/deploy.md: an EC2 t4g.medium (4 GB) with 2 GB of swap. Limits are ceilings, so they may
+# use swap; the idle deploy uses under 1 GB.
+VM_MEMORY_MIB = 4 * 1024
+SWAP_MIB = 2 * 1024
+OS_HEADROOM_MIB = 512
+
+
+class _ComposeLoader(yaml.SafeLoader):
+    """Reads Compose's merge tags (!override, !reset) as plain values."""
+
+
+def _plain(loader: yaml.SafeLoader, node: yaml.Node) -> Any:
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node)
+    if isinstance(node, yaml.MappingNode):
+        return loader.construct_mapping(node)
+    return loader.construct_scalar(node)  # type: ignore[arg-type]
+
+
+_ComposeLoader.add_constructor("!override", _plain)
+_ComposeLoader.add_constructor("!reset", _plain)
+
+
+def _services(path: Path) -> dict[str, dict[str, Any]]:
+    data = yaml.load(path.read_text(), Loader=_ComposeLoader)  # noqa: S506 - SafeLoader subclass
+    services = data["services"]
+    assert isinstance(services, dict)
+    return services
+
+
+def _mib(limit: str) -> int:
+    assert limit.endswith("m"), f"mem_limit {limit!r} must be in MiB"
+    return int(limit.removesuffix("m"))
+
+
+def _host(url: str) -> str:
+    match = re.match(r"^[a-z+]+://(?:[^@/]*@)?([^:/]+)", url)
+    assert match, url
+    return match.group(1)
+
+
+@pytest.fixture(scope="module")
+def deploy() -> dict[str, dict[str, Any]]:
+    return _services(DEPLOY)
+
+
+@pytest.fixture(scope="module")
+def fixes() -> dict[str, dict[str, Any]]:
+    return _services(FIXES)
+
+
+def test_every_published_port_stays_on_localhost(deploy: dict[str, dict[str, Any]]) -> None:
+    for path in BASE:
+        for name, service in _services(path).items():
+            if "ports" not in service or deploy.get(name, {}).get("profiles"):
+                continue
+            assert "ports" in deploy.get(name, {}), f"{name} keeps its 0.0.0.0 port"
+    for name, service in deploy.items():
+        for port in service.get("ports", []):
+            assert str(port).startswith("127.0.0.1:"), f"{name} publishes {port}"
+
+
+def test_data_stores_are_not_published(deploy: dict[str, dict[str, Any]]) -> None:
+    assert "ports" not in deploy["postgres"]
+    assert "ports" not in deploy["redis"]
+
+
+def test_alert_sink_is_left_out_by_default(deploy: dict[str, dict[str, Any]]) -> None:
+    assert deploy["alert-sink"]["profiles"] == ["alert-sink"]
+
+
+def test_alertmanager_sends_to_the_api_webhook(deploy: dict[str, dict[str, Any]]) -> None:
+    env = deploy["alertmanager"]["environment"]
+    url = env["ALERT_WEBHOOK_URL"]
+    assert _host(url) == "api"
+    port = deploy["api"]["command"][deploy["api"]["command"].index("--port") + 1]
+    assert url.startswith(f"http://api:{port}/")
+    paths = {getattr(route, "path", "") for route in create_app().routes}
+    assert url.removeprefix(f"http://api:{port}") in paths
+    assert env["ALERT_WEBHOOK_TOKEN"].startswith("${INCIDENTPILOT_WEBHOOK_SECRET:?")
+
+
+def test_api_listens_where_it_is_published(deploy: dict[str, dict[str, Any]]) -> None:
+    command = deploy["api"]["command"]
+    assert command[command.index("--host") + 1] == "0.0.0.0"  # noqa: S104 - inside the container
+    port = command[command.index("--port") + 1]
+    assert deploy["api"]["ports"] == [f"127.0.0.1:{port}:{port}"]
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    assert f"EXPOSE {port}" in dockerfile
+    assert f"127.0.0.1:{port}/healthz" in dockerfile
+
+
+def test_app_uses_the_deploy_postgres_and_redis(deploy: dict[str, dict[str, Any]]) -> None:
+    for name in APP_SERVICES:
+        env = deploy[name]["environment"]
+        assert _host(env["INCIDENTPILOT_DATABASE_URL"]) == "postgres"
+        assert _host(env["INCIDENTPILOT_REDIS_URL"]) == "redis"
+        # No password in the URL: secret scanners flag one, and asyncpg reads PGPASSWORD.
+        assert ":" not in env["INCIDENTPILOT_DATABASE_URL"].split("//", 1)[1].split("@", 1)[0]
+        assert env["PGPASSWORD"] == "${POSTGRES_PASSWORD:?}"
+    assert deploy["postgres"]["image"].startswith("pgvector/pgvector:")
+    assert "noeviction" in deploy["redis"]["command"]
+
+
+def test_app_settings_names_are_real(deploy: dict[str, dict[str, Any]]) -> None:
+    known = {f"INCIDENTPILOT_{field.upper()}" for field in Settings.model_fields}
+    known |= {f"INCIDENTPILOT_OBS_{f.upper()}" for f in ObservabilitySettings.model_fields}
+    known |= {f"INCIDENTPILOT_REPO_{f.upper()}" for f in RepoSettings.model_fields}
+    for name in APP_SERVICES:
+        for key in deploy[name]["environment"]:
+            if key.startswith("INCIDENTPILOT_"):
+                assert key in known, f"{name}: {key} is not a setting"
+
+
+def test_app_reads_the_checkout_without_docker(deploy: dict[str, dict[str, Any]]) -> None:
+    for name in APP_SERVICES:
+        service = deploy[name]
+        assert service["volumes"] == [".:/repo:ro"]
+        assert service["environment"]["INCIDENTPILOT_REPO_ROOT"] == "/repo"
+        assert "group_add" not in service
+        assert "INCIDENTPILOT_FIX_ENABLED" not in service["environment"]
+
+
+def test_fixes_overlay_gives_docker_only_to_the_worker(fixes: dict[str, dict[str, Any]]) -> None:
+    assert set(fixes) == set(APP_SERVICES)
+    for name in APP_SERVICES:
+        assert fixes[name]["environment"]["INCIDENTPILOT_FIX_ENABLED"] == "true"
+    socket = "/var/run/docker.sock:/var/run/docker.sock"
+    assert socket in fixes["worker"]["volumes"]
+    assert ".:/repo:ro" in fixes["worker"]["volumes"]
+    assert fixes["worker"]["group_add"][0].startswith("${DOCKER_GID:?")
+    assert socket not in fixes["api"]["volumes"]
+    assert fixes["api"]["volumes"] == [".:/repo"]
+    assert fixes["api"]["user"].startswith("${HOST_UID:?")
+
+
+def test_secrets_are_required_and_documented(deploy: dict[str, dict[str, Any]]) -> None:
+    text = DEPLOY.read_text()
+    example = (ROOT / ".env.example").read_text()
+    for secret in REQUIRED_SECRETS:
+        assert f"${{{secret}:?" in text, f"{secret} should be required"
+        assert re.search(rf"^{secret}=$", example, re.MULTILINE), f"{secret} not in .env.example"
+    assert "change-me" not in text
+    assert "admin}" not in text
+
+
+def test_memory_limits_fit_a_4_gb_vm_with_swap(deploy: dict[str, dict[str, Any]]) -> None:
+    total = 0
+    for path in BASE:
+        for name, service in _services(path).items():
+            if not deploy.get(name, {}).get("profiles"):
+                total += _mib(str(service["mem_limit"]))
+    for name, service in deploy.items():
+        if "mem_limit" in service:
+            total += _mib(str(service["mem_limit"]))
+        else:
+            assert "image" not in service, f"{name} needs mem_limit"
+            assert "build" not in service, f"{name} needs mem_limit"
+    budget = VM_MEMORY_MIB + SWAP_MIB - OS_HEADROOM_MIB
+    assert total <= budget, f"memory limits add up to {total} MiB"
+
+
+def test_image_runs_as_a_user_and_ships_its_data() -> None:
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    assert re.search(r"^USER (?!root)\S+", dockerfile, re.MULTILINE)
+    assert "uv sync --locked" in dockerfile
+    for directory in ("config", "runbooks"):
+        assert f"COPY {directory} ./{directory}" in dockerfile
+    assert ".env" in (ROOT / ".dockerignore").read_text().split()

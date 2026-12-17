@@ -159,6 +159,9 @@ source_paths = ["src/incidentpilot/domain/", "src/incidentpilot/orchestrator/"]
 also_copy = [
     "src/incidentpilot/", "tests/", "docs/", "demo/", "tools/", "benchmark/", "runbooks/",
     "observability/", "config/",
+    # Read by tests/unit/test_deploy_config.py.
+    "compose.yaml", "compose.deploy.yaml", "compose.fixes.yaml", "Dockerfile", ".dockerignore",
+    ".env.example",
 ]
 pytest_add_cli_args = ["-p", "no:cacheprovider", "-o", "addopts=", "-o", "timeout=60"]
 pytest_add_cli_args_test_selection = [

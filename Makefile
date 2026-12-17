@@ -6,8 +6,12 @@ SRC := src tests demo tools benchmark
 	test-unit test-blackbox test-whitebox test-property coverage test-system gui-install \
 	test-gui test-load test-stress test-mutation test-stack test-live \
 	up down demo-up demo-down demo-load demo-smoke dashboards obs-check obs-smoke \
-	bench-list bench-one bench-all clean api worker e2e eval-retrieval index
+	bench-list bench-one bench-all clean api worker e2e eval-retrieval index \
+	deploy-up deploy-down deploy-logs deploy-index deploy-smoke
 COMPOSE := docker compose -f demo/docker-compose.yml
+# One-VM deploy (docs/deploy.md). FIXES=1 adds fix proposals and gives the worker Docker.
+DEPLOY := HOST_UID=$$(id -u) HOST_GID=$$(id -g) DOCKER_GID=$$(stat -c %g /var/run/docker.sock 2>/dev/null) \
+	docker compose -f compose.yaml -f compose.deploy.yaml $(if $(FIXES),-f compose.fixes.yaml)
 PROMTOOL := docker run --rm -v $(CURDIR)/observability/prometheus:/etc/prometheus:ro -w /etc/prometheus \
 	--entrypoint promtool prom/prometheus:v3.1.0
 AMTOOL := docker run --rm -v $(CURDIR)/observability/alertmanager:/a \
@@ -111,6 +115,21 @@ up: ## Start everything: demo services, observability, alert sink (Grafana on :3
 
 down: ## Stop everything started by `make up`
 	docker compose down
+
+deploy-up: ## One-VM deploy: the stack plus API, worker, Postgres, Redis on 127.0.0.1 (FIXES=1)
+	$(DEPLOY) up --build --detach --wait
+
+deploy-down: ## Stop the one-VM deploy (data volumes are kept)
+	$(DEPLOY) down
+
+deploy-logs: ## Follow the API and worker logs of the one-VM deploy
+	$(DEPLOY) logs --follow --tail=100 api worker
+
+deploy-index: ## Index runbooks and resolved incidents in the one-VM deploy's Postgres
+	$(DEPLOY) exec worker python -m incidentpilot index
+
+deploy-smoke: ## Check the running one-VM deploy: API, worker, git checkout, webhook, index
+	./scripts/deploy_smoke.sh
 
 dashboards: ## Regenerate Grafana dashboards from tools/gen_dashboards.py
 	uv run python tools/gen_dashboards.py
