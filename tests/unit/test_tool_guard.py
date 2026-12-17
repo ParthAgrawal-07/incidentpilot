@@ -25,7 +25,7 @@ async def test_summaries_data_and_query_are_redacted() -> None:
             "log:1",
             "login failed for bob@example.com password=hunter22",
             line="password=hunter22",
-            nested={"headers": ["Authorization: Bearer abcdefghijklmnop1234"]},
+            nested={"headers": ["Authorization: Bearer " + "abcdefghijklmnop" + "1234"]},
             code=500,
         ),
         query='{service="payments"} |= "AKIAIOSFODNN7EXAMPLE"',

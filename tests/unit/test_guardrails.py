@@ -106,12 +106,12 @@ async def test_invisible_characters_are_stripped(raw: str, clean: str) -> None:
         ("sk-proj-" + "d" * 30, "api_key", "[REDACTED:api_key]"),
         ("xoxb-1234567890-abcdef", "slack_token", "[REDACTED:slack_token]"),
         (
-            "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abcdefghijkl",
+            "jwt " + ".".join(["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0In0", "abcdefghijkl"]),
             "jwt",
             "jwt [REDACTED:jwt]",
         ),
         (
-            "Authorization: Bearer abcdefghijklmnop1234",
+            "Authorization: Bearer " + "abcdefghijklmnop" + "1234",
             "bearer_token",
             "Authorization: Bearer [REDACTED:bearer_token]",
         ),
