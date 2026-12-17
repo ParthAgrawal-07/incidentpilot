@@ -23,6 +23,7 @@ ALLOWED = {
     "heapq",
     "itertools",
     "math",
+    "re",
     "typing",
     "uuid",
     "pydantic",

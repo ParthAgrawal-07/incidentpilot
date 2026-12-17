@@ -1,11 +1,33 @@
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
 import pytest
 from pydantic import SecretStr
 
+from incidentpilot.adapters.change_request import GitHubChangeRequest, LocalGitChangeRequest
+from incidentpilot.adapters.clock import FixedClock
+from incidentpilot.adapters.codebase import RepoCodebase
+from incidentpilot.adapters.fake_llm import FakeLLM
 from incidentpilot.adapters.groq import GroqLLMClient
 from incidentpilot.adapters.groq.catalog import GPT_OSS_120B
+from incidentpilot.adapters.memory import InMemoryEventSink
 from incidentpilot.adapters.rate_limit import RateLimits
-from incidentpilot.bootstrap import build_container, llm_client, worker_runtime
+from incidentpilot.adapters.sandbox import DockerSandbox
+from incidentpilot.agents.fix import FixAgent
+from incidentpilot.bootstrap import (
+    api_runtime,
+    build_container,
+    change_requests,
+    investigator_handlers,
+    llm_client,
+    worker_runtime,
+)
 from incidentpilot.config import Environment, Settings
+from incidentpilot.domain.fix import FIX_ACTION
+from tests.support.tools import FakeTools
+
+NOW = datetime(2026, 12, 16, tzinfo=UTC)
 
 
 def test_container_wires_incident_service() -> None:
@@ -70,3 +92,60 @@ def test_llm_settings_defaults() -> None:
     assert settings.llm_timeout_s == 60.0
     assert settings.llm_requests_per_minute is None
     assert settings.llm_tokens_per_minute is None
+
+
+# ---- fixes (IP-16) -------------------------------------------------------------------------------
+
+
+def fix_settings(**values: object) -> Settings:
+    return Settings(_env_file=None, fix_enabled=True, repo_root=Path("/srv/repo"), **values)  # type: ignore[arg-type]
+
+
+def test_fixes_are_off_by_default_and_with_them_off_there_is_no_fix_agent() -> None:
+    assert Settings(_env_file=None).fix_enabled is False
+    handlers = investigator_handlers(FakeTools(), FakeLLM(), InMemoryEventSink(), FixedClock(NOW))
+    assert FIX_ACTION not in handlers
+    assert handlers["critic"].propose_fix is False  # type: ignore[attr-defined]
+
+
+def test_with_fixes_on_the_critic_proposes_and_the_fix_agent_uses_the_configured_sandbox() -> None:
+    settings = fix_settings(sandbox_image="box:2", docker_socket="/run/d.sock")
+    handlers = investigator_handlers(
+        FakeTools(), FakeLLM(), InMemoryEventSink(), FixedClock(NOW), settings
+    )
+    fix = handlers[FIX_ACTION]
+    assert isinstance(fix, FixAgent)
+    assert handlers["critic"].propose_fix is True  # type: ignore[attr-defined]
+    assert isinstance(fix.sandbox, DockerSandbox)
+    assert fix.sandbox.image == "box:2"
+    assert isinstance(fix.codebase, RepoCodebase)
+    assert fix.codebase.root == Path("/srv/repo")
+
+
+async def test_approved_fixes_go_to_github_only_with_a_token_and_a_repo() -> None:
+    async with httpx.AsyncClient() as http:
+        assert isinstance(change_requests(fix_settings(), http), LocalGitChangeRequest)
+        only_token = fix_settings(github_token=SecretStr("t"))
+        assert isinstance(change_requests(only_token, http), LocalGitChangeRequest)
+        both = fix_settings(
+            github_token=SecretStr("t"), github_repo="o/demo", fix_base_branch="dev"
+        )
+        made = change_requests(both, http)
+        assert isinstance(made, GitHubChangeRequest)
+        assert made.repo == "o/demo"
+        assert made.base == "dev"
+
+
+def test_tokens_never_appear_in_repr() -> None:
+    settings = fix_settings(
+        approval_token=SecretStr("appr-secret"), github_token=SecretStr("gh-secret")
+    )
+    assert "appr-secret" not in repr(settings)
+    assert "gh-secret" not in repr(settings)
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_the_api_runtime_reviews_fixes_only_when_they_are_on(enabled: bool) -> None:
+    settings = Settings(_env_file=None, fix_enabled=enabled)
+    async with api_runtime(settings, llm=FakeLLM(), tools=FakeTools()) as service:
+        assert (service.fixes is not None) is enabled

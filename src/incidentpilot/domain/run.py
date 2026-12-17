@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from incidentpilot.domain.budget import Budget, Usage
 from incidentpilot.domain.findings import Evidence, Finding
+from incidentpilot.domain.fix import Approval
 from incidentpilot.domain.graph import Step, TaskGraph
 
 
@@ -35,9 +36,7 @@ _RUN_TRANSITIONS: dict[RunStatus, frozenset[RunStatus]] = {
     RunStatus.RUNNING: frozenset(
         {RunStatus.WAITING_APPROVAL, RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.PARTIAL}
     ),
-    RunStatus.WAITING_APPROVAL: frozenset(
-        {RunStatus.RUNNING, RunStatus.SUCCEEDED, RunStatus.FAILED}
-    ),
+    RunStatus.WAITING_APPROVAL: frozenset({RunStatus.SUCCEEDED, RunStatus.PARTIAL}),
     RunStatus.SUCCEEDED: frozenset(),
     RunStatus.FAILED: frozenset(),
     RunStatus.PARTIAL: frozenset(),
@@ -74,6 +73,8 @@ class StepState(BaseModel):
     findings: tuple[Finding, ...] = ()
     evidence: tuple[Evidence, ...] = ()
     """Every cited observation the step's tools returned: its part of the run's evidence store."""
+    needs_approval: bool = False
+    """The step proposed something (a tested fix) that a person must approve or reject."""
 
 
 class StepResult(BaseModel):
@@ -88,6 +89,8 @@ class StepResult(BaseModel):
     """Every cited observation the step's tools returned (``Evidence.id`` set)."""
     new_steps: tuple[Step, ...] = ()
     """Steps to add to the run's graph now, e.g. the critic's follow-up investigations."""
+    needs_approval: bool = False
+    """The run should wait for a person's decision once its steps are done (a tested fix)."""
 
 
 class Run(BaseModel):
@@ -106,6 +109,8 @@ class Run(BaseModel):
     created_at: datetime
     prompts: tuple[str, ...] = ()
     """Prompt versions the run used, e.g. ``planner/v1``, so results can be compared."""
+    approval: Approval | None = None
+    """A person's decision on the run's proposed fix, once made."""
 
     @model_validator(mode="after")
     def _one_state_per_step(self) -> Self:
@@ -216,6 +221,32 @@ class Run(BaseModel):
     def findings(self) -> tuple[Finding, ...]:
         """All findings of all steps, in topological step order."""
         return tuple(f for step_id in self._order for f in self.steps[step_id].findings)
+
+    def approval_step(self) -> str | None:
+        """The succeeded step whose proposal waits for a person, if any (the last one)."""
+        waiting = [
+            step_id
+            for step_id in self._order
+            if self.steps[step_id].status is StepStatus.SUCCEEDED
+            and self.steps[step_id].needs_approval
+        ]
+        return waiting[-1] if waiting else None
+
+    def decide(self, approval: Approval) -> Run:
+        """Record a person's decision on the waiting fix and end the run.
+
+        The run ends as its steps call for (``outcome``); a rejected fix does not undo the
+        diagnosis. Raises InvalidRunTransitionError unless the run is waiting for approval.
+        """
+        if self.status is not RunStatus.WAITING_APPROVAL:
+            msg = f"run {self.id} is {self.status}, not waiting for approval"
+            raise InvalidRunTransitionError(msg)
+        if approval.step_id != self.approval_step():
+            msg = f"run {self.id} is not waiting for a decision on step {approval.step_id!r}"
+            raise InvalidRunTransitionError(msg)
+        status = self.outcome()
+        reason = self.reason if status is not RunStatus.SUCCEEDED else None
+        return self.move_to(status, reason).model_copy(update={"approval": approval})
 
     def outcome(self) -> RunStatus:
         """The terminal status the step results call for.

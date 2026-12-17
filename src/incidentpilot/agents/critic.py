@@ -25,6 +25,8 @@ from pydantic import JsonValue, ValidationError
 from incidentpilot.agents.base import AgentDeps
 from incidentpilot.domain.events import ClaimRejected
 from incidentpilot.domain.findings import Evidence, Finding
+from incidentpilot.domain.fix import FIX_ACTION, fix_step_id, is_fixable
+from incidentpilot.domain.graph import Step
 from incidentpilot.domain.llm import LLMRequest, LLMTask, Message
 from incidentpilot.domain.review import (
     CRITIC_ACTION,
@@ -32,6 +34,7 @@ from incidentpilot.domain.review import (
     Critique,
     RejectedClaim,
     Review,
+    RootCauseReport,
     apply_verdict,
     build_report,
     check_citations,
@@ -52,12 +55,16 @@ class CriticAgent:
 
     action: ClassVar[str] = CRITIC_ACTION
 
-    def __init__(self, deps: AgentDeps, *, max_evidence_per_claim: int = 8) -> None:
+    def __init__(
+        self, deps: AgentDeps, *, max_evidence_per_claim: int = 8, propose_fix: bool = False
+    ) -> None:
         if max_evidence_per_claim < 1:
             msg = "max_evidence_per_claim must be at least 1"
             raise ValueError(msg)
         self.deps = deps
         self.max_evidence_per_claim = max_evidence_per_claim
+        self.propose_fix = propose_fix
+        """Add a fix step (IP-16) after the final round when the root cause is a code change."""
 
     async def __call__(self, ctx: StepContext) -> StepResult:
         store = dict(ctx.upstream_evidence)
@@ -88,7 +95,9 @@ class CriticAgent:
             "follow_ups": [s.id for s in new_steps if s.action != CRITIC_ACTION],
         }
         if not pending:
-            output["report"] = build_report(verified, rejected).to_json()
+            report = build_report(verified, rejected)
+            output["report"] = report.to_json()
+            new_steps += self._fix_step(ctx, report)
         return StepResult(output=output, evidence=tuple(store.values()), new_steps=new_steps)
 
     async def _recheck(self, ctx: StepContext, store: dict[str, Evidence]) -> StepResult:
@@ -132,8 +141,21 @@ class CriticAgent:
                 "prompt": self._prompt_ref(),
                 "review": final.model_dump(mode="json"),
                 "report": report.to_json(),
-            }
+            },
+            new_steps=self._fix_step(ctx, report),
         )
+
+    def _fix_step(self, ctx: StepContext, report: RootCauseReport) -> tuple[Step, ...]:
+        """The fix step, when fixes are on and the verified root cause is a code change."""
+        if not self.propose_fix or report.service is None or not is_fixable(report.category):
+            return ()
+        step = Step(
+            id=fix_step_id(ctx.step.id),
+            action=FIX_ACTION,
+            depends_on=frozenset({ctx.step.id}),
+            inputs={"report_of": ctx.step.id},
+        )
+        return (step,)
 
     async def _check(
         self, ctx: StepContext, findings: Sequence[Finding], store: Mapping[str, Evidence]

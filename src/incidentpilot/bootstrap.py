@@ -12,7 +12,9 @@ from fastapi import FastAPI
 from redis.asyncio import Redis
 
 from incidentpilot.adapters.catalog import load_service_catalog
+from incidentpilot.adapters.change_request import GitHubChangeRequest, LocalGitChangeRequest
 from incidentpilot.adapters.clock import SystemClock
+from incidentpilot.adapters.codebase import RepoCodebase
 from incidentpilot.adapters.events import LoggingEventSink
 from incidentpilot.adapters.groq import DEFAULT_CATALOG, GroqLLMClient
 from incidentpilot.adapters.mcp import McpToolPort, stdio_server
@@ -25,13 +27,17 @@ from incidentpilot.adapters.memory import (
 from incidentpilot.adapters.postgres import PostgresStateStore, create_engine, migrate
 from incidentpilot.adapters.redis_idempotency import RedisIdempotencyStore
 from incidentpilot.adapters.redis_queue import RedisRunQueue
+from incidentpilot.adapters.sandbox import DockerSandbox
 from incidentpilot.agents.base import AgentDeps
+from incidentpilot.agents.fix import FixAgent
 from incidentpilot.agents.planner import Planner
 from incidentpilot.agents.prompts import PromptRegistry
 from incidentpilot.agents.registry import agent_registry
 from incidentpilot.api import RunService, create_app
+from incidentpilot.api.approvals import FixReview
 from incidentpilot.config import Settings
 from incidentpilot.domain.budget import Budget
+from incidentpilot.domain.ports.change_request import ChangeRequestPort
 from incidentpilot.domain.ports.clock import Clock
 from incidentpilot.domain.ports.event_sink import EventSink
 from incidentpilot.domain.ports.idempotency import IdempotencyStore
@@ -118,7 +124,10 @@ async def llm_client(settings: Settings | None = None) -> AsyncIterator[LLMClien
 
 
 def default_budget(settings: Settings) -> Budget:
-    """The budget of a run that asks for none."""
+    """The budget of a run that asks for none.
+
+    Beyond the plan's steps: the critic, its three follow-ups and its recheck, and a fix.
+    """
     return Budget(
         max_tokens=settings.run_max_tokens,
         max_cost_usd=settings.run_max_cost_usd,
@@ -128,11 +137,30 @@ def default_budget(settings: Settings) -> Budget:
 
 
 def investigator_handlers(
-    tools: ToolPort, llm: LLMClient, events: EventSink, clock: Clock
+    tools: ToolPort,
+    llm: LLMClient,
+    events: EventSink,
+    clock: Clock,
+    settings: Settings | None = None,
 ) -> Mapping[str, StepHandler]:
-    """The logs, metrics and code agents and the critic, by step action."""
+    """The logs, metrics and code agents, the critic and (when enabled) the fix agent."""
     deps = AgentDeps(tools=tools, llm=llm, prompts=PromptRegistry(), events=events, clock=clock)
-    return agent_registry(deps).handlers()
+    fix: FixAgent | None = None
+    if settings is not None and settings.fix_enabled:
+        sandbox = DockerSandbox(image=settings.sandbox_image, socket_path=settings.docker_socket)
+        fix = FixAgent(deps, RepoCodebase(settings.repo_root), sandbox)
+    return agent_registry(deps, fix).handlers()
+
+
+def change_requests(settings: Settings, http: httpx.AsyncClient) -> ChangeRequestPort:
+    """Where approved fixes go: a draft PR on GitHub when a token and repo are set, else a
+    local branch in the checkout."""
+    local = LocalGitChangeRequest(settings.repo_root, base=settings.fix_base_branch)
+    if settings.github_token is None or settings.github_repo is None:
+        return local
+    return GitHubChangeRequest(
+        local, http, settings.github_token, settings.github_repo, base=settings.fix_base_branch
+    )
 
 
 @asynccontextmanager
@@ -169,7 +197,7 @@ async def api_runtime(
             idempotency = InMemoryIdempotencyStore()
             port = tools if tools is not None else await stack.enter_async_context(tool_port())
             scheduler = DagScheduler(
-                investigator_handlers(port, model, events, clock),
+                investigator_handlers(port, model, events, clock, resolved),
                 store,
                 events,
                 clock,
@@ -188,6 +216,10 @@ async def api_runtime(
             await migrate(engine)
             store, queue = PostgresStateStore(engine), RedisRunQueue(redis)
             idempotency = RedisIdempotencyStore(redis)
+        fixes: FixReview | None = None
+        if resolved.fix_enabled:
+            http = await stack.enter_async_context(httpx.AsyncClient(timeout=30.0))
+            fixes = FixReview(RepoCodebase(resolved.repo_root), change_requests(resolved, http))
         yield RunService(
             Planner(model, PromptRegistry(), max_steps=resolved.plan_max_steps),
             load_service_catalog(resolved.catalog_path),
@@ -197,6 +229,7 @@ async def api_runtime(
             clock,
             default_budget=default_budget(resolved),
             key_ttl_s=resolved.idempotency_ttl_s,
+            fixes=fixes,
         )
 
 
@@ -225,7 +258,11 @@ def create_api(
             yield
             app.state.service = None
 
-    return create_app(webhook_secret=resolved.webhook_secret, lifespan=lifespan)
+    return create_app(
+        webhook_secret=resolved.webhook_secret,
+        approval_token=resolved.approval_token,
+        lifespan=lifespan,
+    )
 
 
 async def run_worker(settings: Settings | None = None) -> int:
@@ -238,7 +275,7 @@ async def run_worker(settings: Settings | None = None) -> int:
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
     async with llm_client(resolved) as llm, tool_port() as tools:
-        handlers = investigator_handlers(tools, llm, events, clock)
+        handlers = investigator_handlers(tools, llm, events, clock, resolved)
         async with worker_runtime(
             handlers, resolved, events=events, concurrency=resolved.worker_concurrency
         ) as worker:

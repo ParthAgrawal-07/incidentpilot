@@ -1,8 +1,9 @@
-"""Black-box: the run lifecycle, tested from the IP-6 acceptance criteria alone.
+"""Black-box: the run lifecycle, tested from the IP-6 and IP-16 acceptance criteria alone.
 
-The expected table is written from the story, not read from the code: a run goes PENDING to
-RUNNING; RUNNING may wait for approval or end SUCCEEDED, FAILED or PARTIAL; WAITING_APPROVAL
-goes back to RUNNING or ends SUCCEEDED or FAILED; the three end states are final.
+The expected table is written from the stories, not read from the code: a run goes PENDING to
+RUNNING; RUNNING may wait for approval or end SUCCEEDED, FAILED or PARTIAL. IP-16 tests the fix
+in the sandbox before the run waits, so a person's decision only ends the run: WAITING_APPROVAL
+ends SUCCEEDED or PARTIAL (a rejected fix never undoes the diagnosis); the end states are final.
 Technique: state-transition table (every pair of states is one test case).
 """
 
@@ -28,9 +29,8 @@ SPEC_ALLOWED = {
     (RUN, OK),
     (RUN, FAIL),
     (RUN, PART),
-    (WAIT, RUN),
     (WAIT, OK),
-    (WAIT, FAIL),
+    (WAIT, PART),
 }
 ALL_PAIRS = list(product(RunStatus, RunStatus))
 

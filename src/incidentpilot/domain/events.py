@@ -99,6 +99,13 @@ class ClaimRejected(_Event):
     reason: str
 
 
+class ApprovalRequested(_Event):
+    """A step proposed a tested fix; the run now waits for a person to approve or reject it."""
+
+    kind: Literal["approval_requested"] = "approval_requested"
+    step_id: str
+
+
 class RunFinished(_Event):
     kind: Literal["run_finished"] = "run_finished"
     status: RunStatus
@@ -117,6 +124,7 @@ RunEvent = Annotated[
     | ClaimDropped
     | StepsAdded
     | ClaimRejected
+    | ApprovalRequested
     | RunFinished,
     Field(discriminator="kind"),
 ]

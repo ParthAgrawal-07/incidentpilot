@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from incidentpilot.domain.budget import Budget, Usage
 from incidentpilot.domain.findings import Evidence, Finding
+from incidentpilot.domain.fix import Approval, Decision
 from incidentpilot.domain.graph import Step, TaskGraph
 from incidentpilot.domain.run import (
     InvalidRunTransitionError,
@@ -194,3 +195,41 @@ def test_the_evidence_store_keeps_the_first_observation_of_each_id(run: Run) -> 
         "plan", StepState(status=StepStatus.SUCCEEDED, attempts=1, evidence=(first, unnamed))
     ).with_step("logs", StepState(status=StepStatus.SUCCEEDED, attempts=1, evidence=(later,)))
     assert r.evidence_store() == {"log:1": first}
+
+
+def waiting(run: Run, *, metrics: StepStatus = StepStatus.SUCCEEDED) -> Run:
+    run = run.move_to(RunStatus.RUNNING)
+    run = run.with_step("plan", done(StepStatus.SUCCEEDED))
+    run = run.with_step("metrics", done(metrics))
+    fix = StepState(status=StepStatus.SUCCEEDED, attempts=1, needs_approval=True)
+    return run.with_step("logs", fix).move_to(RunStatus.WAITING_APPROVAL, "fix waits")
+
+
+def approval(step_id: str = "logs", decision: Decision = Decision.APPROVED) -> Approval:
+    return Approval(decision=decision, approver="parth", decided_at=NOW, step_id=step_id)
+
+
+def test_the_approval_step_is_the_last_succeeded_step_that_asked_for_one(run: Run) -> None:
+    assert run.approval_step() is None
+    assert waiting(run).approval_step() == "logs"
+    failed = StepState(status=StepStatus.FAILED, attempts=1, needs_approval=True)
+    assert run.with_step("logs", failed).approval_step() is None
+
+
+def test_deciding_ends_the_run_with_its_outcome(run: Run) -> None:
+    decided = waiting(run).decide(approval())
+    assert decided.status is RunStatus.SUCCEEDED
+    assert decided.reason is None
+    assert decided.approval == approval()
+    partial = waiting(run, metrics=StepStatus.FAILED).decide(approval(decision=Decision.REJECTED))
+    assert partial.status is RunStatus.PARTIAL
+    assert partial.reason == "fix waits"
+
+
+def test_only_a_waiting_run_can_be_decided_and_only_for_its_fix(run: Run) -> None:
+    with pytest.raises(InvalidRunTransitionError):
+        run.decide(approval())
+    with pytest.raises(InvalidRunTransitionError, match="metrics"):
+        waiting(run).decide(approval("metrics"))
+    with pytest.raises(InvalidRunTransitionError):
+        waiting(run).decide(approval()).decide(approval())

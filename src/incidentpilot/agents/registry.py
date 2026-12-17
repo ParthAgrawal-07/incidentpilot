@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from incidentpilot.agents.base import AgentDeps, InvestigatorAgent
 from incidentpilot.agents.code import CodeAgent
 from incidentpilot.agents.critic import CriticAgent
+from incidentpilot.agents.fix import FixAgent
 from incidentpilot.agents.logs import LogsAgent
 from incidentpilot.agents.metrics import MetricsAgent
 from incidentpilot.orchestrator.context import StepHandler
@@ -47,9 +48,12 @@ def investigator_registry(deps: AgentDeps) -> AgentRegistry:
     return registry
 
 
-def agent_registry(deps: AgentDeps) -> AgentRegistry:
-    """Every agent a planned run can use: the investigators and the critic."""
+def agent_registry(deps: AgentDeps, fix: FixAgent | None = None) -> AgentRegistry:
+    """Every agent a planned run can use: the investigators, the critic and, when ``fix`` is
+    given, the fix agent (the critic then adds a fix step for code-caused incidents)."""
     registry = investigator_registry(deps)
-    critic = CriticAgent(deps)
+    critic = CriticAgent(deps, propose_fix=fix is not None)
     registry.register(critic.action, critic)
+    if fix is not None:
+        registry.register(fix.action, fix)
     return registry

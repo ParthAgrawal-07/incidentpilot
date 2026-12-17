@@ -24,6 +24,7 @@ from collections.abc import Awaitable, Callable, Mapping
 
 from incidentpilot.domain.budget import BudgetExceededError, BudgetLimit, Usage
 from incidentpilot.domain.events import (
+    ApprovalRequested,
     RunEvent,
     RunFinished,
     RunStarted,
@@ -270,6 +271,7 @@ class _Execution:
             output=result.output,
             findings=result.findings,
             evidence=result.evidence,
+            needs_approval=result.needs_approval,
         )
         added: tuple[str, ...] = ()
         async with self.lock:
@@ -359,6 +361,9 @@ class _Execution:
                 await self.skip(step_id, f"{self.budget_stop} budget exhausted")
 
     async def finish(self) -> Run:
+        waiting = self.run.approval_step()
+        if waiting is not None and self.run.outcome() is not RunStatus.FAILED:
+            return await self.wait_for_approval(waiting)
         status = self.run.outcome()
         reason: str | None = None
         if status is not RunStatus.SUCCEEDED:
@@ -378,6 +383,18 @@ class _Execution:
                 reason=reason,
                 usage=self.run.usage,
             )
+        )
+        return self.run
+
+    async def wait_for_approval(self, step_id: str) -> Run:
+        """Park the run: a step proposed a tested fix, and only a person may decide on it."""
+        async with self.lock:
+            self.run = self.run.with_usage(self.tracker.usage()).move_to(
+                RunStatus.WAITING_APPROVAL, f"fix proposed by {step_id} waits for approval"
+            )
+            await self.s.store.save_run(self.run)
+        await self.emit(
+            ApprovalRequested(run_id=self.run.id, at=self.s.clock.now(), step_id=step_id)
         )
         return self.run
 

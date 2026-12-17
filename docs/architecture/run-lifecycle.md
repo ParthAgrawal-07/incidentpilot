@@ -8,13 +8,12 @@ they differ from `Run.can_move_to`.
 stateDiagram-v2
     [*] --> PENDING : run created
     PENDING --> RUNNING : scheduler picks it up
-    RUNNING --> WAITING_APPROVAL : fix proposed, human must decide
+    RUNNING --> WAITING_APPROVAL : tested fix proposed, human must decide
     RUNNING --> SUCCEEDED : every step succeeded
     RUNNING --> FAILED : no step succeeded
     RUNNING --> PARTIAL : some steps failed or budget ran out
-    WAITING_APPROVAL --> RUNNING : human approves, fix is tested
-    WAITING_APPROVAL --> SUCCEEDED : human accepts the report as is
-    WAITING_APPROVAL --> FAILED : human rejects
+    WAITING_APPROVAL --> SUCCEEDED : human decides, every step succeeded
+    WAITING_APPROVAL --> PARTIAL : human decides, some steps failed
     SUCCEEDED --> [*]
     FAILED --> [*]
     PARTIAL --> [*]
@@ -24,6 +23,12 @@ stateDiagram-v2
 succeeded, FAILED when none did, PARTIAL otherwise. A failed or skipped agent degrades the
 report instead of blocking it (NFR-10). When a budget runs out the scheduler ends the run
 PARTIAL (or FAILED if nothing succeeded) and records the limit in `Run.reason`.
+
+When a step proposes a fix whose tests passed in the sandbox (IP-16), the run waits in
+WAITING_APPROVAL instead of ending. `POST /v1/runs/{id}/approve` or `/reject` records the
+person's decision (`Run.decide`) and ends the run with the status its steps call for. A
+rejection never fails the run: the diagnosis stands whether or not the fix is wanted. See
+[fix and approval](fix-and-approval.md).
 
 Each step inside a run has its own, simpler status:
 

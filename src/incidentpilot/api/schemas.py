@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from incidentpilot.domain.budget import Budget, Usage
 from incidentpilot.domain.findings import Finding
+from incidentpilot.domain.fix import FIX_ACTION, Approval, FixProposal, SandboxResult
 from incidentpilot.domain.models import Alert
 from incidentpilot.domain.review import RootCauseReport
 from incidentpilot.domain.run import Run, RunStatus, StepStatus
@@ -22,6 +23,52 @@ class StartRun(BaseModel):
 
     alert: Alert
     budget: Budget | None = Field(default=None, description="Defaults to the server's budget.")
+
+
+class DecideFix(BaseModel):
+    """POST /v1/runs/{id}/approve or /reject: who decides, and why."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    approver: str = Field(min_length=1, max_length=100, description="Who made the decision.")
+    comment: str | None = Field(default=None, max_length=2000)
+
+
+class FixView(BaseModel):
+    """The fix a run proposed, how its tests went in the sandbox, and the decision on it."""
+
+    step_id: str
+    status: str = Field(description="tested, tests_failed, no_patch or not_applicable")
+    summary: str | None = None
+    proposal: FixProposal | None = None
+    sandbox: SandboxResult | None = None
+    approval: Approval | None = None
+
+    @classmethod
+    def of(cls, run: Run) -> FixView | None:
+        """The run's last fix step that finished, or None when it has none."""
+        for step_id in reversed(list(run.steps)):
+            state = run.steps[step_id]
+            if (
+                run.graph.step(step_id).action != FIX_ACTION
+                or state.status is not StepStatus.SUCCEEDED
+            ):
+                continue
+            out = state.output
+            proposal = out.get("proposal")
+            sandbox = out.get("sandbox")
+            summary = out.get("summary")
+            status = out.get("status")
+            approval = run.approval if run.approval and run.approval.step_id == step_id else None
+            return cls(
+                step_id=step_id,
+                status=status if isinstance(status, str) else "unknown",
+                summary=summary if isinstance(summary, str) else None,
+                proposal=FixProposal.model_validate(proposal) if proposal else None,
+                sandbox=SandboxResult.model_validate(sandbox) if sandbox else None,
+                approval=approval,
+            )
+        return None
 
 
 class StepView(BaseModel):
@@ -43,6 +90,7 @@ class RunView(BaseModel):
     usage: Usage
     budget: Budget
     steps: list[StepView]
+    fix: FixView | None = Field(default=None, description="The proposed fix, if the run made one.")
 
     @classmethod
     def of(cls, run: Run) -> RunView:
@@ -64,6 +112,7 @@ class RunView(BaseModel):
                 )
                 for step_id, state in run.steps.items()
             ],
+            fix=FixView.of(run),
         )
 
 

@@ -2,7 +2,7 @@
 .DEFAULT_GOAL := help
 SRC := src tests demo tools benchmark
 
-.PHONY: help install lint format typecheck arch test test-integration check docs-check \
+.PHONY: help install lint format typecheck arch test test-integration check docs-check sandbox-image \
 	test-unit test-blackbox test-whitebox test-property coverage test-system gui-install \
 	test-gui test-load test-stress test-mutation test-stack test-live \
 	up down demo-up demo-down demo-load demo-smoke dashboards obs-check obs-smoke \
@@ -102,6 +102,9 @@ check: lint typecheck arch test ## Everything CI runs
 docs-check: ## Parse every Mermaid UML diagram in docs/ (needs Node 20+)
 	cd tools/mermaid-check && npm ci --silent
 	node tools/mermaid-check/check.mjs $$(grep -rl '```mermaid' docs README.md)
+
+sandbox-image: ## Build the fix sandbox image (IP-16): Python, demo deps and pytest only
+	docker build -f sandbox/Dockerfile -t incidentpilot-sandbox:latest .
 
 up: ## Start everything: demo services, observability, alert sink (Grafana on :3000)
 	docker compose up --build --detach --wait
