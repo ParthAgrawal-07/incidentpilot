@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Sequence
 from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
@@ -21,8 +22,10 @@ from incidentpilot.domain.budget import Budget, Usage
 from incidentpilot.domain.catalog import ServiceCatalog
 from incidentpilot.domain.graph import TaskGraph
 from incidentpilot.domain.llm import LLMError, LLMRequest, LLMResponse, LLMTask, Message
+from incidentpilot.domain.memory import PastIncident
 from incidentpilot.domain.models import Alert
 from incidentpilot.domain.plan import PlanError, PlanSpec, StepKind, build_graph, default_plan
+from incidentpilot.domain.ports.incident_memory import IncidentMemory
 from incidentpilot.domain.ports.llm_client import LLMClient
 from incidentpilot.domain.review import with_review
 from incidentpilot.domain.run import Run
@@ -56,6 +59,8 @@ class Plan(BaseModel):
     problems: tuple[str, ...] = ()
     """Why earlier plans were rejected, oldest first."""
     usage: Usage = Usage()
+    similar_incidents: tuple[str, ...] = ()
+    """Ids of the past incidents shown to the model (IP-18), most similar first."""
 
     def start_run(
         self,
@@ -91,6 +96,8 @@ class Planner:
         max_steps: int = 8,
         prompt_version: int | None = None,
         review: bool = True,
+        memory: IncidentMemory | None = None,
+        similar_limit: int = 3,
     ) -> None:
         if max_steps < 1:
             msg = f"max_steps must be at least 1, got {max_steps}"
@@ -100,9 +107,13 @@ class Planner:
         self._max_steps = max_steps
         self._prompt_version = prompt_version
         self._review = review
+        self._memory = memory
+        self._similar_limit = similar_limit
 
     async def plan(self, alert: Alert, catalog: ServiceCatalog) -> Plan:
         """A validated plan for the alert. Never raises for a bad model reply."""
+        similar = await self._similar(alert)
+        seen = tuple(p.id for p in similar)
         prompt = self._prompts.get(PROMPT_NAME, self._prompt_version)
         services = sorted({*catalog.names, alert.service})
         system = prompt.render(
@@ -112,7 +123,7 @@ class Planner:
         )
         messages = [
             Message(role="system", content=system),
-            Message(role="user", content=_describe(alert, catalog)),
+            Message(role="user", content=_describe(alert, catalog, similar)),
         ]
         problems: list[str] = []
         usage = Usage()
@@ -148,6 +159,7 @@ class Planner:
                 rationale=spec.rationale,
                 problems=tuple(problems),
                 usage=usage,
+                similar_incidents=seen,
             )
         logger.warning(
             "planner: falling back to the default plan for %s after: %s",
@@ -162,15 +174,26 @@ class Planner:
             rationale=fallback.rationale,
             problems=tuple(problems),
             usage=usage,
+            similar_incidents=seen,
         )
+
+    async def _similar(self, alert: Alert) -> list[PastIncident]:
+        """Past incidents like this alert; none when there is no memory or it fails."""
+        if self._memory is None or self._similar_limit < 1:
+            return []
+        try:
+            return await self._memory.similar(alert, self._similar_limit)
+        except Exception:  # memory is a hint, never a reason to fail planning
+            logger.warning("planner: incident memory failed for %s", alert.name, exc_info=True)
+            return []
 
     def _finish(self, graph: TaskGraph) -> TaskGraph:
         """The investigation graph, plus the critic's review step unless review is off."""
         return with_review(graph) if self._review else graph
 
 
-def _describe(alert: Alert, catalog: ServiceCatalog) -> str:
-    """The user message: the alert and the catalog, as JSON."""
+def _describe(alert: Alert, catalog: ServiceCatalog, similar: Sequence[PastIncident] = ()) -> str:
+    """The user message: the alert, the catalog and any similar past incidents, as JSON."""
     services = [
         {
             "name": name,
@@ -179,6 +202,16 @@ def _describe(alert: Alert, catalog: ServiceCatalog) -> str:
         }
         for name in catalog.names
     ]
-    return quote_untrusted(
-        json.dumps({"alert": alert.model_dump(mode="json"), "services": services})
-    )
+    payload: dict[str, object] = {"alert": alert.model_dump(mode="json"), "services": services}
+    if similar:
+        payload["similar_past_incidents"] = [
+            {
+                "alert": p.alert,
+                "service": p.service,
+                "summary": p.summary,
+                "root_cause": p.root_cause,
+                "similarity": p.score,
+            }
+            for p in similar
+        ]
+    return quote_untrusted(json.dumps(payload))

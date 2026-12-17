@@ -1,0 +1,70 @@
+# 30 labelled queries for the retrieval evaluation (IP-18, ADR-0019).
+# Corpus: every runbook section in runbooks/ (runbook:<file>#<section>) and the synthetic past
+# incidents in past_incidents.yaml (incident:<id>).
+# Grades: 2 = the document that answers the query, 1 = also useful. Unlisted documents are 0.
+# The labels were written from the runbooks and incidents before any search was run, and are
+# not to be changed to fit a result.
+queries:
+  # Runbooks, named in the runbooks' own words
+  - query: HighErrorRate after a recent deploy, how do I roll back the commit
+    relevant: {"runbook:bad-deploy#fix": 2, "runbook:bad-deploy#check": 1, "runbook:bad-deploy#likely-causes": 1}
+  - query: what to check when a service is down and not scraped
+    relevant: {"runbook:service-down#check": 2, "runbook:service-down#symptoms": 1}
+  - query: memory keeps growing in a container, likely causes
+    relevant: {"runbook:memory-growth#likely-causes": 2, "runbook:memory-growth#check": 1}
+  - query: p95 latency above 500 ms, how to verify it recovered
+    relevant: {"runbook:high-latency#verify": 2, "runbook:high-latency#symptoms": 1}
+  - query: slow database query fix
+    relevant: {"runbook:slow-database-query#fix": 2, "runbook:slow-database-query#likely-causes": 1}
+  - query: calls between services time out
+    relevant: {"runbook:dependency-timeout#symptoms": 2, "runbook:dependency-timeout#check": 1}
+  - query: bad configuration value caused errors, how to fix it
+    relevant: {"runbook:bad-config#fix": 2, "runbook:bad-config#likely-causes": 1}
+  - query: gateway errors that come from a service further down the chain
+    relevant: {"runbook:cascading-upstream-errors#symptoms": 2, "runbook:cascading-upstream-errors#check": 1}
+  - query: high error rate in one service, first checks
+    relevant: {"runbook:high-error-rate#check": 2, "runbook:high-error-rate#symptoms": 1}
+  - query: ServiceDown alert fix
+    relevant: {"runbook:service-down#fix": 2, "runbook:service-down#check": 1}
+  # Runbooks, in other words than the runbooks use
+  - query: OOM killed because RAM usage climbs over hours
+    relevant: {"runbook:memory-growth#symptoms": 2, "runbook:memory-growth#likely-causes": 1}
+  - query: requests hang waiting on another microservice
+    relevant: {"runbook:dependency-timeout#symptoms": 2, "runbook:cascading-upstream-errors#symptoms": 1, "runbook:high-latency#symptoms": 1}
+  - query: undo the last release that broke checkout
+    relevant: {"runbook:bad-deploy#fix": 2, "runbook:bad-deploy#symptoms": 1}
+  - query: N+1 queries added in a loop
+    relevant: {"runbook:high-latency#check": 2, "runbook:slow-database-query#likely-causes": 1, "runbook:bad-deploy#likely-causes": 1}
+  - query: missing index makes SQL slow
+    relevant: {"runbook:slow-database-query#likely-causes": 2, "runbook:slow-database-query#fix": 1}
+  - query: wrong setting in env file after a config change
+    relevant: {"runbook:bad-config#likely-causes": 2, "runbook:bad-config#check": 1}
+  - query: process crashed and health check fails
+    relevant: {"runbook:service-down#symptoms": 2, "runbook:service-down#likely-causes": 1}
+  - query: lots of 5xx responses from payments
+    relevant: {"runbook:high-error-rate#symptoms": 2, "runbook:bad-deploy#symptoms": 1, "runbook:bad-config#symptoms": 1}
+  - query: how do I know the latency problem is gone
+    relevant: {"runbook:high-latency#verify": 2, "runbook:slow-database-query#verify": 1}
+  - query: increase the client timeout or add retries
+    relevant: {"runbook:dependency-timeout#fix": 2}
+  # Past incidents
+  - query: payments fee fraction ValueError after deploy
+    relevant: {"incident:inc-2026-001": 2, "incident:inc-2026-004": 1}
+  - query: inventory slow because of a query per item in a loop
+    relevant: {"incident:inc-2026-002": 2, "incident:inc-2026-006": 1}
+  - query: orders cache never evicted, memory leak
+    relevant: {"incident:inc-2026-003": 2, "incident:inc-2026-011": 1}
+  - query: FEE_PERCENT misconfigured, all payments rejected
+    relevant: {"incident:inc-2026-004": 2, "incident:inc-2026-001": 1}
+  - query: orders 504 timeouts calling inventory
+    relevant: {"incident:inc-2026-005": 2, "incident:inc-2026-010": 1}
+  - query: table scan after the index was dropped
+    relevant: {"incident:inc-2026-006": 2}
+  - query: payments container exits on start, missing environment variable
+    relevant: {"incident:inc-2026-007": 2}
+  - query: negative price multiplier in config
+    relevant: {"incident:inc-2026-008": 2}
+  - query: gateway 5xx caused by a failing downstream service
+    relevant: {"incident:inc-2026-009": 2, "incident:inc-2026-010": 1}
+  - query: disk full from logs, service stopped answering
+    relevant: {"incident:inc-2026-012": 2, "incident:inc-2026-007": 1}

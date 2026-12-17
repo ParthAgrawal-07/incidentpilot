@@ -1,7 +1,8 @@
-"""Runbooks split into sections, and a keyword search over them behind a small interface.
+"""Runbooks split into sections, and two searches over them behind a small interface.
 
-IP-18 swaps the keyword search for a better one without touching the server: anything with a
-``search(query, limit)`` method that returns scored sections will do.
+``HybridRunbookSearch`` (IP-18, ADR-0019, the default) runs vector and keyword search, fuses
+them and reranks the top candidates. ``KeywordRunbookSearch`` is the IP-10 search, kept as a
+fallback. Anything with an async ``search(query, limit)`` that returns scored sections will do.
 """
 
 from __future__ import annotations
@@ -11,6 +12,14 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
+
+from incidentpilot.retrieval import (
+    Document,
+    HashingEmbedder,
+    HybridRetriever,
+    InMemoryIndex,
+    LexicalReranker,
+)
 
 _WORD = re.compile(r"[a-z0-9_]+")
 _STOP = frozenset(
@@ -94,8 +103,25 @@ def load_runbooks(directory: Path) -> list[Section]:
     return sections
 
 
+def section_id(section: Section) -> str:
+    """The citation id of a section, and its document id in the retrieval index."""
+    return f"runbook:{section.runbook_id}#{section.anchor}"
+
+
+def section_document(section: Section) -> Document:
+    """A section as a retrieval document: alerts and category are searchable with the text."""
+    labels = f"Alerts: {', '.join(section.alerts)}. Category: {section.category}."
+    return Document(
+        id=section_id(section),
+        kind="runbook",
+        title=f"{section.title}: {section.heading}",
+        text=f"{labels}\n{section.text}",
+        metadata={"runbook_id": section.runbook_id, "anchor": section.anchor},
+    )
+
+
 class RunbookSearch(Protocol):
-    def search(self, query: str, limit: int) -> list[Hit]: ...
+    async def search(self, query: str, limit: int) -> list[Hit]: ...
 
 
 class KeywordRunbookSearch:
@@ -120,7 +146,7 @@ class KeywordRunbookSearch:
     def from_dir(cls, directory: Path) -> KeywordRunbookSearch:
         return cls(load_runbooks(directory))
 
-    def search(self, query: str, limit: int) -> list[Hit]:
+    async def search(self, query: str, limit: int) -> list[Hit]:
         wanted = set(words(query))
         scored = []
         for order, section in enumerate(self.sections):
@@ -132,3 +158,52 @@ class KeywordRunbookSearch:
                 scored.append((-score, order, Hit(section, round(score, 3))))
         scored.sort(key=lambda entry: (entry[0], entry[1]))
         return [hit for _, _, hit in scored[:limit]]
+
+
+class HybridRunbookSearch:
+    """Hybrid search over runbook sections, held in memory (a few dozen sections).
+
+    The index is built on the first search. Scores are the reranker's, between 0 and 1.
+    """
+
+    def __init__(self, sections: list[Section], retriever: HybridRetriever | None = None) -> None:
+        self.sections = sections
+        self._by_id = {section_id(s): s for s in sections}
+        self._retriever = retriever or HybridRetriever(
+            InMemoryIndex(), HashingEmbedder(), LexicalReranker()
+        )
+        self._built = False
+
+    @classmethod
+    def from_dir(cls, directory: Path) -> HybridRunbookSearch:
+        return cls(load_runbooks(directory))
+
+    async def search(self, query: str, limit: int) -> list[Hit]:
+        if not self._built:
+            await self._retriever.add([section_document(s) for s in self.sections])
+            self._built = True
+        found = await self._retriever.search(query, limit, kind="runbook")
+        return [
+            Hit(self._by_id[r.document.id], round(r.score, 3))
+            for r in found
+            if r.document.id in self._by_id
+        ]
+
+
+class CachedRunbooks:
+    """Builds a search over a runbook directory, again only when a file there changed."""
+
+    def __init__(self, directory: Path, build: type[HybridRunbookSearch | KeywordRunbookSearch]):
+        self.directory = directory
+        self._build = build
+        self._key: tuple[tuple[str, int, int], ...] | None = None
+        self._search: RunbookSearch | None = None
+
+    def __call__(self) -> RunbookSearch:
+        key = tuple(
+            (p.name, p.stat().st_mtime_ns, p.stat().st_size)
+            for p in sorted(self.directory.glob("*.md"))
+        )
+        if self._search is None or key != self._key:
+            self._search, self._key = self._build.from_dir(self.directory), key
+        return self._search

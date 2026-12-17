@@ -103,7 +103,7 @@ async def test_a_new_run_is_planned_saved_and_queued(env: Env, client: httpx.Asy
     body = response.json()
     assert response.headers["location"] == f"/v1/runs/{body['id']}"
     assert body["status"] == "pending"
-    assert body["prompts"] == ["planner/v2"]
+    assert body["prompts"] == ["planner/v3"]
     assert body["budget"]["max_steps"] == 10
     assert [s["id"] for s in body["steps"]] == ["logs-payments", "critic"]
     assert body["steps"][0]["action"] == "logs_agent"

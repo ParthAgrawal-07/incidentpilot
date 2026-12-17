@@ -16,6 +16,7 @@ from incidentpilot.agents.quoting import unquote
 from incidentpilot.domain.budget import Budget, Usage
 from incidentpilot.domain.catalog import ServiceCatalog, ServiceInfo
 from incidentpilot.domain.llm import LLMRequest, LLMTask, LLMUnavailableError, ModelPrice
+from incidentpilot.domain.memory import PastIncident
 from incidentpilot.domain.models import Alert, Severity
 from incidentpilot.domain.plan import PlanSpec, default_plan
 from incidentpilot.domain.run import RunStatus
@@ -67,7 +68,7 @@ async def test_a_valid_plan_is_used_as_is() -> None:
     assert plan.graph.topological_order() == ("logs-payments", "metrics-orders", "code-orders")
     assert plan.rationale == GOOD["rationale"]
     assert plan.problems == ()
-    assert plan.prompt == "planner/v2"
+    assert plan.prompt == "planner/v3"
     assert len(llm.requests) == 1
 
 
@@ -158,7 +159,7 @@ async def test_start_run_records_the_prompt_and_the_planning_cost() -> None:
     budget = Budget(max_steps=10)
     run = plan.start_run(created_at=NOW, budget=budget)
     assert run.graph == plan.graph
-    assert run.prompts == ("planner/v2",)
+    assert run.prompts == ("planner/v3",)
     assert run.usage == plan.usage
     assert run.budget == budget
     assert run.status is RunStatus.PENDING
@@ -198,3 +199,96 @@ async def test_the_fallback_plan_is_reviewed_too() -> None:
     plan = await Planner(llm, PromptRegistry(), max_steps=3).plan(ALERT, CATALOG)
     assert plan.source is PlanSource.FALLBACK
     assert plan.graph.step("critic").depends_on == plan.graph.ids - {"critic"}
+
+
+# ---------- similar past incidents (IP-18) ----------
+
+
+class StubMemory:
+    def __init__(self, found: list[PastIncident] | None = None, error: bool = False) -> None:
+        self.found = found or []
+        self.error = error
+        self.asked: list[tuple[str, int]] = []
+
+    async def remember(self, incident: PastIncident) -> None:
+        raise AssertionError("the planner never remembers")
+
+    async def similar(self, alert: Alert, limit: int) -> list[PastIncident]:
+        self.asked.append((alert.name, limit))
+        if self.error:
+            raise RuntimeError("index down")
+        return self.found[:limit]
+
+
+PAST = PastIncident(
+    id="incident:42",
+    alert="HighErrorRate",
+    service="orders",
+    summary="5xx after a deploy",
+    root_cause="a null check removed in the last commit",
+    category="code_change",
+    score=0.71,
+)
+
+
+async def test_similar_past_incidents_are_shown_to_the_model_and_recorded() -> None:
+    llm = FakeLLM({LLMTask.PLAN: [GOOD]})
+    memory = StubMemory([PAST])
+    plan = await Planner(llm, PromptRegistry(), review=False, memory=memory, similar_limit=2).plan(
+        ALERT, CATALOG
+    )
+    assert memory.asked == [("HighErrorRate", 2)]
+    assert plan.similar_incidents == ("incident:42",)
+    system, user = llm.requests[0].messages
+    assert "similar_past_incidents" in system.content
+    sent = json.loads(unquote(user.content))
+    assert sent["similar_past_incidents"] == [
+        {
+            "alert": "HighErrorRate",
+            "service": "orders",
+            "summary": "5xx after a deploy",
+            "root_cause": "a null check removed in the last commit",
+            "similarity": 0.71,
+        }
+    ]
+
+
+async def test_the_fallback_plan_records_the_similar_incidents_too() -> None:
+    llm = FakeLLM({LLMTask.PLAN: [UNKNOWN_KIND, UNKNOWN_KIND]})
+    plan = await Planner(llm, PromptRegistry(), review=False, memory=StubMemory([PAST])).plan(
+        ALERT, CATALOG
+    )
+    assert plan.source is PlanSource.FALLBACK
+    assert plan.similar_incidents == ("incident:42",)
+
+
+async def test_no_memory_or_no_matches_leave_the_message_unchanged() -> None:
+    for memory in (None, StubMemory([])):
+        llm = FakeLLM({LLMTask.PLAN: [GOOD]})
+        plan = await Planner(llm, PromptRegistry(), review=False, memory=memory).plan(
+            ALERT, CATALOG
+        )
+        assert plan.similar_incidents == ()
+        assert "similar_past_incidents" not in json.loads(
+            unquote(llm.requests[0].messages[1].content)
+        )
+
+
+async def test_a_zero_limit_skips_the_memory() -> None:
+    memory = StubMemory([PAST])
+    llm = FakeLLM({LLMTask.PLAN: [GOOD]})
+    await Planner(llm, PromptRegistry(), review=False, memory=memory, similar_limit=0).plan(
+        ALERT, CATALOG
+    )
+    assert memory.asked == []
+
+
+async def test_a_memory_failure_never_stops_planning(caplog: pytest.LogCaptureFixture) -> None:
+    llm = FakeLLM({LLMTask.PLAN: [GOOD]})
+    with caplog.at_level(logging.WARNING):
+        plan = await Planner(
+            llm, PromptRegistry(), review=False, memory=StubMemory(error=True)
+        ).plan(ALERT, CATALOG)
+    assert plan.source is PlanSource.MODEL
+    assert plan.similar_incidents == ()
+    assert "planner: incident memory failed for HighErrorRate" in caplog.messages

@@ -1,0 +1,78 @@
+"""Incident memory (IP-18, ADR-0019): what a resolved run leaves for later investigations.
+
+When a run ends with a verified root cause, it is remembered as a ``PastIncident``. The
+planner is shown the few most similar past incidents for a new alert, as quoted data.
+"""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from incidentpilot.domain.models import Alert
+from incidentpilot.domain.review import RootCauseReport
+from incidentpilot.domain.run import Run, RunStatus
+
+RESOLVED = frozenset({RunStatus.SUCCEEDED, RunStatus.PARTIAL})
+"""Run statuses whose report is final."""
+
+
+class PastIncident(BaseModel):
+    """A resolved incident, as much of it as helps the next investigation."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    id: str = Field(min_length=1, description="incident:<run id>, or a fixture's own id.")
+    alert: str = Field(min_length=1)
+    service: str = Field(min_length=1)
+    summary: str = ""
+    root_cause: str = Field(min_length=1)
+    category: str | None = None
+    score: float = Field(default=0.0, description="How similar it is to the query, if found.")
+
+    def search_text(self) -> str:
+        """What a new alert is matched against."""
+        return f"{self.summary}\nRoot cause: {self.root_cause}"
+
+
+def alert_query(alert: Alert) -> str:
+    """The query that finds incidents like this alert."""
+    return f"{alert.name} on {alert.service}. {alert.summary}".strip()
+
+
+def _alert_of(run: Run) -> Alert | None:
+    for step in run.graph.steps:
+        raw = step.inputs.get("alert")
+        if isinstance(raw, dict):
+            try:
+                return Alert.model_validate(raw)
+            except ValidationError:
+                return None
+    return None
+
+
+def _report_of(run: Run) -> RootCauseReport | None:
+    for state in run.steps.values():
+        raw = state.output.get("report")
+        if isinstance(raw, dict):
+            try:
+                return RootCauseReport.model_validate(raw)
+            except ValidationError:
+                return None
+    return None
+
+
+def past_incident(run: Run) -> PastIncident | None:
+    """The run as a past incident, or None when it is not resolved with a verified root cause."""
+    if run.status not in RESOLVED:
+        return None
+    alert, report = _alert_of(run), _report_of(run)
+    if alert is None or report is None or report.root_cause is None:
+        return None
+    return PastIncident(
+        id=f"incident:{run.id}",
+        alert=alert.name,
+        service=report.service or alert.service,
+        summary=alert.summary,
+        root_cause=report.root_cause,
+        category=report.category.value if report.category else None,
+    )

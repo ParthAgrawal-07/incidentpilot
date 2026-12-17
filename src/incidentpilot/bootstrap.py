@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import httpx
 from fastapi import FastAPI
 from redis.asyncio import Redis
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from incidentpilot.adapters.catalog import load_service_catalog
 from incidentpilot.adapters.change_request import GitHubChangeRequest, LocalGitChangeRequest
@@ -18,6 +19,7 @@ from incidentpilot.adapters.codebase import RepoCodebase
 from incidentpilot.adapters.events import LoggingEventSink
 from incidentpilot.adapters.groq import DEFAULT_CATALOG, GroqLLMClient
 from incidentpilot.adapters.groq.prompt_guard import GroqPromptGuard
+from incidentpilot.adapters.incident_memory import RetrievalIncidentMemory
 from incidentpilot.adapters.mcp import McpToolPort, stdio_server
 from incidentpilot.adapters.memory import (
     InMemoryIdempotencyStore,
@@ -25,7 +27,12 @@ from incidentpilot.adapters.memory import (
     InMemoryRunQueue,
     InMemoryStateStore,
 )
-from incidentpilot.adapters.postgres import PostgresStateStore, create_engine, migrate
+from incidentpilot.adapters.postgres import (
+    PgVectorIndex,
+    PostgresStateStore,
+    create_engine,
+    migrate,
+)
 from incidentpilot.adapters.redis_idempotency import RedisIdempotencyStore
 from incidentpilot.adapters.redis_queue import RedisRunQueue
 from incidentpilot.adapters.sandbox import DockerSandbox
@@ -39,17 +46,27 @@ from incidentpilot.api import RunService, create_app
 from incidentpilot.api.approvals import FixReview
 from incidentpilot.config import Settings
 from incidentpilot.domain.budget import Budget
+from incidentpilot.domain.memory import RESOLVED, past_incident
 from incidentpilot.domain.ports.change_request import ChangeRequestPort
 from incidentpilot.domain.ports.clock import Clock
 from incidentpilot.domain.ports.event_sink import EventSink
 from incidentpilot.domain.ports.idempotency import IdempotencyStore
+from incidentpilot.domain.ports.incident_memory import IncidentMemory
 from incidentpilot.domain.ports.injection_classifier import InjectionClassifier
 from incidentpilot.domain.ports.llm_client import LLMClient
 from incidentpilot.domain.ports.run_queue import RunQueue
 from incidentpilot.domain.ports.state_store import StateStore
 from incidentpilot.domain.ports.tool_port import ToolPort
 from incidentpilot.domain.services import IncidentService
+from incidentpilot.mcp_servers.repo_runbook import load_runbooks, section_document
 from incidentpilot.orchestrator import DagScheduler, StepHandler, Worker
+from incidentpilot.retrieval import (
+    DocumentIndex,
+    HashingEmbedder,
+    HybridRetriever,
+    InMemoryIndex,
+    LexicalReranker,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +90,44 @@ def build_container(settings: Settings | None = None) -> Container:
     resolved = settings or Settings()
     incidents = IncidentService(repository=InMemoryIncidentRepository(), clock=SystemClock())
     return Container(settings=resolved, incidents=incidents)
+
+
+def retriever(index: DocumentIndex) -> HybridRetriever:
+    """Hybrid retrieval over an index with the default embedder and reranker (ADR-0019)."""
+    return HybridRetriever(index, HashingEmbedder(), LexicalReranker())
+
+
+def incident_memory(engine: AsyncEngine | None, settings: Settings) -> IncidentMemory | None:
+    """Incident memory on Postgres (with an engine) or in this process (without), or None."""
+    if not settings.incident_memory_enabled:
+        return None
+    index: DocumentIndex = InMemoryIndex() if engine is None else PgVectorIndex(engine)
+    return RetrievalIncidentMemory(retriever(index), min_score=settings.incident_memory_min_score)
+
+
+async def index_documents(settings: Settings | None = None) -> tuple[int, int]:
+    """Index every runbook section and every resolved run into Postgres; return the counts.
+
+    Safe to run again: documents are replaced by id.
+    """
+    resolved = settings or Settings()
+    if resolved.database_url is None:
+        msg = "INCIDENTPILOT_DATABASE_URL is not set"
+        raise RuntimeError(msg)
+    engine = create_engine(resolved.database_url.get_secret_value())
+    try:
+        await migrate(engine)
+        search = retriever(PgVectorIndex(engine))
+        sections = load_runbooks(resolved.runbooks_dir)
+        await search.add([section_document(s) for s in sections])
+        runs = await PostgresStateStore(engine).runs_with_status(*RESOLVED)
+        incidents = [i for i in map(past_incident, runs) if i is not None]
+        memory = RetrievalIncidentMemory(search)
+        for incident in incidents:
+            await memory.remember(incident)
+        return len(sections), len(incidents)
+    finally:
+        await engine.dispose()
 
 
 @asynccontextmanager
@@ -99,7 +154,13 @@ async def worker_runtime(
         scheduler = DagScheduler(
             handlers, store, events or LoggingEventSink(), SystemClock(), concurrency=concurrency
         )
-        yield Worker(RedisRunQueue(redis), store, scheduler, lease_ttl_s=resolved.lease_ttl_s)
+        yield Worker(
+            RedisRunQueue(redis),
+            store,
+            scheduler,
+            lease_ttl_s=resolved.lease_ttl_s,
+            memory=incident_memory(engine, resolved),
+        )
     finally:
         await redis.aclose()
         await engine.dispose()
@@ -241,8 +302,10 @@ async def api_runtime(
         store: StateStore
         queue: RunQueue
         idempotency: IdempotencyStore
+        memory: IncidentMemory | None
         if resolved.database_url is None:
             store, queue = InMemoryStateStore(), InMemoryRunQueue()
+            memory = incident_memory(None, resolved)
             idempotency = InMemoryIdempotencyStore()
             port = tools if tools is not None else await stack.enter_async_context(tool_port())
             screen = await stack.enter_async_context(injection_classifier(resolved))
@@ -253,7 +316,9 @@ async def api_runtime(
                 clock,
                 concurrency=resolved.worker_concurrency,
             )
-            worker = Worker(queue, store, scheduler, lease_ttl_s=resolved.lease_ttl_s)
+            worker = Worker(
+                queue, store, scheduler, lease_ttl_s=resolved.lease_ttl_s, memory=memory
+            )
             stop = asyncio.Event()
             task = asyncio.create_task(worker.run_forever(stop), name="local-worker")
             stack.push_async_callback(_stop_worker, stop, task)
@@ -266,12 +331,19 @@ async def api_runtime(
             await migrate(engine)
             store, queue = PostgresStateStore(engine), RedisRunQueue(redis)
             idempotency = RedisIdempotencyStore(redis)
+            memory = incident_memory(engine, resolved)
         fixes: FixReview | None = None
         if resolved.fix_enabled:
             http = await stack.enter_async_context(httpx.AsyncClient(timeout=30.0))
             fixes = FixReview(RepoCodebase(resolved.repo_root), change_requests(resolved, http))
         yield RunService(
-            Planner(model, PromptRegistry(), max_steps=resolved.plan_max_steps),
+            Planner(
+                model,
+                PromptRegistry(),
+                max_steps=resolved.plan_max_steps,
+                memory=memory,
+                similar_limit=resolved.similar_incidents,
+            ),
             load_service_catalog(resolved.catalog_path),
             store,
             queue,

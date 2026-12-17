@@ -1,7 +1,41 @@
 """Table definitions (SQLAlchemy Core). Alembic migrations create them; keep both in step."""
 
-from sqlalchemy import Column, DateTime, Index, MetaData, String, Table, Uuid, func
-from sqlalchemy.dialects.postgresql import JSONB
+from typing import Any
+
+from sqlalchemy import (
+    Column,
+    Computed,
+    DateTime,
+    Index,
+    MetaData,
+    String,
+    Table,
+    Text,
+    Uuid,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
+from sqlalchemy.dialects.postgresql.base import ischema_names
+from sqlalchemy.types import UserDefinedType
+
+EMBEDDING_DIMENSION = 256
+"""Length of stored embeddings. A different embedder needs a migration (ADR-0019)."""
+
+
+class Vector(UserDefinedType[list[float]]):
+    """pgvector's ``vector(n)`` column. Values are passed as text (``'[0.1,0.2]'``), so no
+    pgvector Python package is needed."""
+
+    cache_ok = True
+
+    def __init__(self, dimension: int | None = None) -> None:
+        self.dimension = dimension
+
+    def get_col_spec(self, **_: Any) -> str:
+        return "vector" if self.dimension is None else f"vector({self.dimension})"
+
+
+ischema_names["vector"] = Vector
 
 metadata = MetaData()
 
@@ -26,4 +60,35 @@ step_results = Table(
     Column("key", String(200), primary_key=True),
     Column("result", JSONB, nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+)
+
+# Retrieval documents (IP-18): runbook sections and resolved incidents, with an embedding for
+# vector search and a generated tsvector (title weighted A, text B) for full-text search.
+documents = Table(
+    "documents",
+    metadata,
+    Column("id", String(300), primary_key=True),
+    Column("kind", String(32), nullable=False),
+    Column("title", Text, nullable=False),
+    Column("body", Text, nullable=False),
+    Column("metadata", JSONB, nullable=False),
+    Column("embedding", Vector(EMBEDDING_DIMENSION), nullable=False),
+    Column(
+        "search",
+        TSVECTOR,
+        Computed(
+            "setweight(to_tsvector('english', title), 'A') || "
+            "setweight(to_tsvector('english', body), 'B')",
+            persisted=True,
+        ),
+    ),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Index("ix_documents_kind", "kind"),
+    Index("ix_documents_search", "search", postgresql_using="gin"),
+    Index(
+        "ix_documents_embedding",
+        "embedding",
+        postgresql_using="hnsw",
+        postgresql_ops={"embedding": "vector_cosine_ops"},
+    ),
 )

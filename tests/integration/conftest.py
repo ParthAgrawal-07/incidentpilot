@@ -19,7 +19,7 @@ from testcontainers.core.docker_client import DockerClient
 from incidentpilot.adapters.postgres import create_engine, migrate
 from incidentpilot.adapters.postgres.engine import downgrade
 
-POSTGRES_IMAGE = "postgres:16-alpine"
+POSTGRES_IMAGE = "pgvector/pgvector:pg16"  # Postgres 16 with the pgvector extension (IP-18)
 REDIS_IMAGE = "redis:7-alpine"
 
 

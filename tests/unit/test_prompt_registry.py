@@ -80,6 +80,6 @@ def test_prompts_are_cached(root: Path) -> None:
 
 def test_packaged_prompts_load_by_default() -> None:
     prompt = PromptRegistry().get("planner")
-    assert prompt.ref == "planner/v2"
+    assert prompt.ref == "planner/v3"
     assert "$max_steps" in prompt.text
     assert isinstance(prompt, Prompt)

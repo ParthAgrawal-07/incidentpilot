@@ -6,7 +6,7 @@ SRC := src tests demo tools benchmark
 	test-unit test-blackbox test-whitebox test-property coverage test-system gui-install \
 	test-gui test-load test-stress test-mutation test-stack test-live \
 	up down demo-up demo-down demo-load demo-smoke dashboards obs-check obs-smoke \
-	bench-list bench-one bench-all clean api worker e2e
+	bench-list bench-one bench-all clean api worker e2e eval-retrieval index
 COMPOSE := docker compose -f demo/docker-compose.yml
 PROMTOOL := docker run --rm -v $(CURDIR)/observability/prometheus:/etc/prometheus:ro -w /etc/prometheus \
 	--entrypoint promtool prom/prometheus:v3.1.0
@@ -151,6 +151,12 @@ demo-load: ## Send steady traffic to the gateway (RPS=5 DURATION=600)
 
 demo-smoke: ## Check the running demo end to end, including one injected fault
 	./scripts/demo_smoke.sh
+
+eval-retrieval: ## Recall@5 and NDCG@5 of vector, keyword and hybrid search on 30 labelled queries
+	uv run python -m benchmark.retrieval_eval
+
+index: ## Index runbooks and resolved runs into Postgres for hybrid search (needs pgvector)
+	uv run python -m incidentpilot index
 
 bench-list: ## List the fault scenarios in benchmark/faults.yaml
 	uv run python -m benchmark.run_scenario --list

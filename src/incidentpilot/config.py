@@ -127,3 +127,20 @@ class Settings(BaseSettings):
         description="Withhold text when Prompt Guard cannot be reached, instead of passing it"
         " on with a note (the pattern checks and quoting still apply either way).",
     )
+    runbooks_dir: Path = Field(
+        default=Path("runbooks"), description="Runbooks that `incidentpilot index` loads."
+    )
+    incident_memory_enabled: bool = Field(
+        default=True,
+        description="Remember resolved runs and show the planner similar past incidents"
+        " (IP-18). Postgres with pgvector when INCIDENTPILOT_DATABASE_URL is set, else memory.",
+    )
+    similar_incidents: int = Field(
+        default=3, ge=0, le=10, description="Past incidents shown to the planner per alert."
+    )
+    incident_memory_min_score: float = Field(
+        default=0.25,
+        ge=0.0,
+        le=1.0,
+        description="Least reranker score (0 to 1) for a past incident to be shown.",
+    )
