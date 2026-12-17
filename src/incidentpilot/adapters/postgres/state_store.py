@@ -9,7 +9,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from incidentpilot.adapters.postgres.tables import runs, step_results
-from incidentpilot.domain.run import Run, StepResult
+from incidentpilot.domain.run import Run, RunStatus, StepResult
 
 
 class PostgresStateStore:
@@ -34,6 +34,17 @@ class PostgresStateStore:
         async with self._engine.connect() as connection:
             document = await connection.scalar(select(runs.c.document).where(runs.c.id == run_id))
         return None if document is None else Run.model_validate(document)
+
+    async def runs_with_status(self, *statuses: RunStatus) -> list[Run]:
+        """Every run in one of these statuses, oldest first (for indexing, not for workers)."""
+        query = (
+            select(runs.c.document)
+            .where(runs.c.status.in_([s.value for s in statuses]))
+            .order_by(runs.c.created_at)
+        )
+        async with self._engine.connect() as connection:
+            documents = (await connection.scalars(query)).all()
+        return [Run.model_validate(document) for document in documents]
 
     async def get_step_result(self, key: str) -> StepResult | None:
         async with self._engine.connect() as connection:

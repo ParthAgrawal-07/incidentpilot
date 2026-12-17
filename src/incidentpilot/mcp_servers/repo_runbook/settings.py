@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -40,4 +41,6 @@ class RepoSettings(BaseSettings):
     services_dir: str = "demo/services"
     shared_dirs: tuple[str, ...] = ("demo/common",)
     runbooks_dir: str = "runbooks"
+    runbook_search: Literal["hybrid", "keyword"] = "hybrid"
+    """hybrid: vector and keyword search, fused and reranked (IP-18); keyword: IP-10 search."""
     limits: RepoLimits = RepoLimits()

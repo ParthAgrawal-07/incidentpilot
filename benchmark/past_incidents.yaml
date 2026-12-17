@@ -1,0 +1,64 @@
+# Past incidents for the retrieval evaluation (IP-18). Synthetic: written for this benchmark
+# from the fault catalog (faults.yaml), not taken from real runs. Each becomes an
+# "incident:<id>" document in the same index as the runbook sections.
+incidents:
+  - id: inc-2026-001
+    alert: HighErrorRate
+    service: payments
+    summary: About 30% of charges failed with 500s for twenty minutes after a deploy.
+    root_cause: Commit a1c9 changed the fee from a percentage to a fraction, so every fee check raised a ValueError; rolled back.
+  - id: inc-2026-002
+    alert: HighLatency
+    service: inventory
+    summary: Stock lookups took two seconds at p95 and orders timed out waiting on inventory.
+    root_cause: A commit added one database query per item inside the stock loop (an N+1 pattern); fixed with a single batched query.
+  - id: inc-2026-003
+    alert: MemoryGrowth
+    service: orders
+    summary: Resident memory of orders grew steadily for six hours until the container was killed.
+    root_cause: A module-level cache of order receipts was never evicted; replaced with a bounded LRU cache.
+  - id: inc-2026-004
+    alert: HighErrorRate
+    service: payments
+    summary: Every payment was rejected as invalid after a configuration change.
+    root_cause: The FEE_PERCENT setting was set to 250 instead of 2.5 in the deployment config; the value was corrected.
+  - id: inc-2026-005
+    alert: HighErrorRate
+    service: orders
+    summary: Orders returned 504 errors because calls to inventory exceeded the client timeout.
+    root_cause: Network delay injected between orders and inventory pushed calls past the 1 s timeout; removed the delay and added a retry budget.
+  - id: inc-2026-006
+    alert: HighLatency
+    service: inventory
+    summary: Inventory became slow while CPU stayed low; database time per request jumped.
+    root_cause: A query lost its index after a schema change and scanned the whole stock table; the index was recreated.
+  - id: inc-2026-007
+    alert: ServiceDown
+    service: payments
+    summary: Prometheus could not scrape payments and the gateway returned 502 for checkout.
+    root_cause: The payments container exited on start because a required environment variable was missing; restarted with the variable set.
+  - id: inc-2026-008
+    alert: HighErrorRate
+    service: orders
+    summary: Order totals were rejected by validation and orders returned 400 and 500 errors.
+    root_cause: The price multiplier setting was negative after a config edit, so every total failed validation; the setting was restored.
+  - id: inc-2026-009
+    alert: HighErrorRate
+    service: gateway
+    summary: The gateway showed a burst of 5xx errors although its own code had not changed.
+    root_cause: The errors came from payments further down the chain, which was failing; fixing payments cleared the gateway errors.
+  - id: inc-2026-010
+    alert: HighLatency
+    service: gateway
+    summary: All requests through the gateway were slow because each one waited on orders.
+    root_cause: Orders was slow while it waited on a slow inventory query; the slowness spread up the call chain.
+  - id: inc-2026-011
+    alert: MemoryGrowth
+    service: inventory
+    summary: Inventory memory rose after each load test and did not come back down.
+    root_cause: Request objects were kept in a debug list that a feature flag left switched on; the flag was turned off.
+  - id: inc-2026-012
+    alert: ServiceDown
+    service: inventory
+    summary: Inventory stopped answering health checks after the node ran out of disk.
+    root_cause: Log files filled the disk and the process could not write its state; logs were rotated and the service restarted.

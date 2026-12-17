@@ -26,7 +26,7 @@ class TestPostgresStateStore(StateStoreContract):
 
 
 async def test_migrations_go_up_and_down_cleanly(engine: AsyncEngine) -> None:
-    assert {"runs", "step_results", "alembic_version"} <= await table_names(engine)
+    assert {"runs", "step_results", "documents", "alembic_version"} <= await table_names(engine)
     await downgrade(engine)
     assert await table_names(engine) == {"alembic_version"}
     await migrate(engine)

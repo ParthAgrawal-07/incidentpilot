@@ -13,6 +13,8 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 
+from incidentpilot.domain.memory import past_incident
+from incidentpilot.domain.ports.incident_memory import IncidentMemory
 from incidentpilot.domain.ports.run_queue import Claim, RunQueue
 from incidentpilot.domain.ports.state_store import StateStore
 from incidentpilot.domain.run import Run
@@ -43,6 +45,7 @@ class Worker:
         wait_s: float = 1.0,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         monotonic: Callable[[], float] = time.monotonic,
+        memory: IncidentMemory | None = None,
     ) -> None:
         renew = lease_ttl_s / 3 if renew_every_s is None else renew_every_s
         if lease_ttl_s <= 0:
@@ -62,6 +65,7 @@ class Worker:
         self.wait_s = wait_s
         self.sleep = sleep
         self.monotonic = monotonic
+        self.memory = memory
 
     async def submit(self, run: Run) -> None:
         """Checkpoint a new run, then queue it. Saving first means a queued id always loads."""
@@ -93,7 +97,19 @@ class Worker:
             raise
         if not await self.queue.complete(claim):
             logger.warning("run %s finished after its lease expired", run.id)
+        await self._remember(finished)
         return finished
+
+    async def _remember(self, run: Run) -> None:
+        """Add a resolved run to the incident memory (IP-18). A failure is logged, never
+        raised: the run is already finished and saved."""
+        incident = past_incident(run) if self.memory is not None else None
+        if incident is None or self.memory is None:
+            return
+        try:
+            await self.memory.remember(incident)
+        except Exception:
+            logger.warning("could not remember run %s in incident memory", run.id, exc_info=True)
 
     async def run_forever(self, stop: asyncio.Event) -> int:
         """Work until ``stop`` is set; return how many runs this worker finished.

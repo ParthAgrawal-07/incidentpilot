@@ -173,6 +173,27 @@ cases live in `tests/adversarial/`.
 Design: [ADR-0018](docs/adr/0018-guardrails-and-prompt-injection.md), diagrams:
 [guardrails.md](docs/architecture/guardrails.md).
 
+## Hybrid retrieval and incident memory (IP-18)
+
+Runbook sections and past incidents are found by vector search and keyword search together,
+fused with reciprocal rank fusion and reranked. When a run ends with a root cause, it is
+remembered, and the planner sees the most similar past incidents for each new alert as hints
+to check. With `INCIDENTPILOT_DATABASE_URL` set, incidents live in Postgres with the pgvector
+extension (`pgvector/pgvector:pg16`); `make index` loads runbooks and resolved runs there.
+`make eval-retrieval` scores the parts on 30 labelled queries:
+
+| Retrieval | Recall@5 | NDCG@5 |
+| --- | --- | --- |
+| vector only | 0.633 | 0.585 |
+| keyword only | 0.717 | 0.666 |
+| hybrid (RRF) | 0.761 | 0.705 |
+| hybrid (RRF + rerank) | 0.728 | 0.663 |
+
+The embedder and reranker are dependency-free stand-ins; a real embedding model and
+cross-encoder plug in behind the same ports. Design:
+[ADR-0019](docs/adr/0019-hybrid-retrieval-and-incident-memory.md), diagrams:
+[retrieval.md](docs/architecture/retrieval.md).
+
 ## Layout (hexagonal / ports and adapters)
 
 ```
@@ -217,7 +238,7 @@ CI (`.github/workflows/ci.yml`) runs `make check` on every pull request and on p
 - [CONTRIBUTING.md](CONTRIBUTING.md): branch, commit, PR and merge flow
 - [Requirements](docs/requirements.md): numbered functional and non-functional requirements
 - [Testing](docs/testing.md): every test level and technique, and how to run each one
-- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling, ADR-0004 demo faults, ADR-0005 observability, ADR-0006 benchmark, ADR-0007 testing strategy, ADR-0008 run and budget model, ADR-0009 DAG scheduler, ADR-0010 checkpoints and run queue, ADR-0011 LLM port and Groq adapter, ADR-0012 MCP tool servers, ADR-0013 planner and prompts, ADR-0014 agents and grounding, ADR-0015 HTTP API and webhook, ADR-0016 critic, ADR-0017 fix sandbox and approval, ADR-0018 guardrails
+- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling, ADR-0004 demo faults, ADR-0005 observability, ADR-0006 benchmark, ADR-0007 testing strategy, ADR-0008 run and budget model, ADR-0009 DAG scheduler, ADR-0010 checkpoints and run queue, ADR-0011 LLM port and Groq adapter, ADR-0012 MCP tool servers, ADR-0013 planner and prompts, ADR-0014 agents and grounding, ADR-0015 HTTP API and webhook, ADR-0016 critic, ADR-0017 fix sandbox and approval, ADR-0018 guardrails, ADR-0019 hybrid retrieval
 - [UML diagrams](docs/architecture/README.md): context, components, class, state, sequence
 - [Demo system](demo/README.md): the four services IncidentPilot diagnoses, and how to break them
 - [Observability](observability/README.md): Prometheus, Loki, Alertmanager and Grafana for the demo

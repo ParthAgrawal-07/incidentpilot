@@ -4,7 +4,9 @@ from pathlib import Path
 import httpx
 import pytest
 from pydantic import SecretStr
+from sqlalchemy.ext.asyncio import create_async_engine
 
+from incidentpilot.__main__ import main
 from incidentpilot.adapters.change_request import GitHubChangeRequest, LocalGitChangeRequest
 from incidentpilot.adapters.clock import FixedClock
 from incidentpilot.adapters.codebase import RepoCodebase
@@ -12,7 +14,9 @@ from incidentpilot.adapters.fake_llm import FakeLLM
 from incidentpilot.adapters.groq import GroqLLMClient
 from incidentpilot.adapters.groq.catalog import GPT_OSS_120B
 from incidentpilot.adapters.groq.prompt_guard import GroqPromptGuard
+from incidentpilot.adapters.incident_memory import RetrievalIncidentMemory
 from incidentpilot.adapters.memory import InMemoryEventSink
+from incidentpilot.adapters.postgres import PgVectorIndex
 from incidentpilot.adapters.rate_limit import RateLimits
 from incidentpilot.adapters.sandbox import DockerSandbox
 from incidentpilot.agents.fix import FixAgent
@@ -20,6 +24,8 @@ from incidentpilot.bootstrap import (
     api_runtime,
     build_container,
     change_requests,
+    incident_memory,
+    index_documents,
     injection_classifier,
     investigator_handlers,
     llm_client,
@@ -30,6 +36,7 @@ from incidentpilot.config import Environment, Settings
 from incidentpilot.domain.fix import FIX_ACTION
 from incidentpilot.domain.guardrails import WITHHELD_PREFIX, InjectionClassifierError
 from incidentpilot.domain.tools import ToolItem, ToolResult
+from incidentpilot.retrieval import InMemoryIndex
 from tests.support.tools import FakeTools
 
 NOW = datetime(2026, 12, 16, tzinfo=UTC)
@@ -218,3 +225,45 @@ async def test_every_agent_screens_with_the_classifier_it_is_given() -> None:
         guard = handlers[kind].deps.guard  # type: ignore[attr-defined]
         screened, _ = await guard.screen(one_line("a perfectly ordinary looking line"))
         assert screened.items[0].summary.startswith(WITHHELD_PREFIX), kind
+
+
+# ---------- incident memory and indexing (IP-18) ----------
+
+
+async def test_incident_memory_follows_the_settings() -> None:
+    assert incident_memory(None, Settings(_env_file=None, incident_memory_enabled=False)) is None
+    local = incident_memory(None, Settings(_env_file=None))
+    assert isinstance(local, RetrievalIncidentMemory)
+    assert isinstance(local.retriever.index, InMemoryIndex)
+    assert local.min_score == 0.25
+    engine = create_async_engine("postgresql+asyncpg://ip@localhost/ip")
+    try:
+        on_pg = incident_memory(engine, Settings(_env_file=None, incident_memory_min_score=0.5))
+        assert isinstance(on_pg, RetrievalIncidentMemory)
+        assert isinstance(on_pg.retriever.index, PgVectorIndex)
+        assert on_pg.min_score == 0.5
+    finally:
+        await engine.dispose()
+
+
+def test_incident_memory_settings_defaults() -> None:
+    settings = Settings(_env_file=None)
+    assert settings.incident_memory_enabled
+    assert settings.similar_incidents == 3
+    assert settings.runbooks_dir == Path("runbooks")
+
+
+async def test_indexing_needs_a_database_url() -> None:
+    with pytest.raises(RuntimeError, match="INCIDENTPILOT_DATABASE_URL is not set"):
+        await index_documents(Settings(_env_file=None, database_url=None))
+
+
+def test_the_index_command_reports_what_it_indexed(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async def fake_index() -> tuple[int, int]:
+        return 45, 3
+
+    monkeypatch.setattr("incidentpilot.bootstrap.index_documents", fake_index)
+    assert main(["index"]) == 0
+    assert "indexed 45 runbook sections and 3 resolved incidents" in capsys.readouterr().out

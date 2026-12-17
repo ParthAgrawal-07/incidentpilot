@@ -23,6 +23,8 @@ from incidentpilot.mcp_servers.repo_runbook.code import CodeSearch, PathGlobErro
 from incidentpilot.mcp_servers.repo_runbook.diffs import parse_hunks
 from incidentpilot.mcp_servers.repo_runbook.git import Commit, GitError, GitRepo
 from incidentpilot.mcp_servers.repo_runbook.runbooks import (
+    CachedRunbooks,
+    HybridRunbookSearch,
     KeywordRunbookSearch,
     RunbookFormatError,
     RunbookSearch,
@@ -227,12 +229,12 @@ def build_server(
             str, Field(min_length=2, max_length=300, description="Words, an alert or a symptom.")
         ],
     ) -> RunbooksResult:
-        """Find runbook sections by keyword, best first (at most max_runbook_hits)."""
+        """Find runbook sections by meaning and keywords, best first (at most max_runbook_hits)."""
         try:
             index = await asyncio.to_thread(runbooks)
         except (OSError, RunbookFormatError) as exc:
             raise ToolError(f"runbooks could not be read: {exc}") from exc
-        hits = index.search(query, limits.max_runbook_hits + 1)
+        hits = await index.search(query, limits.max_runbook_hits + 1)
         observed = now()
         items, cut = [], False
         for hit in hits[: limits.max_runbook_hits]:
@@ -270,6 +272,5 @@ def from_settings(settings: RepoSettings) -> MCPServer:
     root = settings.root.resolve()
     layout = RepoLayout(settings.code_dir, settings.services_dir, settings.shared_dirs)
     runbook_dir = root / settings.runbooks_dir
-    return build_server(
-        root, layout, lambda: KeywordRunbookSearch.from_dir(runbook_dir), settings.limits
-    )
+    search = HybridRunbookSearch if settings.runbook_search == "hybrid" else KeywordRunbookSearch
+    return build_server(root, layout, CachedRunbooks(runbook_dir, search), settings.limits)
