@@ -23,8 +23,8 @@ The story allows either Streamlit or a small HTML page for the UI.
 - **Two adapters.** `RedisRunEventLog` keeps one Redis stream per run
   (`incidentpilot:events:<run id>`), appended with `XADD MAXLEN <max>` and read with
   `XREAD BLOCK`. The trim is exact, because an approximate one only drops whole stream nodes
-  of 100 entries and would never trim a short run. It expires it a week after its last event. Any API process can follow any
-  run, and a restart loses nothing. `InMemoryRunEventLog` does the same in one process for
+  of 100 entries and would never trim a short run. A stream expires a week after its last
+  event. Any API process can follow any run, and a restart loses nothing. `InMemoryRunEventLog` does the same in one process for
   local mode and tests; its ids are positions, so they survive trimming.
 - **Server-sent events, not WebSockets.** `GET /v1/runs/{id}/events` is one-way, which is all
   we need, works through proxies and the SSH tunnel as plain HTTP, and the browser's
