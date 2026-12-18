@@ -17,6 +17,7 @@ from incidentpilot.adapters.change_request import GitHubChangeRequest, LocalGitC
 from incidentpilot.adapters.clock import SystemClock
 from incidentpilot.adapters.codebase import RepoCodebase
 from incidentpilot.adapters.events import LoggingEventSink
+from incidentpilot.adapters.fixed_temperature import FixedTemperatureLLM
 from incidentpilot.adapters.groq import DEFAULT_CATALOG, GroqLLMClient
 from incidentpilot.adapters.groq.prompt_guard import GroqPromptGuard
 from incidentpilot.adapters.incident_memory import RetrievalIncidentMemory
@@ -182,9 +183,12 @@ async def llm_client(settings: Settings | None = None) -> AsyncIterator[LLMClien
         tokens_per_minute=resolved.llm_tokens_per_minute,
     )
     async with httpx.AsyncClient(timeout=resolved.llm_timeout_s) as http:
-        yield GroqLLMClient(
+        client: LLMClient = GroqLLMClient(
             http, resolved.groq_api_key, catalog=catalog, base_url=resolved.groq_base_url
         )
+        if resolved.llm_temperature is not None:
+            client = FixedTemperatureLLM(client, resolved.llm_temperature)
+        yield client
 
 
 def default_budget(settings: Settings) -> Budget:

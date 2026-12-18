@@ -11,6 +11,7 @@ from incidentpilot.adapters.change_request import GitHubChangeRequest, LocalGitC
 from incidentpilot.adapters.clock import FixedClock
 from incidentpilot.adapters.codebase import RepoCodebase
 from incidentpilot.adapters.fake_llm import FakeLLM
+from incidentpilot.adapters.fixed_temperature import FixedTemperatureLLM
 from incidentpilot.adapters.groq import GroqLLMClient
 from incidentpilot.adapters.groq.catalog import GPT_OSS_120B
 from incidentpilot.adapters.groq.prompt_guard import GroqPromptGuard
@@ -98,12 +99,21 @@ async def test_the_llm_client_is_groq_with_the_configured_limits(
         assert "gsk_not_a_real_key" not in repr(client)
 
 
+async def test_a_fixed_temperature_wraps_the_llm_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_not_a_real_key")
+
+    async with llm_client(Settings(_env_file=None, llm_temperature=0)) as client:
+        assert isinstance(client, FixedTemperatureLLM)
+        assert client.temperature == 0
+
+
 def test_llm_settings_defaults() -> None:
     settings = Settings(_env_file=None)
     assert settings.groq_base_url == "https://api.groq.com/openai/v1"
     assert settings.llm_timeout_s == 60.0
     assert settings.llm_requests_per_minute is None
     assert settings.llm_tokens_per_minute is None
+    assert settings.llm_temperature is None
 
 
 # ---- fixes (IP-16) -------------------------------------------------------------------------------

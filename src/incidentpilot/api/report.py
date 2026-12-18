@@ -6,7 +6,7 @@ from pydantic import ValidationError
 
 from incidentpilot.api.schemas import Report, StepSummary
 from incidentpilot.domain.models import Alert
-from incidentpilot.domain.review import CRITIC_ACTION, RootCauseReport
+from incidentpilot.domain.review import CRITIC_ACTION, RootCauseReport, evidence_quality
 from incidentpilot.domain.run import Run, StepStatus
 
 
@@ -68,6 +68,7 @@ def build_report(run: Run) -> Report:
         steps=steps,
         usage=run.usage,
         prompts=prompts,
+        evidence_quality=evidence_quality(run.findings(), run.evidence_store(), verified),
     )
 
 

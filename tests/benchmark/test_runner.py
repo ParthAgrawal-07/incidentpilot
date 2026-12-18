@@ -237,3 +237,56 @@ def test_save_result_writes_json(catalog: Catalog, tmp_path: Path) -> None:
     assert path.name == "20261215T000000Z-payments-error-rate.json"
     assert '"root_cause_service"' not in path.read_text()  # ground truth is nested, not flattened
     assert '"ground_truth"' in path.read_text()
+
+
+def test_during_runs_while_the_fault_is_still_active(catalog: Catalog) -> None:
+    stack = FakeStack(alert=_entry("HighErrorRate", "payments"))
+    seen: list[str] = []
+
+    def during(result: object) -> None:
+        seen.append(getattr(result, "status", ""))
+        stack.calls.append("diagnose")
+
+    result = _runner(stack, FakeTime()).run(catalog.get("payments-error-rate"), during=during)
+
+    assert result.status == "alerted"
+    assert seen == ["alerted"]
+    assert stack.calls.index("diagnose") < stack.calls.index("clear_faults")
+
+
+def test_a_failure_during_diagnosis_is_an_error_and_the_fault_is_cleared(
+    catalog: Catalog,
+) -> None:
+    stack = FakeStack(alert=_entry("HighErrorRate", "payments"))
+
+    def during(_result: object) -> None:
+        raise RuntimeError("diagnoser crashed")
+
+    result = _runner(stack, FakeTime()).run(catalog.get("payments-error-rate"), during=during)
+
+    assert result.status == "error"
+    assert result.error is not None
+    assert "diagnoser crashed" in result.error
+    assert stack.calls[-1] == "clear_faults"
+
+
+def test_during_is_not_called_without_an_alert(catalog: Catalog) -> None:
+    stack = FakeStack()
+    called: list[object] = []
+
+    result = _runner(stack, FakeTime(), alert_timeout_s=9).run(
+        catalog.get("payments-error-rate"), during=called.append
+    )
+
+    assert result.status == "timeout"
+    assert called == []
+
+
+def test_a_scenario_warmup_overrides_the_default(catalog: Catalog) -> None:
+    scenario = catalog.get("payments-error-rate").model_copy(update={"warmup_s": 90.0})
+    stack = FakeStack(alert=_entry("HighErrorRate", "payments"))
+    clock = FakeTime()
+
+    _runner(stack, clock).run(scenario)
+
+    assert clock.t >= 90  # the runner's own warm-up is 10 s

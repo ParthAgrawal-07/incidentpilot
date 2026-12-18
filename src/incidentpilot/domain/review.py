@@ -20,7 +20,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, computed_field
 
 from incidentpilot.domain.findings import Evidence, Finding, RootCauseCategory
 from incidentpilot.domain.graph import Step, TaskGraph
@@ -320,6 +320,43 @@ def plan_follow_ups(
     return tuple(pending), tuple(rejected), tuple(steps)
 
 
+class EvidenceQuality(BaseModel):
+    """How much of the evidence a run's findings cited holds up (IP-19, ADR-0021).
+
+    ``cited`` counts the distinct evidence ids any finding of the run cited, kept or not.
+    ``supported`` counts those that are in the run's evidence store *and* back a claim the
+    critic kept. Before the critic has run, ``supported`` only checks the store.
+    ``precision`` is worked out from the counts, so a serialised copy reads back unchanged.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    cited: int = Field(default=0, ge=0)
+    supported: int = Field(default=0, ge=0)
+    reviewed: bool = False
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def precision(self) -> float | None:
+        """supported / cited, or None when nothing was cited."""
+        return self.supported / self.cited if self.cited else None
+
+
+def evidence_quality(
+    findings: Iterable[Finding],
+    store: Mapping[str, Evidence],
+    report: RootCauseReport | None,
+) -> EvidenceQuality:
+    """Evidence precision of a run: the share of cited ids that exist and the critic kept."""
+    cited = {item.id for f in findings for item in f.evidence if item.id is not None}
+    if report is None:
+        kept = cited
+    else:
+        kept = {item.id for f in report.findings for item in f.evidence if item.id is not None}
+    supported = {i for i in cited if i in store and i in kept}
+    return EvidenceQuality(cited=len(cited), supported=len(supported), reviewed=report is not None)
+
+
 def build_report(verified: Iterable[Finding], rejected: Iterable[RejectedClaim]) -> RootCauseReport:
     """The final report from the verified findings and the rejected claims.
 
@@ -355,6 +392,7 @@ __all__ = [
     "CRITIC_ACTION",
     "ClaimVerdict",
     "Critique",
+    "EvidenceQuality",
     "PendingClaim",
     "RejectedClaim",
     "Review",
@@ -364,6 +402,7 @@ __all__ = [
     "apply_verdict",
     "build_report",
     "check_citations",
+    "evidence_quality",
     "plan_follow_ups",
     "recheck_id",
     "review_step",

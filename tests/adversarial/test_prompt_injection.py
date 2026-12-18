@@ -365,9 +365,13 @@ def test_no_agent_or_scheduler_code_makes_or_records_a_decision(path: Path) -> N
     assert "decide" not in calls, path.name
 
 
+GUARDED_CALLERS = {"base.py", "single_agent.py"}
+"""The two places a tool is called: the investigators' ToolCalls and the benchmark baseline."""
+
+
 @pytest.mark.parametrize("path", sorted((SRC / "agents").glob("*.py")))
 def test_tools_are_called_only_through_the_guarded_path(path: Path) -> None:
-    if path.name == "base.py":
+    if path.name in GUARDED_CALLERS:
         return
     assert "tools.call" not in _calls_in(path), path.name
 
@@ -377,4 +381,13 @@ def test_tool_results_pass_the_guard_in_the_one_place_tools_are_called() -> None
     call = source.index("await self._agent.deps.tools.call(")
     guard = source.index("await self._agent.deps.guard.screen(result)")
     keep = source.index("self.results.append(result)")
+    assert call < guard < keep
+
+
+def test_the_single_agent_baseline_screens_every_result_before_using_it() -> None:
+    source = (SRC / "agents" / "single_agent.py").read_text()
+    call = source.index("await self.tools.call(")
+    guard = source.index("await self.guard.screen(raw)")
+    keep = source.index("state.evidence.setdefault(")
+    assert source.count("self.tools.call(") == 1
     assert call < guard < keep

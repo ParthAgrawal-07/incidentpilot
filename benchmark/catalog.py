@@ -12,6 +12,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from demo.common.faults import FaultType
 
 CATALOG_PATH = Path(__file__).with_name("faults.yaml")
+"""The 10 hand-written base scenarios (IP-6)."""
+BENCHMARK_PATH = Path(__file__).with_name("scenarios.yaml")
+"""The 50+ scenario benchmark generated from the base ones (IP-19, ``make bench-generate``)."""
 DemoService = Literal["gateway", "orders", "payments", "inventory"]
 AlertName = Literal["ServiceDown", "HighErrorRate", "HighLatency", "MemoryGrowth"]
 
@@ -35,6 +38,8 @@ class FaultStep(_Strict):
     service: DemoService
     type: FaultType
     params: dict[str, float | str] = Field(default_factory=dict)
+    noise: bool = False
+    """A mild background fault that is not the root cause (it must not fire an alert)."""
 
 
 class CodeChangeStep(_Strict):
@@ -73,6 +78,10 @@ class Scenario(_Strict):
     injection: list[Step] = Field(min_length=1)
     expected_alert: ExpectedAlert
     root_cause: RootCause
+    family: str | None = None
+    """Template a generated scenario came from; None for a hand-written one."""
+    warmup_s: float | None = Field(default=None, ge=0, le=600)
+    """Traffic before the fault starts; None uses the runner's default."""
 
 
 class Catalog(_Strict):
@@ -97,3 +106,8 @@ class Catalog(_Strict):
 
 def load_catalog(path: Path = CATALOG_PATH) -> Catalog:
     return Catalog.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+
+
+def load_benchmark(path: Path = BENCHMARK_PATH) -> Catalog:
+    """The generated benchmark set (``benchmark/scenarios.yaml``)."""
+    return load_catalog(path)

@@ -6,7 +6,7 @@ SRC := src tests demo tools benchmark
 	test-unit test-blackbox test-whitebox test-property coverage test-system gui-install \
 	test-gui test-load test-stress test-mutation test-stack test-live \
 	up down demo-up demo-down demo-load demo-smoke dashboards obs-check obs-smoke \
-	bench-list bench-one bench-all clean api worker e2e eval-retrieval index \
+	bench-list bench-one bench-all bench bench-generate bench-check clean api worker e2e eval-retrieval index \
 	deploy-up deploy-down deploy-logs deploy-index deploy-smoke
 COMPOSE := docker compose -f demo/docker-compose.yml
 # One-VM deploy (docs/deploy.md). FIXES=1 adds fix proposals and gives the worker Docker.
@@ -186,6 +186,15 @@ bench-one: ## Run one scenario against the running stack (SCENARIO=payments-erro
 
 bench-all: ## Run all 10 scenarios one after another (about 45 minutes)
 	uv run python -m benchmark.run_scenario --all
+
+bench-generate: ## Rewrite benchmark/scenarios.yaml (50+ labelled variants) from faults.yaml
+	uv run python -m benchmark.generate
+
+bench-check: ## Fail if benchmark/scenarios.yaml is out of date
+	uv run python -m benchmark.generate --check
+
+bench: ## Score multi-agent vs single-agent, 3 repeats, every scenario (make up; ARGS=--limit 15)
+	uv run python -m benchmark.bench $(ARGS)
 
 clean: ## Remove caches
 	rm -rf .mypy_cache .pytest_cache .ruff_cache .coverage htmlcov

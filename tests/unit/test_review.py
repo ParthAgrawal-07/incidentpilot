@@ -18,6 +18,7 @@ from incidentpilot.domain.review import (
     apply_verdict,
     build_report,
     check_citations,
+    evidence_quality,
     plan_follow_ups,
     recheck_id,
     review_step,
@@ -270,3 +271,39 @@ def test_the_report_round_trips_through_json() -> None:
 
 def test_the_markdown_report_matches_its_snapshot() -> None:
     assert sample_report().to_markdown() == SNAPSHOT.read_text(encoding="utf-8")
+
+
+# ---- evidence precision (IP-19) ---------------------------------------------------------------
+
+
+def test_evidence_precision_counts_cited_ids_that_exist_and_the_critic_kept() -> None:
+    kept = finding("s1", "kept", ev("log:1"), ev("log:2"))
+    dropped = finding("s2", "dropped", ev("log:3"))
+    store = {"log:1": ev("log:1"), "log:2": ev("log:2"), "log:3": ev("log:3")}
+    report = build_report([kept], [])
+
+    quality = evidence_quality([kept, dropped], store, report)
+
+    assert (quality.cited, quality.supported, quality.reviewed) == (3, 2, True)
+    assert quality.precision == pytest.approx(2 / 3)
+
+
+def test_evidence_precision_without_a_review_counts_ids_in_the_store() -> None:
+    f = finding("s1", "c", ev("log:1"), ev("ghost:9"))
+
+    quality = evidence_quality([f], {"log:1": ev("log:1")}, None)
+
+    assert (quality.cited, quality.supported, quality.reviewed) == (2, 1, False)
+    assert quality.precision == 0.5
+
+
+def test_evidence_precision_is_none_when_nothing_was_cited() -> None:
+    quality = evidence_quality([], {}, None)
+
+    assert quality.precision is None
+    assert quality.model_dump()["precision"] is None
+
+
+def test_evidence_quality_reads_back_its_own_json() -> None:
+    quality = evidence_quality([finding("s", "c", ev("log:1"))], {"log:1": ev("log:1")}, None)
+    assert type(quality).model_validate_json(quality.model_dump_json()) == quality
