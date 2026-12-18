@@ -58,9 +58,12 @@ gui = [
 mutation = [
     "mutmut>=3.10.0",
 ]
+comparison = [
+    "langgraph>=1.0",
+]
 
 [tool.uv]
-default-groups = ["dev", "demo"]
+default-groups = ["dev", "demo", "comparison"]
 
 [build-system]
 requires = ["hatchling"]

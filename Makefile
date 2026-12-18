@@ -1,6 +1,6 @@
 # One entry point for every check. CI runs exactly `make check`.
 .DEFAULT_GOAL := help
-SRC := src tests demo tools benchmark
+SRC := src tests demo tools benchmark comparisons
 
 .PHONY: help install lint format typecheck arch test test-integration check docs-check sandbox-image \
 	test-unit test-blackbox test-whitebox test-property coverage test-system gui-install \
@@ -193,7 +193,7 @@ bench-generate: ## Rewrite benchmark/scenarios.yaml (50+ labelled variants) from
 bench-check: ## Fail if benchmark/scenarios.yaml is out of date
 	uv run python -m benchmark.generate --check
 
-bench: ## Score multi-agent vs single-agent, 3 repeats, every scenario (make up; ARGS=--limit 15)
+bench: ## Score multi-agent vs single-agent, 3 repeats, every scenario (make up; ARGS=--limit 15, --systems multi-agent,langgraph)
 	uv run python -m benchmark.bench $(ARGS)
 
 clean: ## Remove caches
