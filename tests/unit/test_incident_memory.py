@@ -15,6 +15,7 @@ from incidentpilot.adapters.incident_memory import (
     incident_from_document,
 )
 from incidentpilot.domain.findings import RootCauseCategory
+from incidentpilot.domain.fix import Approval, Decision
 from incidentpilot.domain.memory import RESOLVED, PastIncident, alert_query, past_incident
 from incidentpilot.domain.models import Alert, Severity
 from incidentpilot.domain.review import RootCauseReport
@@ -70,6 +71,31 @@ def test_a_resolved_run_with_a_root_cause_becomes_a_past_incident() -> None:
         category="application",
     )
     assert incident.search_text().endswith("Root cause: the order cache is never evicted")
+
+
+def decided(decision: Decision) -> Run:
+    approval = Approval(
+        decision=decision, approver="parth", decided_at=ALERT.starts_at, step_id="report"
+    )
+    return resolved().model_copy(update={"approval": approval})
+
+
+def test_an_unreviewed_run_is_remembered_as_critic_verified() -> None:
+    incident = past_incident(resolved())
+    assert incident is not None
+    assert incident.provenance == "critic"
+
+
+def test_an_approved_fix_makes_the_incident_human_confirmed() -> None:
+    incident = past_incident(decided(Decision.APPROVED))
+    assert incident is not None
+    assert incident.provenance == "human"
+
+
+def test_a_rejected_fix_confirms_nothing() -> None:
+    incident = past_incident(decided(Decision.REJECTED))
+    assert incident is not None
+    assert incident.provenance == "critic"
 
 
 def test_partial_runs_count_and_the_alert_service_fills_in() -> None:

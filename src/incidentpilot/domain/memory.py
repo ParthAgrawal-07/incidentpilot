@@ -2,6 +2,7 @@
 
 When a run ends with a verified root cause, it is remembered as a ``PastIncident``. The
 planner is shown the few most similar past incidents for a new alert, as quoted data.
+An incident whose fix a person approved counts as human-confirmed (ADR-0026).
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from incidentpilot.domain.fix import Decision
 from incidentpilot.domain.models import Alert
 from incidentpilot.domain.review import RootCauseReport
 from incidentpilot.domain.run import Run, RunStatus
@@ -78,4 +80,7 @@ def past_incident(run: Run) -> PastIncident | None:
         summary=alert.summary,
         root_cause=report.root_cause,
         category=report.category.value if report.category else None,
+        provenance="human"
+        if run.approval is not None and run.approval.decision is Decision.APPROVED
+        else "critic",
     )

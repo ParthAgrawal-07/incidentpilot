@@ -368,6 +368,7 @@ async def api_runtime(
             default_budget=default_budget(resolved),
             key_ttl_s=resolved.idempotency_ttl_s,
             fixes=fixes,
+            memory=memory,
             events=log,
         )
 
