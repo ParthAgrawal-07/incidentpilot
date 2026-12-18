@@ -22,7 +22,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, computed_field
 
-from incidentpilot.domain.findings import Evidence, Finding, RootCauseCategory
+from incidentpilot.domain.findings import CausalRole, Evidence, Finding, RootCauseCategory
 from incidentpilot.domain.graph import Step, TaskGraph
 
 CRITIC_ACTION = "critic"
@@ -50,6 +50,7 @@ class ClaimVerdict(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
+    role: CausalRole | None = None
     claim_id: int = Field(description="The id of the claim being judged.")
     verdict: Verdict = Field(description="supported, partial or unsupported.")
     reason: str = Field(default="", description="One sentence: what the evidence does show.")
@@ -131,6 +132,18 @@ class RootCauseReport(BaseModel):
         """True when the report names a root cause."""
         return self.root_cause is not None
 
+    @property
+    def configuration_guidance(self) -> str | None:
+        """Configuration lives outside the editable source workspace."""
+        if not self.verified or self.category is not RootCauseCategory.CONFIG:
+            return None
+        return (
+            "Compare the affected service's configuration with its last healthy revision. "
+            "Validate the changed keys and restore the last known good values through "
+            "the deployment system. Check error rate and latency before closing the incident. "
+            "This is operator guidance. No configuration was changed or sandbox-tested."
+        )
+
     def to_json(self) -> dict[str, JsonValue]:
         """The report as plain JSON, for a step output or an API response."""
         data: dict[str, JsonValue] = self.model_dump(mode="json")
@@ -139,7 +152,9 @@ class RootCauseReport(BaseModel):
     def to_markdown(self) -> str:
         """The report as Markdown, for a person (or a ticket)."""
         lines = ["# Root cause report", ""]
-        if self.root_cause is None:
+        if self.root_cause is None and self.findings:
+            lines += ["Insufficient evidence to identify the root cause.", ""]
+        elif self.root_cause is None:
             lines += ["No claim survived review, so no root cause is named.", ""]
         else:
             category = self.category.value if self.category is not None else "unknown"
@@ -155,7 +170,9 @@ class RootCauseReport(BaseModel):
             ]
             lines += [_evidence_line(e) for e in self.evidence]
             lines.append("")
-        others = self.findings[1:]
+        if self.configuration_guidance:
+            lines += ["## Configuration recovery", "", self.configuration_guidance, ""]
+        others = self.findings[1:] if self.root_cause else self.findings
         if others:
             lines += ["## Other verified findings", ""]
             lines += [f"- {f.claim} (confidence {f.confidence:.2f})" for f in others]
@@ -217,7 +234,11 @@ def apply_verdict(
     if verdict.verdict is Verdict.PARTIAL:
         confidence = round(confidence * PARTIAL_CONFIDENCE_FACTOR, 4)
     return finding.model_copy(
-        update={"confidence": confidence, "evidence": (*finding.evidence, *extra)}
+        update={
+            "confidence": confidence,
+            "evidence": (*finding.evidence, *extra),
+            "role": CausalRole.UNCERTAIN if verdict.verdict is Verdict.PARTIAL else verdict.role,
+        }
     )
 
 
@@ -360,25 +381,35 @@ def evidence_quality(
 def build_report(verified: Iterable[Finding], rejected: Iterable[RejectedClaim]) -> RootCauseReport:
     """The final report from the verified findings and the rejected claims.
 
-    The root cause is the most confident verified finding, preferring one that names a
-    category; the timeline is every verified finding's evidence, oldest first.
+    Rank explicit causal findings first. Legacy reviews have no role.
+    Preserve useful symptom evidence when the critic cannot identify a cause.
     """
-    ranked = sorted(verified, key=lambda f: (f.category is not None, f.confidence), reverse=True)
+    ranked = sorted(
+        verified,
+        key=lambda f: (
+            f.role is CausalRole.CAUSE,
+            f.role is None,
+            f.category is not None,
+            len({item.source for item in f.evidence}),
+            f.confidence,
+        ),
+        reverse=True,
+    )
     rejected_claims = tuple(rejected)
     if not ranked:
         return RootCauseReport(root_cause=None, rejected_claims=rejected_claims)
-    top = ranked[0]
+    top = ranked[0] if ranked[0].role in (None, CausalRole.CAUSE) else None
     seen: dict[str, Evidence] = {}
     for finding in ranked:
         for item in finding.evidence:
             seen.setdefault(item.id or f"{item.source}:{item.query}:{item.summary}", item)
     timeline = sorted(seen.values(), key=lambda e: (e.observed_at, e.source, e.summary))
     return RootCauseReport(
-        root_cause=top.claim,
-        service=top.service,
-        category=top.category,
-        confidence=top.confidence,
-        evidence=top.evidence,
+        root_cause=top.claim if top else None,
+        service=top.service if top else None,
+        category=top.category if top else None,
+        confidence=top.confidence if top else 0.0,
+        evidence=top.evidence if top else (),
         findings=tuple(ranked),
         rejected_claims=rejected_claims,
         timeline=tuple(

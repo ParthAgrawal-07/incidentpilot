@@ -59,6 +59,7 @@ jobs:
     timeout-minutes: 180
     env:
       INCIDENTPILOT_LLM_TEMPERATURE: "0"
+      INCIDENTPILOT_INCIDENT_MEMORY_ENABLED: "false"
       SUBSET: ${{ inputs.subset || 'nightly' }}
     steps:
       - uses: actions/checkout@v4
@@ -88,7 +89,8 @@ jobs:
             cat benchmark/results/nightly.md >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Compare with the baseline
-        run: uv run python -m benchmark.compare benchmark/results/nightly.json
+        if: env.SUBSET == 'nightly'
+        run: uv run python -m benchmark.compare benchmark/results/nightly.json --require-nightly
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v4

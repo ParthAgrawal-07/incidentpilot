@@ -4,6 +4,7 @@ server (a few dozen runbook sections) and by tests; Postgres serves the shared i
 from __future__ import annotations
 
 from collections.abc import Sequence
+from math import sumprod
 
 from incidentpilot.retrieval.bm25 import BM25
 from incidentpilot.retrieval.model import Document, Scored
@@ -33,10 +34,7 @@ class InMemoryIndex:
     async def vector_search(
         self, vector: list[float], limit: int, kind: str | None = None
     ) -> list[Scored]:
-        scored = [
-            Scored(i, sum(a * b for a, b in zip(vector, self._vectors[i], strict=True)))
-            for i in self._ids(kind)
-        ]
+        scored = [Scored(i, sumprod(vector, self._vectors[i])) for i in self._ids(kind)]
         scored.sort(key=lambda s: -s.score)
         return scored[:limit]
 

@@ -6,6 +6,8 @@ planner is shown the few most similar past incidents for a new alert, as quoted 
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from incidentpilot.domain.models import Alert
@@ -27,6 +29,7 @@ class PastIncident(BaseModel):
     summary: str = ""
     root_cause: str = Field(min_length=1)
     category: str | None = None
+    provenance: Literal["critic", "human", "resolution"] = "critic"
     score: float = Field(default=0.0, description="How similar it is to the query, if found.")
 
     def search_text(self) -> str:

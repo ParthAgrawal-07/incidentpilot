@@ -1,8 +1,10 @@
 """Persistence port for runs and step results (checkpoints)."""
 
-from typing import Protocol
+from contextlib import AbstractAsyncContextManager
+from typing import Protocol, runtime_checkable
 from uuid import UUID
 
+from incidentpilot.domain.ports.run_queue import Claim, RunQueue
 from incidentpilot.domain.run import Run, StepResult
 
 
@@ -27,3 +29,20 @@ class StateStore(Protocol):
     async def put_step_result(self, key: str, result: StepResult) -> None:
         """Store a step's result under its idempotency key. Storing twice keeps the first."""
         ...
+
+
+class StaleClaimError(RuntimeError):
+    """A newer owner has taken over a checkpoint."""
+
+
+@runtime_checkable
+class DurableStateStore(StateStore, Protocol):
+    """A pending run doubles as its own transactional dispatch record."""
+
+    async def save_for_dispatch(self, run: Run) -> None: ...
+
+    async def dispatch(self, queue: RunQueue, run_id: UUID | None = None) -> None: ...
+
+    def claim_scope(
+        self, claim: Claim, queue: RunQueue, ttl: float
+    ) -> AbstractAsyncContextManager[None]: ...

@@ -55,10 +55,15 @@ def test_every_variant_is_labelled_with_family_timing_and_one_root_cause() -> No
         "dependency-timeout",
         "bad-config",
         "service-down",
+        "cascade",
     }
     for scenario in variants:
         assert scenario.warmup_s is not None
-        assert scenario.expected_alert.service == scenario.root_cause.service
+        if scenario.family == "cascade":
+            assert not scenario.root_cause.accepts(scenario.expected_alert.service)
+            assert scenario.injection[0].service == scenario.root_cause.service
+        else:
+            assert scenario.expected_alert.service == scenario.root_cause.service
         assert scenario.id.startswith(scenario.family or "?")
 
 

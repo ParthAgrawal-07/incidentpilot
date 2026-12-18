@@ -1,5 +1,6 @@
 """BudgetedLLMClient: every call, failed or not, is charged to the run's budget."""
 
+import asyncio
 from decimal import Decimal
 
 import pytest
@@ -128,3 +129,17 @@ async def test_a_call_that_overspends_is_charged_then_reported() -> None:
 
     assert caught.value.limit is BudgetLimit.COST
     assert budget.usage().cost_usd == Decimal("0.0007")
+
+
+async def test_concurrent_calls_cannot_both_consume_last_tokens() -> None:
+    budget = tracker(Budget(max_tokens=500))
+    llm = fake(GOOD_PLAN)
+    client = BudgetedLLMClient(llm, budget)
+    async with budget.reserve(500):
+        waiting = asyncio.create_task(client.complete(plan_request()))
+        await asyncio.sleep(0)
+        assert not llm.requests
+        budget.charge(Usage(tokens=500))
+    with pytest.raises(BudgetExceededError):
+        await waiting
+    assert not llm.requests

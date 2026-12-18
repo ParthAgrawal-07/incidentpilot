@@ -10,10 +10,12 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from incidentpilot.adapters.memory import InMemoryRunQueue
 from incidentpilot.adapters.postgres import PostgresStateStore, async_url, create_engine, migrate
 from incidentpilot.adapters.postgres.engine import downgrade
 from incidentpilot.adapters.postgres.tables import runs
-from incidentpilot.domain.run import RunStatus
+from incidentpilot.domain.ports.state_store import StaleClaimError
+from incidentpilot.domain.run import RunStatus, StepResult, StepState, StepStatus
 from tests.integration.conftest import Services, table_names
 from tests.support.contracts import StateStoreContract
 from tests.support.orchestration import new_run, step
@@ -136,3 +138,36 @@ def test_the_alembic_cli_finds_the_migrations() -> None:
     )
     assert "0001" in result.stdout
     assert "Runs and step results" in result.stdout
+
+
+async def test_outbox_checkpoint_and_expired_writer(engine: AsyncEngine) -> None:
+    store = PostgresStateStore(engine)
+    queue = InMemoryRunQueue()
+    run = new_run(step("a"))
+    await store.save_for_dispatch(run)  # process dies before enqueue
+    await store.dispatch(queue)
+    await store.dispatch(queue)
+    assert list(queue.pending) == [run.id]
+    first = await queue.claim(30, 0)
+    assert first
+    async with store.claim_scope(first, queue, 30):
+        run = run.move_to(RunStatus.RUNNING)
+        result = StepResult(output={"payload": "x" * 2000})
+        await store.put_step_result(run.idempotency_key("a"), result)
+        run = run.with_step("a", StepState(status=StepStatus.SUCCEEDED, output=result.output))
+        await store.save_run(run)
+        async with engine.connect() as conn:
+            doc = await conn.scalar(select(runs.c.document).where(runs.c.id == run.id))
+            assert doc
+            assert "output" not in doc["steps"]["a"]
+        assert await store.load_run(run.id) == run
+        await queue.release(first)
+        second = await queue.claim(30, 0)
+        assert second
+        async with store.claim_scope(second, queue, 30):
+            await store.save_run(run.move_to(RunStatus.SUCCEEDED))
+        with pytest.raises(StaleClaimError):
+            await store.save_run(run)
+        with pytest.raises(StaleClaimError):
+            await store.put_step_result(run.idempotency_key("a"), result)
+    assert await store.load_run(run.id) == run.move_to(RunStatus.SUCCEEDED)

@@ -42,6 +42,7 @@ def frame(stream: int, text: str) -> bytes:
 class FakeDocker:
     """Answers the handful of Engine API calls the sandbox makes, and records them."""
 
+    limits: bool = True
     exit_code: int = 0
     oom: bool = False
     hang: bool = False
@@ -54,6 +55,17 @@ class FakeDocker:
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
         self.calls.append(f"{request.method} {path}")
+        if path == "/info":
+            return httpx.Response(
+                200,
+                json={
+                    "MemoryLimit": True,
+                    "SwapLimit": True,
+                    "CpuCfsPeriod": True,
+                    "CpuCfsQuota": True,
+                    "PidsLimit": self.limits,
+                },
+            )
         if path == "/containers/create":
             self.spec = json.loads(request.content)
             return httpx.Response(self.create_status, json={"Id": "c0ffee" * 6})
@@ -148,7 +160,7 @@ async def test_passing_tests_pass_and_the_container_is_removed() -> None:
     assert result.duration_s == pytest.approx(2.5)
     assert not result.timed_out
     assert docker.removed
-    assert docker.calls[0] == "POST /containers/create"
+    assert docker.calls[:2] == ["GET /info", "POST /containers/create"]
 
 
 async def test_failing_tests_fail() -> None:
@@ -206,3 +218,10 @@ async def test_no_daemon_is_unavailable() -> None:
     box = DockerSandbox(transport=httpx.MockTransport(refuse))
     with pytest.raises(SandboxUnavailableError, match="cannot reach the Docker daemon"):
         await box.run(JOB)
+
+
+async def test_missing_pid_controller_refuses_before_creation() -> None:
+    docker = FakeDocker(limits=False)
+    with pytest.raises(SandboxUnavailableError, match="PidsLimit"):
+        await sandbox(docker).run(JOB)
+    assert docker.calls == ["GET /info"]

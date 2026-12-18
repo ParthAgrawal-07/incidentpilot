@@ -219,3 +219,18 @@ def test_the_repository_must_be_owner_slash_name(repo: Path, repo_name: str) -> 
     http = httpx.AsyncClient()
     with pytest.raises(ValueError, match="owner/name"):
         GitHubChangeRequest(LocalGitChangeRequest(repo), http, TOKEN, repo_name)
+
+
+async def test_reject_unrelated_workspace_drift_on_target_branch(repo: Path) -> None:
+    from dataclasses import replace
+
+    from incidentpilot.adapters.codebase import RepoCodebase
+
+    workspace = await RepoCodebase(repo).workspace("payments")
+    assert workspace
+    approved = replace(request(), tested_digest=workspace.digest(GOOD_DIFF))
+    (repo / "demo/services/other.py").write_text("# later change")
+    git(repo, "add", ".")
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-m", "update")
+    with pytest.raises(ChangeRequestError, match="retest"):
+        await LocalGitChangeRequest(repo).open(approved)

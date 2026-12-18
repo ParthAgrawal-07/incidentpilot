@@ -36,6 +36,7 @@ from incidentpilot.domain.review import (
     RejectedClaim,
     Review,
     RootCauseReport,
+    Verdict,
     apply_verdict,
     build_report,
     check_citations,
@@ -198,6 +199,14 @@ class CriticAgent:
         )
         response = await BudgetedLLMClient(self.deps.llm, ctx.budget).complete(request)
         found = verdicts_by_claim(response.value, len(items))
+        for i, verdict in found.items():
+            visible = {e.id for e in items[i][1][: self.max_evidence_per_claim]}
+            if any(cid not in visible for cid in verdict.citations):
+                found[i] = ClaimVerdict(
+                    claim_id=i,
+                    verdict=Verdict.UNSUPPORTED,
+                    reason="critic cited evidence outside this claim",
+                )
         return [found.get(i) for i in range(len(items))]
 
     def _describe(
@@ -211,6 +220,7 @@ class CriticAgent:
                 "claim_id": i,
                 "claim": finding.claim,
                 "service": finding.service,
+                "category": finding.category,
                 "evidence": [
                     {
                         "id": e.id,

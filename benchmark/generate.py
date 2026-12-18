@@ -247,6 +247,36 @@ def generate(seed: int = SEED, base: Catalog | None = None) -> Catalog:
                 warmup_s=warmup,
             )
         )
+    # Diagnose the caller's symptom, never the faulting service's own alert.
+    paths: tuple[tuple[DemoService, DemoService], ...] = (
+        *CALLS,
+        ("gateway", "payments"),
+        ("gateway", "inventory"),
+    )
+    for caller, root in paths:
+        for variant in variants():
+            if variant.cause.service != root or variant.family not in {
+                "error-rate",
+                "latency",
+                "slow-query",
+            }:
+                continue
+            if not variant.slug.endswith(("-r60", "-700ms", "-800ms")):
+                continue
+            scenarios.append(
+                Scenario(
+                    id=f"cascade-{caller}-{variant.family}-{root}",
+                    family="cascade",
+                    warmup_s=45,
+                    title=(
+                        f"{caller} reports {variant.alert.alertname} after a "
+                        f"{variant.family} fault in {root}"
+                    ),
+                    injection=[variant.step],
+                    expected_alert=ExpectedAlert(alertname=variant.alert.alertname, service=caller),
+                    root_cause=variant.cause,
+                )
+            )
     return Catalog(version=1, scenarios=scenarios)
 
 

@@ -249,6 +249,7 @@ async def test_similar_past_incidents_are_shown_to_the_model_and_recorded() -> N
             "summary": "5xx after a deploy",
             "root_cause": "a null check removed in the last commit",
             "similarity": 0.71,
+            "provenance": "critic",
         }
     ]
 
@@ -292,3 +293,30 @@ async def test_a_memory_failure_never_stops_planning(caplog: pytest.LogCaptureFi
     assert plan.source is PlanSource.MODEL
     assert plan.similar_incidents == ()
     assert "planner: incident memory failed for HighErrorRate" in caplog.messages
+
+
+@pytest.mark.parametrize(
+    "budget", [Budget(max_tokens=0), Budget(max_cost_usd=Decimal(0)), Budget(max_wall_s=0)]
+)
+async def test_empty_budget_skips_model(budget: Budget) -> None:
+    llm = FakeLLM({LLMTask.PLAN: [GOOD]})
+    result = await planner(llm).plan(ALERT, CATALOG, budget)
+    assert result.source is PlanSource.FALLBACK
+    assert not llm.requests
+
+
+async def test_no_retry_after_planner_reaches_token_cap() -> None:
+    llm = FakeLLM({LLMTask.PLAN: [CYCLIC, GOOD]})
+    result = await planner(llm).plan(ALERT, CATALOG, Budget(max_tokens=150))
+    assert len(llm.requests) == 1
+    assert result.usage.tokens == 150
+
+
+async def test_template_route_avoids_planning_call() -> None:
+    llm = FakeLLM()
+    plan = await Planner(llm, PromptRegistry(), template_alerts=frozenset({ALERT.name})).plan(
+        ALERT, CATALOG
+    )
+    assert not llm.requests
+    assert plan.source is PlanSource.TEMPLATE
+    assert "critic" in plan.graph.ids

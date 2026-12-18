@@ -102,6 +102,7 @@ class Run(BaseModel):
     incident_id: UUID | None = None
     graph: TaskGraph
     budget: Budget = Budget()
+    recovery_failures: int = Field(default=0, ge=0)
     status: RunStatus = RunStatus.PENDING
     reason: str | None = Field(default=None, description="Why it ended FAILED or PARTIAL.")
     usage: Usage = Usage()

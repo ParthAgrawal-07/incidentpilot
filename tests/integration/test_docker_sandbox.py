@@ -11,7 +11,7 @@ import os
 
 import pytest
 
-from incidentpilot.adapters.sandbox import DockerSandbox
+from incidentpilot.adapters.sandbox import DockerSandbox, SandboxUnavailableError, missing_limits
 from incidentpilot.domain.fix import SandboxJob, SandboxLimits, SandboxResult
 from tests.integration.conftest import docker_available
 
@@ -26,6 +26,11 @@ def box() -> DockerSandbox:
     from testcontainers.core.docker_client import DockerClient
 
     client = DockerClient().client
+    missing = missing_limits(client.info())
+    if missing and os.environ.get("REQUIRE_SANDBOX_LIMITS") == "1":
+        pytest.fail("Missing Docker resource controls: " + ", ".join(missing))
+    if missing:
+        pytest.skip("requires a Docker host with " + ", ".join(missing))
     try:
         client.images.get(IMAGE)
     except Exception:  # any lookup failure means pull it
@@ -132,3 +137,14 @@ async def test_no_container_is_left_behind(box: DockerSandbox) -> None:
         all=True, filters={"label": "incidentpilot.sandbox"}
     )
     assert left == []
+
+
+async def test_daemon_without_resource_controllers_is_refused() -> None:
+    if not docker_available():
+        pytest.skip("integration tests need Docker")
+    from testcontainers.core.docker_client import DockerClient
+
+    if not missing_limits(DockerClient().client.info()):
+        pytest.skip("this daemon supports all controllers")
+    with pytest.raises(SandboxUnavailableError, match="cannot enforce"):
+        await run(DockerSandbox(image=IMAGE, socket_path=SOCKET), "print('ok')")

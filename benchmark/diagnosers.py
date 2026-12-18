@@ -22,6 +22,7 @@ from benchmark.scoring import Candidate, Diagnosis, DiagnosisStatus
 from incidentpilot.agents.single_agent import BaselineResult
 from incidentpilot.api.schemas import AlertmanagerAlert, Report
 from incidentpilot.api.service import to_alert
+from incidentpilot.domain.findings import CausalRole
 from incidentpilot.domain.models import Alert
 from incidentpilot.domain.run import RunStatus
 
@@ -77,7 +78,7 @@ def from_report(
     run_id: str | None = None,
 ) -> Diagnosis:
     """The diagnosis in an IncidentPilot report: its findings, ranked, and what it cost."""
-    quality = report.evidence_quality
+    quality = report.citation_validity or report.evidence_quality
     return Diagnosis(
         system=system,
         scenario_id=scenario.scenario_id,
@@ -91,6 +92,7 @@ def from_report(
                 claim=f.claim,
             )
             for f in report.findings
+            if f.role in (None, CausalRole.CAUSE)
         ],
         cited_evidence=quality.cited,
         supported_evidence=quality.supported,
@@ -244,6 +246,7 @@ async def live_langgraph(alert: Alert) -> Report:
                 TracedLLMClient(llm),
                 PromptRegistry(),
                 max_steps=settings.plan_max_steps,
+                template_alerts=settings.template_alerts,
                 memory=incident_memory(None, settings),
                 similar_limit=settings.similar_incidents,
             ),
@@ -276,11 +279,36 @@ class LangGraphDiagnoser:
         return from_report(self.name, scenario, repeat, report, seconds, str(report.run_id))
 
 
+class AlertOnlyDiagnoser:
+    """Fixed, tool-free control. Never reads the scenario label or injected fault."""
+
+    name = "alert-only"
+
+    def diagnose(self, scenario: ScenarioResult, repeat: int) -> Diagnosis:
+        alert = alert_of(scenario)
+        categories = {
+            "HighErrorRate": ("application", "config", "network"),
+            "HighLatency": ("application", "database", "code_change"),
+            "MemoryGrowth": ("resource",),
+            "ServiceDown": ("availability",),
+        }
+        return Diagnosis(
+            system=self.name,
+            scenario_id=scenario.scenario_id,
+            repeat=repeat,
+            status="ok",
+            candidates=[
+                Candidate(service=alert.service, category=c) for c in categories.get(alert.name, ())
+            ],
+        )
+
+
 def by_name(names: list[str], api_url: str) -> list[Any]:
     """The diagnosers named on the command line, in that order."""
     known: dict[str, Callable[[], Any]] = {
         MULTI_AGENT: lambda: ApiDiagnoser(base_url=api_url),
         SINGLE_AGENT: BaselineDiagnoser,
+        AlertOnlyDiagnoser.name: AlertOnlyDiagnoser,
         LANGGRAPH: LangGraphDiagnoser,
     }
     unknown = [n for n in names if n not in known]

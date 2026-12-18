@@ -4,7 +4,7 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const ENDED = new Set(["succeeded", "failed", "partial"]);
+
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -82,7 +82,10 @@ function drawRun(run) {
   $("trace").textContent = run.trace_id || "";
   const usage = run.usage || {};
   const parts = [];
-  if (usage.tokens !== undefined) parts.push(`${usage.tokens} tokens`);
+  if (usage.tokens !== undefined) {
+    const tokens = [usage.tokens, run.budget?.max_tokens].filter(n => n != null);
+    parts.push(tokens.join(" / ") + " tokens");
+  }
   if (usage.cost_usd !== undefined) parts.push(`$${Number(usage.cost_usd).toFixed(4)}`);
   if (usage.wall_s !== undefined) parts.push(`${Math.round(usage.wall_s)} s`);
   $("usage").textContent = parts.join(", ");
@@ -94,6 +97,11 @@ function drawFix(run) {
   const fix = run.fix;
   const waiting = run.status === "waiting_approval" && fix && fix.proposal;
   $("decision").hidden = !(fix && fix.proposal);
+  $("sandbox").hidden = !fix?.sandbox;
+  if (fix?.sandbox) {
+    $("sandbox-status").textContent = fix.sandbox.passed ? "Sandbox passed" : "Sandbox failed";
+    $("sandbox-output").textContent = fix.sandbox.output || "No test output recorded.";
+  }
   if (!fix || !fix.proposal) return;
   $("fix-summary").textContent = fix.summary || fix.proposal.rationale || "";
   $("fix-diff").textContent = fix.proposal.diff || "";
@@ -109,29 +117,47 @@ function drawFix(run) {
 function claimLine(finding) {
   const item = el("li");
   item.append(el("div", "claim", finding.claim));
-  const cites = (finding.evidence || []).map((e) => e.id).join(", ");
-  const conf = Math.round((finding.confidence || 0) * 100);
-  item.append(el("div", "cite", `${finding.step_id} · ${conf}% · ${cites}`));
+  const confidence = Math.round((finding.confidence || 0) * 100);
+  const meta = [finding.role, finding.service, finding.category, finding.step_id,
+    "Model confidence " + confidence + "%"];
+  item.append(el("div", "cite", meta.filter(Boolean).join(" · ")));
+  for (const e of finding.evidence || []) {
+    const panel = el("details", "evidence");
+    panel.dataset.id = e.id || "";
+    panel.append(el("summary", null, [e.id, e.source, e.observed_at].filter(Boolean).join(" · ")));
+    panel.append(el("pre", null, e.summary), el("div", "cite", e.query));
+    item.append(panel);
+  }
   return item;
 }
 
-function drawReport(report, markdown) {
-  const state = report.complete
-    ? (report.reviewed ? "Reviewed by the critic." : "Finished, not reviewed.")
-    : "The run is still working; findings appear as steps finish.";
-  $("report-state").textContent = state;
+function drawReport(report) {
+  $("report-state").textContent = report.reviewed ? "Reviewed by the critic."
+    : report.complete ? "Finished without review." : "Preliminary findings. Review pending.";
+  const rejected = report.verified?.rejected_claims || [];
+  $("rejections").hidden = !rejected.length;
+  clear($("rejected"));
+  for (const entry of rejected) {
+    $("rejected").append(el("li", null, entry.claim + " — " + entry.reason));
+  }
   const root = $("root-cause");
   clear(root);
   if (report.root_cause) {
     const box = el("div", "root");
-    box.append(el("strong", null, "Root cause: "));
+    box.append(el("strong", null, report.reviewed ? "Root cause · " : "Hypothesis · "));
     box.append(document.createTextNode(report.root_cause.claim));
     root.append(box);
+  } else if (report.reviewed || report.complete) {
+    root.append(el("p", "waiting_approval", "Insufficient evidence to identify a root cause."));
+  }
+  if (report.configuration_guidance) {
+    root.append(el("p", null, report.configuration_guidance));
   }
   const list = $("findings");
+  const expanded = new Set(Array.from(list.querySelectorAll("details[open]"), d => d.dataset.id));
   clear(list);
   for (const finding of report.findings || []) list.append(claimLine(finding));
-  $("report-md").textContent = markdown;
+  for (const panel of list.querySelectorAll("details")) panel.open = expanded.has(panel.dataset.id);
 }
 
 // ---------- the live timeline ----------
@@ -168,17 +194,34 @@ function addToTimeline(event) {
 function follow(runId) {
   const base = `/v1/runs/${encodeURIComponent(runId)}`;
   let pending = null;
+  let revision = 0;
+  let markdownRevision = 0;
+  const loadMarkdown = async () => {
+    const request = ++markdownRevision;
+    if (!$("markdown").open) return;
+    try {
+      const response = await fetch(base + "/report.md");
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const body = await response.text();
+      if (request === markdownRevision) $("report-md").textContent = body;
+    } catch (error) {
+      if (request === markdownRevision) $("report-md").textContent = error.message;
+    }
+  };
+  $("markdown").addEventListener("toggle", loadMarkdown);
   const refresh = () => {
     if (pending) return;
+    const request = ++revision;
     pending = setTimeout(async () => {
       pending = null;
       try {
-        const [run, report] = await Promise.all([getJson(base), getJson(`${base}/report`)]);
-        const markdown = await (await fetch(`${base}/report.md`)).text();
+        const [run, report] = await Promise.all([getJson(base), getJson(base + "/report")]);
+        if (request !== revision) return;
         drawRun(run);
-        drawReport(report, markdown);
+        drawReport(report);
+        await loadMarkdown();
       } catch (error) {
-        $("live").textContent = `could not load the run: ${error.message}`;
+        if (request === revision) $("live").textContent = "Could not load run. " + error.message;
       }
     }, 150);
   };
@@ -209,23 +252,25 @@ function follow(runId) {
     const action = submit.submitter ? submit.submitter.value : "reject";
     const result = $("decide-result");
     result.textContent = `sending ${action}…`;
-    const response = await fetch(`${base}/${action}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${$("token").value}`,
-      },
-      body: JSON.stringify({
-        approver: $("approver").value,
-        comment: $("comment").value || null,
-      }),
-    });
+    const token = $("token").value;
     $("token").value = "";
-    if (response.ok) {
-      result.textContent = `${action === "approve" ? "Approved" : "Rejected"}.`;
-    } else {
-      const problem = await response.json().catch(() => ({}));
-      result.textContent = `${problem.title || "Failed"}: ${problem.detail || response.status}`;
+    try {
+      const response = await fetch(base + "/" + action, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({
+          approver: $("approver").value,
+          comment: $("comment").value || null,
+        }),
+      });
+      if (response.ok) {
+        result.textContent = action === "approve" ? "Approved." : "Rejected.";
+      } else {
+        const problem = await response.json().catch(() => ({}));
+        result.textContent = problem.detail || problem.title || "HTTP " + response.status;
+      }
+    } catch {
+      result.textContent = "Connection interrupted. Check the run before retrying.";
     }
     refresh();
   });

@@ -29,6 +29,23 @@ curl -X POST localhost:8082/inject-fault -H 'content-type: application/json' \
 make down
 ```
 
+## Upgrading workers
+
+Deploy the API and workers together. Drain running investigations first. Revision
+`0003` adds durable dispatch and a writer token to PostgreSQL. Run
+`uv run alembic upgrade head` before restart. A pending dispatch is retried by the
+worker recovery loop. Running checkpoints can refer to immutable step results, so
+keep those rows until the run ends. Drain workers before downgrading to an older
+reader. Completed snapshots are self-contained.
+
+To bypass the model planner for selected alert names, set
+`INCIDENTPILOT_TEMPLATE_ALERTS='["MemoryGrowth","ServiceDown"]'`.
+This opt-in uses the deterministic service and dependency investigation graph.
+The normal planner charges planning and retry usage against the same limits as
+the investigators. Concurrent calls reserve estimated token capacity. Exact token
+and cost totals arrive from the provider after a call, so an individual call can
+still exceed its estimate.
+
 ## Running workers (IP-8)
 
 Runs are checkpointed in Postgres and queued in Redis, so a worker that dies mid-run is
@@ -139,7 +156,19 @@ root-cause report (root cause, service, category, confidence, evidence, timeline
 Design: [ADR-0016](docs/adr/0016-separate-critic-and-evidence-precision.md), diagrams:
 [critic.md](docs/architecture/critic.md).
 
+The critic distinguishes causes, contributors, symptoms and uncertain findings.
+A reviewed report may contain evidence with no identified cause. The dashboard
+shows the supporting excerpts and rejected hypotheses. Unreviewed findings are
+preliminary. The API separates citation validity from critic support.
+
 ## Proposing a fix (IP-16)
+
+Docker must report memory, swap, CPU quota/period and PID controllers. Otherwise
+the sandbox refuses execution. The approval endpoint checks the sandbox workspace
+and patch digest again, including before writing to the target worktree. Older
+proposals without a digest must be rejected and investigated again. For runtime
+configuration incidents the operator receives recovery guidance. Environment
+values are managed outside the source workspace.
 
 With `INCIDENTPILOT_FIX_ENABLED=true`, a report that blames a code change in a named service
 gets one more step: the fix agent asks the model for a small unified diff to that service, and
@@ -291,5 +320,5 @@ CI (`.github/workflows/ci.yml`) runs `make check` on every pull request and on p
 - [Deploy](docs/deploy.md): run everything on one VM with Docker Compose
 - [Demo system](demo/README.md): the four services IncidentPilot diagnoses, and how to break them
 - [Observability](observability/README.md): Prometheus, Loki, Alertmanager, Grafana and Jaeger for the demo
-- [Benchmark](benchmark/README.md): 54 fault scenarios with ground truth, the runner that replays them, and `make bench`, which scores IncidentPilot against a single-agent baseline
+- [Benchmark](benchmark/README.md): 69 fault scenarios with ground truth, the runner that replays them, and `make bench`, which scores IncidentPilot against single-agent and alert-only baselines
 - [Standup log](docs/standup.md)

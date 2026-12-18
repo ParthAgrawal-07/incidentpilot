@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import asyncio
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 
 from incidentpilot.domain.budget import Budget, BudgetExceededError, BudgetLimit, Usage
 
@@ -26,6 +28,28 @@ class BudgetTracker:
         self._wall_before = spent.wall_s
         self._monotonic = monotonic
         self._started = monotonic()
+        self._reserved = 0
+        self._released = asyncio.Event()
+
+    @asynccontextmanager
+    async def reserve(self, estimate: int) -> AsyncIterator[None]:
+        """Wait when in-flight requests already need the remaining token capacity.
+
+        The provider reports exact spend after each call. Allow one request to
+        proceed on a tight budget and let the client shorten its output.
+        """
+        if self._budget.max_tokens is None:
+            yield
+            return
+        while self._reserved and self._reserved + estimate > (self.remaining_tokens() or 0):
+            await self._released.wait()
+        self._reserved += estimate
+        try:
+            yield
+        finally:
+            self._reserved -= estimate
+            self._released.set()
+            self._released.clear()
 
     @property
     def budget(self) -> Budget:

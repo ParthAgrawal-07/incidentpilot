@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 BASELINE_PATH = Path(__file__).with_name("baseline.json")
 METRICS: dict[str, str] = {
     "top3_accuracy": "Top-3 root-cause accuracy (%)",
-    "evidence_precision": "Evidence precision (%)",
+    "evidence_precision": "Citation validity (%)",
 }
 
 
@@ -120,6 +120,33 @@ def baseline_from(results: dict[str, Any], previous: Baseline) -> Baseline:
     return previous.model_copy(update={"systems": systems})
 
 
+def nightly_errors(results: dict[str, Any]) -> list[str]:
+    """Check NFR-2 and coverage even before an empirical baseline exists."""
+    from benchmark.bench import read_subset
+
+    expected = set(read_subset("nightly").split(","))
+    settings = results.get("settings", {})
+    errors = []
+    if set(settings.get("scenario_ids", [])) != expected or settings.get("repeats") != 1:
+        errors.append("Use the nightly subset and one repeat for this gate.")
+    for system in ("multi-agent", "single-agent"):
+        completed = [
+            s["diagnosis"]["scenario_id"]
+            for s in results.get("scores", [])
+            if s["diagnosis"]["system"] == system and s["diagnosis"]["status"] == "ok"
+        ]
+        if set(completed) != expected or len(completed) != len(expected):
+            errors.append(f"{system} did not complete the entire nightly subset.")
+    summary: dict[str, Any] = next(
+        (s for s in results.get("summaries", []) if s["system"] == "multi-agent"), {}
+    )
+    for metric, floor in (("service_top1_accuracy", 0.70), ("service_top3_accuracy", 0.85)):
+        value = summary.get(metric, {}).get("mean")
+        if value is None or value < floor:
+            errors.append(f"{metric} missing or below {floor:.0%}.")
+    return errors
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("results", type=Path, help="a benchmark/results/<name>.json file")
@@ -127,22 +154,31 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--write-baseline", action="store_true", help="replace the baseline with this run"
     )
+    parser.add_argument(
+        "--require-nightly", action="store_true", help="Require full coverage and NFR-2"
+    )
     args = parser.parse_args(argv)
     results = json.loads(args.results.read_text(encoding="utf-8"))
     baseline = Baseline.model_validate_json(args.baseline.read_text(encoding="utf-8"))
+    errors = nightly_errors(results) if args.require_nightly else []
     if args.write_baseline:
+        if errors or any(row.current is None for row in compare(baseline, results)):
+            print("Incomplete baseline", *errors, file=sys.stderr)
+            return 1
         updated = baseline_from(results, baseline)
         args.baseline.write_text(updated.model_dump_json(indent=2) + "\n", encoding="utf-8")
         print(f"wrote {args.baseline}")
         return 0
     rows = compare(baseline, results)
     text = "## Benchmark against the baseline\n\n" + render(rows, baseline.tolerance_points)
+    if errors:
+        text += "\n" + "\n".join(f"- {e}" for e in errors) + "\n"
     print(text)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with Path(summary).open("a", encoding="utf-8") as handle:
             handle.write(text + "\n")
-    return 1 if any(r.failed for r in rows) else 0
+    return 1 if errors or any(r.failed for r in rows) else 0
 
 
 if __name__ == "__main__":

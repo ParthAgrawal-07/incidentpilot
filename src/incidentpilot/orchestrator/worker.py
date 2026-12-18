@@ -16,8 +16,9 @@ from collections.abc import Awaitable, Callable
 from incidentpilot.domain.memory import past_incident
 from incidentpilot.domain.ports.incident_memory import IncidentMemory
 from incidentpilot.domain.ports.run_queue import Claim, RunQueue
-from incidentpilot.domain.ports.state_store import StateStore
-from incidentpilot.domain.run import Run
+from incidentpilot.domain.ports.state_store import DurableStateStore, StaleClaimError, StateStore
+from incidentpilot.domain.run import Run, RunStatus
+from incidentpilot.orchestrator.context import UnknownActionError
 from incidentpilot.orchestrator.scheduler import DagScheduler
 
 logger = logging.getLogger("incidentpilot.worker")
@@ -69,14 +70,28 @@ class Worker:
 
     async def submit(self, run: Run) -> None:
         """Checkpoint a new run, then queue it. Saving first means a queued id always loads."""
-        await self.store.save_run(run)
-        await self.queue.enqueue(run.id)
+        if isinstance(self.store, DurableStateStore):
+            await self.store.save_for_dispatch(run)
+            await self.store.dispatch(self.queue, run.id)
+        else:
+            await self.store.save_run(run)
+            await self.queue.enqueue(run.id)
 
     async def run_once(self) -> Run | None:
         """Claim one run and execute it. Returns the run as it ended, or None if none ran."""
         claim = await self.queue.claim(self.lease_ttl_s, self.wait_s)
         if claim is None:
             return None
+        if isinstance(self.store, DurableStateStore):
+            try:
+                async with self.store.claim_scope(claim, self.queue, self.lease_ttl_s):
+                    return await self._claimed(claim)
+            except StaleClaimError:
+                logger.warning("stale checkpoint owner for %s", claim.run_id)
+                return None
+        return await self._claimed(claim)
+
+    async def _claimed(self, claim: Claim) -> Run | None:
         run = await self.store.load_run(claim.run_id)
         if run is None:
             logger.warning("run %s was queued but never saved; dropping it", claim.run_id)
@@ -84,16 +99,31 @@ class Worker:
             return None
         try:
             finished = await self._execute(run, claim)
-        except LeaseLostError:
+        except (LeaseLostError, StaleClaimError):
             logger.warning("lost the lease on run %s; another worker will resume it", run.id)
             return None
         except asyncio.CancelledError:
             await self.queue.release(claim)
             raise
-        except Exception:
-            # A bug, not a step failure (the scheduler records those). Take the run off the
-            # queue so it cannot loop forever; its last checkpoint shows where it stopped.
-            await self.queue.complete(claim)
+        except Exception as exc:
+            # If even recovery cannot reach the store, leave the claim to expire.
+            latest = await self.store.load_run(run.id)
+            if latest is None or latest.is_terminal or latest.status is RunStatus.WAITING_APPROVAL:
+                await self.queue.complete(claim)
+                raise
+            if not await self.queue.renew(claim, self.lease_ttl_s):
+                return None
+            failures = latest.recovery_failures + 1
+            latest = latest.model_copy(update={"recovery_failures": failures})
+            if failures >= 3 or isinstance(exc, UnknownActionError):
+                if latest.status is RunStatus.PENDING:
+                    latest = latest.move_to(RunStatus.RUNNING)
+                failed = latest.move_to(RunStatus.FAILED, f"worker failure: {type(exc).__name__}")
+                await self.store.save_run(failed)
+                await self.queue.complete(claim)
+            else:
+                await self.store.save_run(latest)
+                await self.queue.release(claim)
             raise
         if not await self.queue.complete(claim):
             logger.warning("run %s finished after its lease expired", run.id)
@@ -119,16 +149,19 @@ class Worker:
         finished = 0
         next_recovery = self.monotonic()
         while not stop.is_set():
-            if self.monotonic() >= next_recovery:
-                recovered = await self.queue.recover()
-                if recovered:
-                    logger.info("put %d abandoned run(s) back on the queue", len(recovered))
-                next_recovery = self.monotonic() + self.lease_ttl_s
             try:
+                if self.monotonic() >= next_recovery:
+                    if isinstance(self.store, DurableStateStore):
+                        await self.store.dispatch(self.queue)
+                    recovered = await self.queue.recover()
+                    if recovered:
+                        logger.info("put %d abandoned run(s) back on the queue", len(recovered))
+                    next_recovery = self.monotonic() + self.lease_ttl_s
                 if await self.run_once() is not None:
                     finished += 1
             except Exception:
                 logger.exception("worker error; carrying on with the next run")
+                await self.sleep(min(1.0, self.renew_every_s))
         return finished
 
     async def _execute(self, run: Run, claim: Claim) -> Run:
@@ -147,10 +180,17 @@ class Worker:
 
     async def _keep_lease(self, claim: Claim, execution: asyncio.Task[Run]) -> bool:
         """Renew until cancelled. If the lease is gone, stop the execution and return True."""
+        deadline = self.monotonic() + self.lease_ttl_s
         while True:
-            await self.sleep(self.renew_every_s)
+            await self.sleep(min(self.renew_every_s, max(0.0, deadline - self.monotonic())))
+            started = self.monotonic()
+            if started >= deadline:
+                execution.cancel()
+                return True
             try:
-                renewed = await self.queue.renew(claim, self.lease_ttl_s)
+                async with asyncio.timeout(deadline - started):
+                    renewed = await self.queue.renew(claim, self.lease_ttl_s)
+                deadline = started + self.lease_ttl_s
             except Exception:
                 # Renewals run several times per lease, so one failed call is not fatal.
                 logger.warning("could not renew the lease on run %s", claim.run_id, exc_info=True)

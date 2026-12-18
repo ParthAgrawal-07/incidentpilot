@@ -14,6 +14,7 @@ Subclasses only say which tools they may use and how to gather (ADR-0014).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from abc import ABC, abstractmethod
@@ -27,6 +28,7 @@ from pydantic import JsonValue, ValidationError
 from incidentpilot.agents.guard import ToolResultGuard, default_guard
 from incidentpilot.agents.prompts import PromptRegistry
 from incidentpilot.agents.quoting import quote_untrusted
+from incidentpilot.domain.budget import BudgetExceededError, BudgetLimit
 from incidentpilot.domain.events import ClaimDropped, RunEvent, ToolCalled
 from incidentpilot.domain.findings import Evidence
 from incidentpilot.domain.grounding import AgentReport, ground_claims
@@ -125,6 +127,18 @@ class ToolCalls:
         self._allowed = allowed
         self.results: list[ToolResult] = []
         self.errors: list[ToolCallError] = []
+
+    async def batch(self, tool: str, requests: list[dict[str, JsonValue]]) -> None:
+        """At most four concurrent calls, merging results in request order."""
+        for start in range(0, len(requests), 4):
+            batch = requests[start : start + 4]
+            slots = [ToolCalls(self._agent, self._ctx, self._allowed) for _ in batch]
+            async with asyncio.TaskGroup() as group:
+                for slot, args in zip(slots, batch, strict=True):
+                    group.create_task(slot.call(tool, args))
+            for slot in slots:
+                self.results.extend(slot.results)
+                self.errors.extend(slot.errors)
 
     async def call(self, tool: str, arguments: Mapping[str, JsonValue]) -> ToolResult | None:
         """Call one tool. Returns None (and records the error) if the call failed."""
@@ -242,7 +256,24 @@ class InvestigatorAgent(ABC):
         prompt = self.deps.prompts.get(
             self.kind.value, self.deps.prompt_versions.get(self.kind.value)
         )
-        shown = list(evidence.values())[: self.deps.max_evidence]
+        # Bound both count and estimated prompt size. Keep the full store for audit.
+        remaining = ctx.budget.remaining_tokens()
+        if remaining == 0:
+            raise BudgetExceededError(BudgetLimit.TOKENS, ctx.budget.usage())
+        chars = min(24000, remaining * 3) if remaining is not None else 24000
+        shown: list[Evidence] = []
+        for observation in evidence.values():
+            size = len(observation.model_dump_json())
+            if size > chars:
+                continue
+            shown.append(observation)
+            chars -= size
+            if len(shown) >= self.deps.max_evidence:
+                break
+        output["shown_evidence"] = len(shown)
+        if not shown:
+            output["summary"] = "No evidence fits the remaining prompt budget."
+            return StepResult(output=output, evidence=tuple(evidence.values()))
         request = LLMRequest(
             task=LLMTask.SUMMARIZE,
             messages=(
@@ -253,7 +284,9 @@ class InvestigatorAgent(ABC):
             prompt=prompt.ref,
         )
         response = await BudgetedLLMClient(self.deps.llm, ctx.budget).complete(request)
-        grounded = ground_claims(ctx.step.id, response.value, evidence, task.service)
+        grounded = ground_claims(
+            ctx.step.id, response.value, {e.id: e for e in shown if e.id is not None}, task.service
+        )
         for dropped in grounded.dropped:
             logger.warning(
                 "step %s: dropped claim %r: %s", ctx.step.id, dropped.claim, dropped.reason
@@ -267,6 +300,9 @@ class InvestigatorAgent(ABC):
                     reason=dropped.reason,
                 )
             )
+        cited = {cid for claim in response.value.claims for cid in claim.citations}
+        output["citations"] = len(cited)
+        output["valid_citations"] = len(cited.intersection(e.id for e in shown))
         output["summary"] = response.value.summary
         output["prompt"] = prompt.ref
         output["dropped_claims"] = len(grounded.dropped)

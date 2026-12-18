@@ -22,10 +22,25 @@
       <h2 id="title">Run</h2>
       <dl>
         <dt>Status</dt><dd><span id="status" class="badge">loading</span> <span id="reason"></span></dd>
-        <dt>Live</dt><dd id="live">connecting</dd>
+        <dt>Live</dt><dd id="live" role="status">connecting</dd>
         <dt>Trace</dt><dd id="trace"></dd>
         <dt>Used</dt><dd id="usage"></dd>
       </dl>
+    </section>
+
+    <section>
+      <h2>Findings</h2>
+      <p id="report-state"></p>
+      <div id="root-cause"></div>
+      <ol id="findings"></ol>
+      <details id="rejections" hidden>
+        <summary>Rejected hypotheses</summary>
+        <ul id="rejected"></ul>
+      </details>
+      <details id="markdown">
+        <summary>Full report</summary>
+        <pre id="report-md"></pre>
+      </details>
     </section>
 
     <section>
@@ -37,6 +52,10 @@
       <h2>Proposed fix</h2>
       <p id="fix-summary"></p>
       <pre id="fix-diff"></pre>
+      <details id="sandbox" hidden>
+        <summary id="sandbox-status">Sandbox output</summary>
+        <pre id="sandbox-output"></pre>
+      </details>
       <form id="decide">
         <label>Your name <input id="approver" required maxlength="100" autocomplete="name"></label>
         <label>Approval token <input id="token" type="password" required autocomplete="off"></label>
@@ -47,17 +66,6 @@
         </div>
         <p id="decide-result" role="status"></p>
       </form>
-    </section>
-
-    <section>
-      <h2>Findings</h2>
-      <p id="report-state"></p>
-      <div id="root-cause"></div>
-      <ol id="findings"></ol>
-      <details>
-        <summary>Full report</summary>
-        <pre id="report-md"></pre>
-      </details>
     </section>
 
     <section>

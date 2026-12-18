@@ -123,6 +123,12 @@ async def _open_change_request(
     if workspace is None:
         msg = f"no code found for service {proposal.service!r}"
         raise ChangeRequestFailedError(msg)
+    if output.get("tested_digest") != workspace.digest(proposal.diff):
+        msg = (
+            "the code changed since the fix was tested or its snapshot is missing; "
+            "retest before approval"
+        )
+        raise ChangeRequestFailedError(msg)
     try:
         patched, changed = apply_patch(workspace.files, proposal.diff, workspace.editable)
     except PatchError as exc:
@@ -131,6 +137,7 @@ async def _open_change_request(
     request = ChangeRequestInput(
         run_id=run.id,
         proposal=proposal,
+        tested_digest=workspace.digest(proposal.diff),
         approver=approver,
         comment=comment,
         base_files={path: workspace.files[path] for path in changed if path in workspace.files},

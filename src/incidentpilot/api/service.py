@@ -20,7 +20,7 @@ from incidentpilot.domain.ports.clock import Clock
 from incidentpilot.domain.ports.event_log import RunEventLog
 from incidentpilot.domain.ports.idempotency import IdempotencyStore
 from incidentpilot.domain.ports.run_queue import RunQueue
-from incidentpilot.domain.ports.state_store import StateStore
+from incidentpilot.domain.ports.state_store import DurableStateStore, StateStore
 from incidentpilot.domain.run import Run
 from incidentpilot.orchestrator.tracing import run_span
 
@@ -90,20 +90,30 @@ class RunService:
         held = await self.idempotency.remember(key, value, self.key_ttl_s)
         if held is not None:
             return await self._replay(key, held, digest)
+        saved = False
         try:
             with run_span(
                 run_id,
                 "plan",
                 {"incidentpilot.alert": alert.name, "incidentpilot.service": alert.service},
             ) as span:
-                plan = await self.planner.plan(alert, self.catalog)
+                plan = await self.planner.plan(alert, self.catalog, chosen)
                 span.set_attribute("incidentpilot.plan.source", plan.source.value)
                 span.set_attribute("incidentpilot.plan.steps", len(plan.graph.steps))
             run = plan.start_run(self.clock.now(), chosen, run_id=run_id)
-            await self.store.save_run(run)
-            await self.queue.enqueue(run.id)
+            if isinstance(self.store, DurableStateStore):
+                await self.store.save_for_dispatch(run)
+                saved = True
+                try:
+                    await self.store.dispatch(self.queue, run.id)
+                except Exception:
+                    logger.exception("dispatch deferred for saved run %s", run.id)
+            else:
+                await self.store.save_run(run)
+                await self.queue.enqueue(run.id)
         except BaseException:
-            await self.idempotency.forget(key, value)
+            if not saved or not isinstance(self.store, DurableStateStore):
+                await self.idempotency.forget(key, value)
             raise
         logger.info(
             "started run %s for %s on %s (%s plan)", run.id, alert.name, alert.service, plan.source

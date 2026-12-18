@@ -31,13 +31,15 @@ class MetricsAgent(InvestigatorAgent):
     tools: ClassVar[frozenset[str]] = frozenset({"query_metrics"})
 
     async def gather(self, task: AgentTask, tools: ToolCalls) -> None:
-        for promql in metric_queries(task.service):
-            await tools.call(
-                "query_metrics",
+        await tools.batch(
+            "query_metrics",
+            [
                 {
                     "promql": promql,
                     "start": task.start.isoformat(),
                     "end": task.end.isoformat(),
                     "step_s": 15,
-                },
-            )
+                }
+                for promql in metric_queries(task.service)
+            ],
+        )

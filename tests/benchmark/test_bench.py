@@ -23,6 +23,7 @@ from benchmark.bench import (
     write_results,
 )
 from benchmark.catalog import Catalog, Scenario, load_benchmark
+from benchmark.compare import nightly_errors
 from benchmark.diagnosers import (
     LANGGRAPH,
     MULTI_AGENT,
@@ -529,3 +530,39 @@ def test_cli_lists_a_subset_and_rejects_a_missing_one(capsys: pytest.CaptureFixt
     assert len(capsys.readouterr().out.splitlines()) == 15
     assert main(["--list", "--subset", "no-such-subset"]) == 2
     assert "no-such-subset" in capsys.readouterr().err
+
+
+def test_resume_orphaned_diagnosis_and_filter_subset(catalog: Catalog, tmp_path: Path) -> None:
+    path = tmp_path / "audit.jsonl"
+    system = Scripted(MULTI_AGENT, set(IDS))
+    bench = Bench(FakeRunner(catalog), [system], Journal(path), repeats=1)
+    selected = scenarios(catalog)
+    bench.run(selected[1:])
+    d = system.diagnose(alerted(selected[0]), 1)
+    bench.journal.record(d.model_copy(update={"status": "failed"}))
+    bench.journal = Journal(path)
+    runs = bench.run(selected[:1])
+    assert len(runs.scores) == 1
+    assert not runs.scores[0].top1
+    assert not runs.scores[0].top3
+
+
+def test_nightly_checks_service_accuracy_and_coverage(catalog: Catalog, tmp_path: Path) -> None:
+    chosen = select(catalog.scenarios, read_subset("nightly"), None)
+    ids = {s.id for s in chosen}
+    controls = by_name(["alert-only"], "unused")
+    bench = Bench(
+        FakeRunner(catalog),
+        [Scripted(MULTI_AGENT, ids), Scripted(SINGLE_AGENT, ids), *controls],
+        Journal(tmp_path / "night.jsonl"),
+        repeats=1,
+    )
+    data = bench.run(chosen).model_dump(mode="json")
+    data["settings"] = {"scenario_ids": sorted(ids), "repeats": 1}
+    assert not nightly_errors(data)
+    control = next(item for item in data["cascades"] if item["system"] == "alert-only")
+    assert control["service_top3_accuracy"]["mean"] == 0
+    data["summaries"][0]["service_top1_accuracy"]["mean"] = 0.5
+    assert len(nightly_errors(data)) == 1
+    data["scores"] = []
+    assert len(nightly_errors(data)) == 3

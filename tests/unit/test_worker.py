@@ -402,3 +402,22 @@ async def test_run_forever_survives_a_failing_run(caplog: pytest.LogCaptureFixtu
         finished, _ = await asyncio.gather(worker.run_forever(stop), stopper())
     assert finished == 1
     assert "worker error; carrying on with the next run" in caplog.messages
+
+
+async def test_checkpoint_outage_requeues_once() -> None:
+    class Flaky(InMemoryStateStore):
+        async def save_run(self, run: Run) -> None:
+            if self.saves == 1:
+                self.saves += 1
+                raise ConnectionError
+            await super().save_run(run)
+
+    worker, queue, _, _ = make(store=Flaky())
+    run = new_run(step("a"))
+    await worker.submit(run)
+    with pytest.raises(ConnectionError):
+        await worker.run_once()
+    assert ("release", run.id) in queue.calls
+    result = await worker.run_once()
+    assert result
+    assert result.status is RunStatus.SUCCEEDED

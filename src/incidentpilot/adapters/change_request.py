@@ -26,6 +26,7 @@ from pathlib import Path
 import httpx
 from pydantic import SecretStr
 
+from incidentpilot.adapters.codebase import RepoCodebase
 from incidentpilot.domain.fix import ChangeRequest, ChangeRequestInput, ChangeRequestKind
 
 logger = logging.getLogger(__name__)
@@ -108,6 +109,11 @@ class LocalGitChangeRequest:
         return commit
 
     def _write(self, tree: Path, request: ChangeRequestInput) -> None:
+        if request.tested_digest:
+            snapshot = RepoCodebase(tree).read_workspace(request.proposal.service)
+            if snapshot is None or snapshot.digest(request.proposal.diff) != request.tested_digest:
+                msg = "branch base differs from the tested workspace; retest before approval"
+                raise ChangeRequestError(msg)
         for path, text in request.patched_files.items():
             target = (tree / path).resolve()
             if not target.is_relative_to(tree.resolve()):

@@ -1,17 +1,17 @@
 # The 15 scenarios the nightly evals run (IP-20, ADR-0022). Every category, every service,
-# both bad commits and five noisy ones; mostly short warm-ups to keep the job near an hour.
+# both bad commits and five cascades; mostly short warm-ups to keep the job near an hour.
 payments-bad-commit-fee-fraction
 inventory-bad-commit-n-plus-one
 orders-inventory-timeout
 payments-down
 error-rate-gateway-r60-w20
-error-rate-inventory-r15-w20-noisy
+cascade-orders-error-rate-inventory
 latency-gateway-1500ms-w20-noisy
-latency-inventory-1500ms-w20
-slow-query-orders-2000ms-w20
+cascade-gateway-latency-payments
+cascade-orders-slow-query-payments
 slow-query-orders-800ms-w45-noisy
 memory-leak-payments-4-w20-noisy
-memory-leak-orders-2-w20
-dependency-timeout-orders-to-inventory-w20
+cascade-gateway-slow-query-inventory
+cascade-gateway-error-rate-orders
 bad-config-payments-fee-percent-12-w20-noisy
 service-down-orders-w20

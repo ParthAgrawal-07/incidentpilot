@@ -1,7 +1,7 @@
 """The eval runner: every benchmark scenario, every system, three repeats, one results table.
 
 make up            # the stack, with the API started with INCIDENTPILOT_LLM_TEMPERATURE=0
-make bench         # all 54 scenarios (benchmark/scenarios.yaml)
+make bench         # all generated scenarios (benchmark/scenarios.yaml)
 python -m benchmark.bench --only payments-error-rate,orders-slow-query --repeats 1
 python -m benchmark.bench --limit 15 --systems multi-agent
 python -m benchmark.bench --subset nightly --repeats 1 --systems multi-agent,langgraph
@@ -109,6 +109,7 @@ class Runs(BaseModel):
     summaries: list[SystemSummary]
     scores: list[Score]
     not_alerted: list[ScenarioOutcome]
+    cascades: list[SystemSummary] = []
 
 
 RunScenario = Callable[[Scenario, Callable[[ScenarioResult], None]], ScenarioResult]
@@ -134,17 +135,42 @@ class Bench:
         ]
 
     def run(self, scenarios: Iterable[Scenario]) -> Runs:
-        for scenario in scenarios:
+        selected = {s.id: s for s in scenarios}
+        for scenario in selected.values():
+            prior = self.journal.outcomes.get(scenario.id)
+            if prior and prior.ground_truth != scenario.root_cause:
+                msg = f"ground truth changed for {scenario.id}, use a new journal"
+                raise ValueError(msg)
             if not self.pending(scenario.id):
+                if prior is None:
+                    # Legacy journals wrote the outcome after the last diagnosis.
+                    self.journal.record_outcome(
+                        ScenarioOutcome(
+                            scenario_id=scenario.id,
+                            status="alerted",
+                            ground_truth=scenario.root_cause,
+                        )
+                    )
                 self.log(f"[{scenario.id}] already done, skipping")
                 continue
             result = self.run_scenario(scenario, self._diagnose)
-            self.journal.record_outcome(outcome_of(result))
             if result.status != "alerted":
+                self.journal.record_outcome(outcome_of(result))
                 self.log(f"[{scenario.id}] {result.status}: not diagnosed")
-        return self.results()
+        runs = self.results(set(selected))
+        cross = {
+            s.id for s in selected.values() if not s.root_cause.accepts(s.expected_alert.service)
+        }
+        return runs.model_copy(
+            update={
+                "cascades": summarise(
+                    item for item in runs.scores if item.diagnosis.scenario_id in cross
+                )
+            }
+        )
 
     def _diagnose(self, result: ScenarioResult) -> None:
+        self.journal.record_outcome(outcome_of(result))
         todo = self.pending(result.scenario_id)
 
         def one(item: tuple[Diagnoser, int]) -> None:
@@ -159,8 +185,9 @@ class Bench:
         with ThreadPoolExecutor(max_workers=max(1, self.parallel)) as pool:
             list(pool.map(one, todo))
 
-    def results(self) -> Runs:
-        truth = {o.scenario_id: o.ground_truth for o in self.journal.outcomes.values()}
+    def results(self, selected: set[str]) -> Runs:
+        outcomes = [o for o in self.journal.outcomes.values() if o.scenario_id in selected]
+        truth = {o.scenario_id: o.ground_truth for o in outcomes}
         wanted = {d.name for d in self.diagnosers}
         scores = [
             score(d, truth[d.scenario_id])
@@ -172,7 +199,7 @@ class Bench:
         summaries = sorted(summarise(scores), key=lambda s: order.get(s.system, len(order)))
         not_alerted = [
             o
-            for o in self.journal.outcomes.values()
+            for o in outcomes
             if o.status != "alerted"
             and not any(s.diagnosis.scenario_id == o.scenario_id for s in scores)
         ]
@@ -183,6 +210,8 @@ def render_markdown(name: str, runs: Runs, scenarios: int) -> str:
     lines = [f"# Benchmark {name}", "", markdown_table(runs.summaries)]
     diagnosed = len({s.diagnosis.scenario_id for s in runs.scores})
     lines.append(f"{diagnosed} of {scenarios} scenarios diagnosed.")
+    if runs.cascades:
+        lines += ["", "## Cross-service incidents", "", markdown_table(runs.cascades)]
     if runs.not_alerted:
         lines += ["", "Scenarios whose alert never fired (not scored):", ""]
         lines += [f"- {o.scenario_id}: {o.status}" for o in runs.not_alerted]
@@ -232,9 +261,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--catalog", type=Path, default=BENCHMARK_PATH)
     parser.add_argument(
         "--systems",
-        default=f"{MULTI_AGENT},{SINGLE_AGENT}",
+        default=f"{MULTI_AGENT},{SINGLE_AGENT},alert-only",
         help="comma-separated systems to score: multi-agent, single-agent, langgraph "
-        "(default: multi-agent,single-agent)",
+        "or alert-only (default: multi-agent,single-agent,alert-only)",
     )
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument(
@@ -295,6 +324,7 @@ def main(argv: list[str] | None = None) -> int:
     runs = bench.run(scenarios)
     settings = {
         "catalog": str(args.catalog),
+        "scenario_ids": [s.id for s in scenarios],
         "scenarios": len(scenarios),
         "systems": [d.name for d in diagnosers],
         "repeats": args.repeats,

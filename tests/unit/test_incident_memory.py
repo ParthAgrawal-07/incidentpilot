@@ -246,3 +246,12 @@ async def test_a_memory_failure_is_logged_and_the_run_still_finishes(
     assert finished is not None
     assert store.runs[run.id].status is RunStatus.SUCCEEDED
     assert f"could not remember run {run.id} in incident memory" in caplog.messages
+
+
+async def test_prefer_confirmed_incident_over_identical_model_hint() -> None:
+    index = memory()
+    unconfirmed = INCIDENTS[0]
+    confirmed = unconfirmed.model_copy(update={"id": "confirmed", "provenance": "resolution"})
+    await index.remember(unconfirmed)
+    await index.remember(confirmed)
+    assert (await index.similar(ALERT, 2))[0].id == "confirmed"

@@ -25,9 +25,13 @@ class CodeAgent(InvestigatorAgent):
         if commits is not None:
             before_alert = [c for c in commits.items if c.observed_at <= task.alert.starts_at]
             newest = sorted(before_alert, key=lambda c: c.observed_at, reverse=True)
-            for commit in newest[: self.max_diffs]:
-                sha = commit.data.get("sha")
-                if isinstance(sha, str) and sha:
-                    await tools.call("show_diff", {"commit": sha})
+            await tools.batch(
+                "show_diff",
+                [
+                    {"commit": sha}
+                    for commit in newest[: self.max_diffs]
+                    if isinstance(sha := commit.data.get("sha"), str) and sha
+                ],
+            )
         query = " ".join(part for part in (task.alert.name, task.service, task.question) if part)
         await tools.call("search_runbooks", {"query": query[:300]})

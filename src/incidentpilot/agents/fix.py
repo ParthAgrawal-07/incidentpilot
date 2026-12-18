@@ -102,6 +102,7 @@ class FixAgent:
             "summary": _summary(proposal, result),
             "prompt": self._prompt_ref(),
             "status": "tested" if result.passed else "tests_failed",
+            "tested_digest": workspace.digest(proposal.diff),
             "proposal": proposal.model_dump(mode="json"),
             "sandbox": result.model_dump(mode="json"),
         }
