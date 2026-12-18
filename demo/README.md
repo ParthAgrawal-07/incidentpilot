@@ -34,6 +34,9 @@ payments `POST /charge`, inventory `GET /stock/{item}`.
 | `bad_config` | `key` (`fee_percent`), `value` (`-5`) | 500s with a config error in the logs |
 | `dependency_timeout` | `target` (`*` or a service name) | 504s and `dependency_errors_total{reason="timeout"}` |
 | `slow_query` | `ms` (1500) | `db_query_duration_seconds` and "slow query" warnings |
+| `quiet_logs` | none | none: the service writes no log lines (as if log shipping broke) |
+| `quiet_metrics` | none | none: `/metrics` answers with no samples, so `up` stays 1 and no alert fires on it |
+| `log_noise` | `message` (`cache refresh failed: connection reset`), `rate` (0.5) | misleading error lines; the service still answers normally |
 
 Example:
 ```bash

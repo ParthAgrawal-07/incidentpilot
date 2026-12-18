@@ -1,0 +1,13 @@
+diff --git a/demo/services/orders.py b/demo/services/orders.py
+index e8cbd94..2e03428 100644
+--- a/demo/services/orders.py
++++ b/demo/services/orders.py
+@@ -38,7 +38,7 @@ def build(ctx: ServiceContext | None = None) -> FastAPI:
+         )
+         await ctx.query("insert_order")
+         return {
+-            "order_id": uuid.uuid4().hex,
++            "order_id": f"ord-{uuid.uuid4().hex}",
+             "item": order.item,
+             "qty": order.qty,
+             "amount": amount,

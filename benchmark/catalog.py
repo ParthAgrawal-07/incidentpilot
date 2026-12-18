@@ -67,6 +67,9 @@ class RootCause(_Strict):
     acceptable_services: list[DemoService] = Field(default_factory=list)
     category: Category
     explanation: str = Field(min_length=20)
+    expect_no_cause: bool = False
+    """The evidence cannot show the cause, so the right answer is to name none (IP-31).
+    ``service`` and ``category`` still say what was injected, for service accuracy."""
 
     def accepts(self, service: str) -> bool:
         return service == self.service or service in self.acceptable_services

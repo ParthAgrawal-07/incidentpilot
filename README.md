@@ -320,5 +320,5 @@ CI (`.github/workflows/ci.yml`) runs `make check` on every pull request and on p
 - [Deploy](docs/deploy.md): run everything on one VM with Docker Compose
 - [Demo system](demo/README.md): the four services IncidentPilot diagnoses, and how to break them
 - [Observability](observability/README.md): Prometheus, Loki, Alertmanager, Grafana and Jaeger for the demo
-- [Benchmark](benchmark/README.md): 69 fault scenarios with ground truth, the runner that replays them, and `make bench`, which scores IncidentPilot against single-agent and alert-only baselines
+- [Benchmark](benchmark/README.md): 79 fault scenarios with ground truth (25 where the alerting service is not the cause, and a held-out set), the runner that replays them, and `make bench`, which scores IncidentPilot against single-agent and alert-only baselines
 - [Standup log](docs/standup.md)

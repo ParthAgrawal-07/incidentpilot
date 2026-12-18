@@ -1,3 +1,5 @@
+import logging
+
 import pytest
 
 from demo.common.faults import FaultType
@@ -115,3 +117,44 @@ def test_fee_for(amount: float, percent: str, fee: float) -> None:
 def test_fee_for_rejects_out_of_range(percent: str) -> None:
     with pytest.raises(InvalidConfigError):
         fee_for(10, percent)
+
+
+class Lines(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__()
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+
+def _listen(demo: Demo, service: str) -> Lines:
+    lines = Lines()
+    demo.contexts[service].log.addHandler(lines)
+    return lines
+
+
+def test_quiet_logs_silence_the_service_but_not_its_errors(demo: Demo) -> None:
+    lines = _listen(demo, "payments")
+    _inject(demo, "payments", FaultType.QUIET_LOGS)
+    _inject(demo, "payments", FaultType.ERROR_RATE, rate=1.0)
+    assert demo.clients["gateway"].get("/checkout").status_code == 502
+    assert lines.records == []
+    assert "http_errors_total" in demo.clients["payments"].get("/metrics").text
+
+
+def test_quiet_metrics_answer_the_scrape_with_no_samples(demo: Demo) -> None:
+    _inject(demo, "inventory", FaultType.QUIET_METRICS)
+    metrics = demo.clients["inventory"].get("/metrics")
+    assert metrics.status_code == 200  # Prometheus still sees up == 1
+    assert metrics.text == ""
+    assert demo.clients["gateway"].get("/checkout").status_code == 200
+
+
+def test_log_noise_logs_a_misleading_error_while_the_service_works(demo: Demo) -> None:
+    lines = _listen(demo, "orders")
+    _inject(demo, "orders", FaultType.LOG_NOISE, message="inventory cache stale", rate=1.0)
+    assert demo.clients["gateway"].get("/checkout").status_code == 200
+    errors = [r.getMessage() for r in lines.records if r.levelno == logging.ERROR]
+    assert errors == ["inventory cache stale"]
+    assert "http_errors_total{" not in demo.clients["orders"].get("/metrics").text

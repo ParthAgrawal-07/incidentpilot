@@ -64,7 +64,7 @@ class Score(BaseModel):
     top3: bool
     abstained: bool
     """Finished but named no root cause (an "insufficient evidence" report). Counted apart
-    from failures; on these scenarios every one has a known cause, so it is also wrong."""
+    from failures. Right only where the ground truth expects no cause (``expect_no_cause``)."""
     evidence_precision: float | None
 
 
@@ -97,13 +97,20 @@ def score(diagnosis: Diagnosis, truth: RootCause) -> Score:
         else None
     )
     services = list(dict.fromkeys(c.service for c in ranked if c.service))
+    abstained = diagnosis.status == "ok" and not ranked
+    if truth.expect_no_cause:
+        # Naming no cause is the right answer here, and naming any cause is wrong.
+        top1 = top3 = abstained
+    else:
+        top1 = bool(ranked) and matches(ranked[0], truth)
+        top3 = any(matches(c, truth) for c in ranked[:3])
     return Score(
         diagnosis=diagnosis,
         service_top1=bool(services) and truth.accepts(services[0]),
         service_top3=any(truth.accepts(service) for service in services[:3]),
-        top1=bool(ranked) and matches(ranked[0], truth),
-        top3=any(matches(c, truth) for c in ranked[:3]),
-        abstained=diagnosis.status == "ok" and not ranked,
+        top1=top1,
+        top3=top3,
+        abstained=abstained,
         evidence_precision=precision,
     )
 

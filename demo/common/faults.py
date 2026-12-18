@@ -22,6 +22,12 @@ class FaultType(StrEnum):
     BAD_CONFIG = "bad_config"
     DEPENDENCY_TIMEOUT = "dependency_timeout"
     SLOW_QUERY = "slow_query"
+    QUIET_LOGS = "quiet_logs"
+    """The service writes no log lines, as if its log shipping broke."""
+    QUIET_METRICS = "quiet_metrics"
+    """/metrics answers with no samples: the scrape succeeds, so ``up`` stays 1."""
+    LOG_NOISE = "log_noise"
+    """A healthy service logs a misleading error on some requests; it still answers fine."""
 
 
 # Default parameters per fault, overridable in the request's params.
@@ -32,6 +38,9 @@ DEFAULT_PARAMS: dict[FaultType, dict[str, float | str]] = {
     FaultType.BAD_CONFIG: {"key": "fee_percent", "value": "-5"},
     FaultType.DEPENDENCY_TIMEOUT: {"target": "*"},
     FaultType.SLOW_QUERY: {"ms": 1500.0},
+    FaultType.QUIET_LOGS: {},
+    FaultType.QUIET_METRICS: {},
+    FaultType.LOG_NOISE: {"message": "cache refresh failed: connection reset", "rate": 0.5},
 }
 
 
@@ -117,3 +126,16 @@ class FaultInjector:
 
     def extra_query_s(self) -> float:
         return self._number(FaultType.SLOW_QUERY, "ms") / 1000
+
+    def logs_quiet(self) -> bool:
+        return self._get(FaultType.QUIET_LOGS) is not None
+
+    def metrics_quiet(self) -> bool:
+        return self._get(FaultType.QUIET_METRICS) is not None
+
+    def noise_message(self) -> str | None:
+        """The misleading error to log for this request, if log noise is on and it hits."""
+        fault = self._get(FaultType.LOG_NOISE)
+        if fault is None or self._rng.random() >= float(fault.params["rate"]):
+            return None
+        return str(fault.params["message"])

@@ -148,3 +148,22 @@ def test_markdown_table_has_a_row_per_metric_and_a_column_per_system() -> None:
     assert "| Citation validity (%) | n/a | n/a |" in lines
     assert "| Median time to diagnosis (s) | 12.0 | 4.0 |" in lines
     assert "1 repeat(s)" in table
+
+
+NO_CAUSE = TRUTH.model_copy(update={"expect_no_cause": True})
+
+
+def test_where_no_cause_can_be_known_naming_none_is_right() -> None:
+    right = score(diag(), NO_CAUSE)
+    assert (right.top1, right.top3, right.abstained) == (True, True, True)
+
+
+def test_where_no_cause_can_be_known_naming_any_cause_is_wrong() -> None:
+    guessed = score(diag(cand("orders")), NO_CAUSE)
+    assert (guessed.top1, guessed.top3) == (False, False)
+    assert guessed.service_top1  # the service it named is still the injected one
+
+
+def test_a_failed_diagnosis_is_never_a_right_abstention() -> None:
+    failed = score(diag(status="failed"), NO_CAUSE)
+    assert (failed.top1, failed.abstained) == (False, False)
