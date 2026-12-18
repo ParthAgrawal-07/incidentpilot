@@ -13,7 +13,15 @@ from typing import Any
 import httpx
 import pytest
 
-from benchmark.bench import Bench, Journal, main, render_markdown, select, write_results
+from benchmark.bench import (
+    Bench,
+    Journal,
+    main,
+    read_subset,
+    render_markdown,
+    select,
+    write_results,
+)
 from benchmark.catalog import Catalog, Scenario, load_benchmark
 from benchmark.diagnosers import (
     MULTI_AGENT,
@@ -455,3 +463,27 @@ def test_cli_rejects_unknown_scenarios_and_systems(capsys: pytest.CaptureFixture
     err = capsys.readouterr().err
     assert "nope" in err
     assert "unknown system" in err
+
+
+def test_the_nightly_subset_has_fifteen_known_scenarios_covering_every_category(
+    catalog: Catalog,
+) -> None:
+    chosen = select(catalog.scenarios, read_subset("nightly"), None)
+    assert len(chosen) == 15
+    assert {s.root_cause.category for s in chosen} == {
+        s.root_cause.category for s in catalog.scenarios
+    }
+    assert {s.root_cause.service for s in chosen} == {"gateway", "orders", "payments", "inventory"}
+
+
+def test_a_subset_can_be_a_file(tmp_path: Path, catalog: Catalog) -> None:
+    path = tmp_path / "mine.txt"
+    path.write_text("# comment\npayments-down\n\norders-memory-leak\n", encoding="utf-8")
+    assert read_subset(str(path)) == "payments-down,orders-memory-leak"
+
+
+def test_cli_lists_a_subset_and_rejects_a_missing_one(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--list", "--subset", "nightly"]) == 0
+    assert len(capsys.readouterr().out.splitlines()) == 15
+    assert main(["--list", "--subset", "no-such-subset"]) == 2
+    assert "no-such-subset" in capsys.readouterr().err

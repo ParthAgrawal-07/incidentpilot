@@ -39,6 +39,28 @@ the critic kept (for the baseline: that a tool returned). `--parallel N` runs N 
 once during a scenario; scenarios always run one by one. The results folder is git-ignored;
 commit a run you want to keep with `git add -f`.
 
+## Nightly smoke run and the baseline
+
+The nightly workflow (`.github/workflows/nightly-evals.yml`, ADR-0022) runs the 15 scenarios in
+`subsets/nightly.txt` once per system and compares the result with `baseline.json`:
+
+```bash
+make bench ARGS="--subset nightly --repeats 1 --name nightly"
+uv run python -m benchmark.compare benchmark/results/nightly.json       # table, exit 1 on a regression
+```
+
+A metric fails when it is more than `tolerance_points` (5) below the baseline, or missing from
+the results. The committed baseline starts with `null` metrics, which never fail. After the first
+nightly run you are happy with, download its `nightly-bench` artifact and write it in:
+
+```bash
+uv run python -m benchmark.compare path/to/nightly.json --write-baseline
+git add benchmark/baseline.json
+```
+
+Before a release, run the full 54 scenarios with three repeats (`make bench`) and keep the
+results with `git add -f benchmark/results/<date>.*`.
+
 ## The 54 scenarios (`scenarios.yaml`)
 
 `make bench-generate` rewrites `scenarios.yaml` from `faults.yaml` and the templates in

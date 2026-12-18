@@ -80,8 +80,12 @@ async def test_a_killed_worker_resumes_from_the_last_checkpoint(
     try:
 
         async def mid_run() -> Run | None:
+            # Look at the flag first: the step's RUNNING state is saved before its handler
+            # sets it, so a run loaded after seeing the flag always shows the step running.
+            if await redis.get("hanging") != b"logs":
+                return None
             saved = await store.load_run(run.id)
-            if saved is None or await redis.get("hanging") != b"logs":
+            if saved is None:
                 return None
             done = saved.steps["metrics"].status is saved.steps["deploys"].status
             return saved if done and saved.steps["deploys"].status is StepStatus.SUCCEEDED else None
