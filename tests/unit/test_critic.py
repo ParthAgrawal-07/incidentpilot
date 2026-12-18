@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -20,7 +21,14 @@ from incidentpilot.domain.events import ClaimRejected
 from incidentpilot.domain.findings import Evidence, Finding, RootCauseCategory
 from incidentpilot.domain.graph import Step, TaskGraph
 from incidentpilot.domain.llm import LLMRequest, LLMTask, LLMUnavailableError
-from incidentpilot.domain.review import Review, RootCauseReport, review_step, with_review
+from incidentpilot.domain.ranking import RankingContext
+from incidentpilot.domain.review import (
+    RANKING_INPUT,
+    Review,
+    RootCauseReport,
+    review_step,
+    with_review,
+)
 from incidentpilot.domain.run import Run, RunStatus, StepResult, StepStatus
 from incidentpilot.orchestrator import DagScheduler, RetryPolicy
 from incidentpilot.orchestrator.budget_tracker import BudgetTracker
@@ -164,7 +172,7 @@ async def test_supported_claims_go_straight_into_the_report() -> None:
     assert [f.confidence for f in report.findings] == [0.6, 0.45]  # partial halves it
     assert result.new_steps == ()
     assert result.output["follow_ups"] == []
-    assert result.output["prompt"] == "critic/v3"
+    assert result.output["prompt"] == "critic/v4"
     assert result.output["summary"] == (
         "Reviewed 2 claim(s): 2 verified, 0 sent for a follow-up, 0 rejected."
     )
@@ -359,3 +367,62 @@ async def test_cross_claim_citation_cannot_verify_a_claim() -> None:
     )
     assert result.new_steps
     assert "report" not in result.output
+
+
+# ---- ranking by causal evidence (IP-32) ------------------------------------------------------
+
+
+GATEWAY_CONTEXT = RankingContext(
+    alert_service="gateway", alert_start=T0, upstreams=frozenset({"orders", "payments"})
+)
+
+
+def with_ranking_input(ctx: StepContext, raw: JsonValue) -> StepContext:
+    """The same critic step with ``raw`` as its ranking input."""
+    inputs = {**ctx.step.inputs, RANKING_INPUT: raw}
+    return replace(ctx, step=ctx.step.model_copy(update={"inputs": inputs}))
+
+
+PAYMENTS_TIMED_OUT = finding("Payments timed out.", ev("log:1"))
+
+
+async def test_the_report_ranks_with_the_incident_facts_on_the_critic_step() -> None:
+    llm = FakeLLM({LLMTask.CRITIQUE: [verdicts((0, "supported"))]})
+    ctx = round_one({LOGS.id: (PAYMENTS_TIMED_OUT,)}, store=(ev("log:1"),))
+    ctx = with_ranking_input(ctx, GATEWAY_CONTEXT.model_dump(mode="json"))
+    report = report_of(await CriticAgent(make_deps(llm))(ctx))
+    (candidate,) = report.ranking
+    assert any("gateway depends on payments" in s for s in candidate.signals)
+    assert any("before the alert" in s for s in candidate.signals)
+
+
+async def test_only_contradictions_the_critic_was_shown_count_against_a_claim() -> None:
+    reply = {
+        "verdicts": [
+            {
+                "claim_id": 0,
+                "verdict": "supported",
+                "role": "cause",
+                "reason": "because",
+                "contradicted_by": ["log:2", "log:999"],
+            }
+        ]
+    }
+    llm = FakeLLM({LLMTask.CRITIQUE: [reply]})
+    claim = finding("Payments timed out.", ev("log:1"), ev("log:2"))
+    ctx = round_one({LOGS.id: (claim,)}, store=(ev("log:1"), ev("log:2"), ev("log:999")))
+    report = report_of(await CriticAgent(make_deps(llm))(ctx))
+    assert report.findings[0].contradicted_by == ("log:2",)
+    assert any("contradicted by log:2" in s for s in report.ranking[0].signals)
+
+
+async def test_an_unreadable_ranking_context_is_logged_and_left_out(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    llm = FakeLLM({LLMTask.CRITIQUE: [verdicts((0, "supported"))]})
+    ctx = round_one({LOGS.id: (PAYMENTS_TIMED_OUT,)}, store=(ev("log:1"),))
+    ctx = with_ranking_input(ctx, {"alert_service": "gateway"})
+    report = report_of(await CriticAgent(make_deps(llm))(ctx))
+    assert report.root_cause == "Payments timed out."
+    assert not any("depends on" in s for s in report.ranking[0].signals)
+    assert "unreadable ranking context" in caplog.text

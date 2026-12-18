@@ -29,6 +29,7 @@ from incidentpilot.domain.models import Alert
 from incidentpilot.domain.plan import PlanError, PlanSpec, StepKind, build_graph, default_plan
 from incidentpilot.domain.ports.incident_memory import IncidentMemory
 from incidentpilot.domain.ports.llm_client import LLMClient
+from incidentpilot.domain.ranking import RankingContext
 from incidentpilot.domain.review import with_review
 from incidentpilot.domain.run import Run
 from incidentpilot.orchestrator.budget_tracker import BudgetTracker
@@ -123,7 +124,9 @@ class Planner:
         if alert.name in self._template_alerts:
             spec = default_plan(alert, catalog, self._max_steps)
             return Plan(
-                graph=self._finish(build_graph(spec, alert, catalog, self._max_steps)),
+                graph=self._finish(
+                    build_graph(spec, alert, catalog, self._max_steps), alert, catalog
+                ),
                 source=PlanSource.TEMPLATE,
                 prompt="template/v1",
                 rationale=spec.rationale,
@@ -140,7 +143,9 @@ class Planner:
                 pass
         fallback = default_plan(alert, catalog, self._max_steps)
         return Plan(
-            graph=self._finish(build_graph(fallback, alert, catalog, self._max_steps)),
+            graph=self._finish(
+                build_graph(fallback, alert, catalog, self._max_steps), alert, catalog
+            ),
             source=PlanSource.FALLBACK,
             prompt=self._prompts.get(PROMPT_NAME, self._prompt_version).ref,
             rationale=fallback.rationale,
@@ -196,7 +201,7 @@ class Planner:
                 ]
                 continue
             return Plan(
-                graph=self._finish(graph),
+                graph=self._finish(graph, alert, catalog),
                 source=source,
                 prompt=prompt.ref,
                 rationale=spec.rationale,
@@ -211,7 +216,9 @@ class Planner:
         )
         fallback = default_plan(alert, catalog, self._max_steps)
         return Plan(
-            graph=self._finish(build_graph(fallback, alert, catalog, self._max_steps)),
+            graph=self._finish(
+                build_graph(fallback, alert, catalog, self._max_steps), alert, catalog
+            ),
             source=PlanSource.FALLBACK,
             prompt=prompt.ref,
             rationale=fallback.rationale,
@@ -230,9 +237,12 @@ class Planner:
             logger.warning("planner: incident memory failed for %s", alert.name, exc_info=True)
             return []
 
-    def _finish(self, graph: TaskGraph) -> TaskGraph:
-        """The investigation graph, plus the critic's review step unless review is off."""
-        return with_review(graph) if self._review else graph
+    def _finish(self, graph: TaskGraph, alert: Alert, catalog: ServiceCatalog) -> TaskGraph:
+        """The investigation graph, plus the critic's review step unless review is off. The
+        review step carries what the ranking needs about this incident (ADR-0028)."""
+        if not self._review:
+            return graph
+        return with_review(graph, RankingContext.of(alert, catalog))
 
 
 def _describe(alert: Alert, catalog: ServiceCatalog, similar: Sequence[PastIncident] = ()) -> str:

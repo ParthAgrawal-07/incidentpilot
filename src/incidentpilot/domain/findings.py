@@ -62,3 +62,6 @@ class Finding(BaseModel):
     category: RootCauseCategory | None = None
     confidence: float = Field(ge=0.0, le=1.0)
     evidence: tuple[Evidence, ...] = Field(min_length=1)
+    contradicted_by: tuple[str, ...] = Field(
+        default=(), description="Evidence ids the critic said contradict the claim (IP-32)."
+    )

@@ -29,8 +29,10 @@ from incidentpilot.domain.findings import Evidence, Finding
 from incidentpilot.domain.fix import FIX_ACTION, fix_step_id, is_fixable
 from incidentpilot.domain.graph import Step
 from incidentpilot.domain.llm import LLMRequest, LLMTask, Message
+from incidentpilot.domain.ranking import RankingContext
 from incidentpilot.domain.review import (
     CRITIC_ACTION,
+    RANKING_INPUT,
     ClaimVerdict,
     Critique,
     RejectedClaim,
@@ -103,7 +105,7 @@ class CriticAgent:
             "follow_ups": [s.id for s in new_steps if s.action != CRITIC_ACTION],
         }
         if not pending:
-            report = build_report(verified, rejected)
+            report = build_report(verified, rejected, _ranking(ctx))
             output["report"] = report.to_json()
             new_steps += self._fix_step(ctx, report)
         return StepResult(output=output, evidence=tuple(store.values()), new_steps=new_steps)
@@ -142,7 +144,7 @@ class CriticAgent:
         await self._announce(ctx, still)
         rejected += still
         final = Review(verified=tuple(verified), rejected=tuple(rejected))
-        report = build_report(verified, rejected)
+        report = build_report(verified, rejected, _ranking(ctx))
         return StepResult(
             output={
                 "summary": _summary(final, len(review.verified) + len(to_judge) + len(judge_new)),
@@ -207,6 +209,10 @@ class CriticAgent:
                     verdict=Verdict.UNSUPPORTED,
                     reason="critic cited evidence outside this claim",
                 )
+            elif verdict.contradicted_by:
+                # A contradiction counts against a claim, so keep only ids it was shown.
+                kept = [cid for cid in verdict.contradicted_by if cid in visible]
+                found[i] = verdict.model_copy(update={"contradicted_by": kept})
         return [found.get(i) for i in range(len(items))]
 
     def _describe(
@@ -283,3 +289,15 @@ def _summary(review: Review, total: int) -> str:
         f"Reviewed {total} claim(s): {len(review.verified)} verified, "
         f"{len(review.pending)} sent for a follow-up, {len(review.rejected)} rejected."
     )
+
+
+def _ranking(ctx: StepContext) -> RankingContext | None:
+    """The incident facts the planner put on this critic step, if any (ADR-0028)."""
+    raw = ctx.step.inputs.get(RANKING_INPUT)
+    if not isinstance(raw, dict):
+        return None
+    try:
+        return RankingContext.model_validate(raw)
+    except ValidationError:
+        logger.warning("step %s: unreadable ranking context, ranking without it", ctx.step.id)
+        return None

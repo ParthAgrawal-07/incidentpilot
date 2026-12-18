@@ -7,9 +7,11 @@ import pytest
 
 from incidentpilot.domain.findings import Evidence, Finding, RootCauseCategory
 from incidentpilot.domain.graph import Step, TaskGraph
+from incidentpilot.domain.ranking import RankingContext
 from incidentpilot.domain.review import (
     CRITIC_ACTION,
     MAX_FOLLOW_UPS,
+    RANKING_INPUT,
     ClaimVerdict,
     Critique,
     RejectedClaim,
@@ -327,3 +329,25 @@ def test_config_guidance_is_not_a_tested_code_patch() -> None:
     assert report.configuration_guidance
     assert "No configuration was changed" in report.to_markdown()
     assert not sample_report().configuration_guidance
+
+
+# ---- the ranking context on the critic's steps (IP-32) ---------------------------------------
+
+
+def test_the_review_step_and_its_recheck_carry_the_ranking_context() -> None:
+    context = RankingContext(
+        alert_service="gateway", alert_start=T0, upstreams=frozenset({"payments"})
+    )
+    origin = Step(id="logs-payments", action="logs", inputs={"service": "payments"})
+    graph = with_review(TaskGraph.of(origin), context)
+    critic = graph.step("critic")
+    assert RankingContext.model_validate(critic.inputs[RANKING_INPUT]) == context
+    unsure = finding("logs-payments", "Payments timed out.", ev("log:1"))
+    _, _, steps = plan_follow_ups(critic, [(unsure, "vague")], {origin.id: origin})
+    recheck = steps[-1]
+    assert recheck.inputs[RANKING_INPUT] == critic.inputs[RANKING_INPUT]
+
+
+def test_without_a_context_the_review_step_has_none() -> None:
+    graph = with_review(TaskGraph.of(Step(id="logs-payments", action="logs")))
+    assert RANKING_INPUT not in graph.step("critic").inputs
