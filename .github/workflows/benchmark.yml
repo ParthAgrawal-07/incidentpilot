@@ -72,7 +72,7 @@ jobs:
         run: make bench-one SCENARIO=${{ matrix.scenario }}
       - name: Upload result
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: benchmark-${{ matrix.scenario }}
           path: benchmark/results/
