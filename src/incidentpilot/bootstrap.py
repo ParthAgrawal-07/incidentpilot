@@ -286,9 +286,13 @@ def change_requests(settings: Settings, http: httpx.AsyncClient) -> ChangeReques
 
 
 @asynccontextmanager
-async def tool_port() -> AsyncIterator[ToolPort]:
-    """Both MCP tool servers as one ToolPort; their processes stop on exit."""
-    async with McpToolPort.connect([stdio_server(module) for module in TOOL_SERVERS]) as port:
+async def tool_port(env: Mapping[str, str] | None = None) -> AsyncIterator[ToolPort]:
+    """Both MCP tool servers as one ToolPort; their processes stop on exit.
+
+    ``env`` adds environment variables for the servers only, e.g. a runbook search mode.
+    """
+    servers = [stdio_server(module, env) for module in TOOL_SERVERS]
+    async with McpToolPort.connect(servers) as port:
         yield port
 
 

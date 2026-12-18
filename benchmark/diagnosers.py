@@ -305,11 +305,14 @@ class AlertOnlyDiagnoser:
 
 def by_name(names: list[str], api_url: str) -> list[Any]:
     """The diagnosers named on the command line, in that order."""
+    from benchmark.ablations import ladder  # it builds on this module
+
     known: dict[str, Callable[[], Any]] = {
         MULTI_AGENT: lambda: ApiDiagnoser(base_url=api_url),
         SINGLE_AGENT: BaselineDiagnoser,
         AlertOnlyDiagnoser.name: AlertOnlyDiagnoser,
         LANGGRAPH: LangGraphDiagnoser,
+        **ladder(),
     }
     unknown = [n for n in names if n not in known]
     if unknown:

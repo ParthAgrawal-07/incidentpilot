@@ -52,6 +52,36 @@ generalization to unseen fault types. `--parallel N` runs N diagnoses at
 once during a scenario; scenarios always run one by one. The results folder is git-ignored;
 commit a run you want to keep with `git add -f`.
 
+## What each part adds: the component ladder
+
+To see whether the critic, the tools and retrieval are worth their time and tokens, score
+systems that differ in one part at a time:
+
+| System | What it is |
+| --- | --- |
+| `alert-only` | A fixed rule: the alerting service with its alert's usual categories. No model. |
+| `llm-only` | One model call that sees only the alert; no tools, so nothing is cited. |
+| `single-agent` | One model with every tool, no plan and no critic. |
+| `core` | The full pipeline (planner, investigators, critic) in the bench process. |
+| `core-no-critic` | `core` without the critic's review step. |
+| `core-keyword-search` | `core` with keyword-only runbook search instead of hybrid retrieval. |
+| `core-memory` | `core` with incident memory, kept for the whole bench run. |
+
+The `core-*` systems run the product's own code with its settings at temperature 0 and differ
+from `core` in exactly one thing, so compare each with `core` (not with `multi-agent`, which
+goes through the API process). Incident memory is off in every system except `core-memory`,
+whatever the environment says, so no other rung can learn from earlier scenarios. Every
+system has the same run budget.
+
+```bash
+make bench ARGS="--subset nightly --repeats 1 --name ladder --systems alert-only,llm-only,single-agent,core,core-no-critic,core-keyword-search,core-memory"
+```
+
+`core-memory` only differs from `core` once memory has something in it, so it helps most
+over many scenarios or several repeats. Each `core-*` diagnosis costs about as much as a
+`multi-agent` one, so on Groq's free tier run the ladder in parts with `--limit` and resume
+(see `docs/langgraph-comparison.md`).
+
 ## Nightly smoke run and the baseline
 
 The nightly workflow (`.github/workflows/nightly-evals.yml`, ADR-0022) runs the 15 scenarios in

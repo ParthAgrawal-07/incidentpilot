@@ -135,6 +135,7 @@ sequenceDiagram
     participant M as ApiDiagnoser (multi-agent)
     participant API as IncidentPilot API
     participant SA as BaselineDiagnoser (single-agent)
+    participant C as CoreDiagnoser (core-* ladder, IP-37)
     participant LLM as Groq (temperature 0)
 
     B->>J: which diagnoses are missing for this scenario?
@@ -153,6 +154,11 @@ sequenceDiagram
             B->>SA: diagnose(result, repeat)
             SA->>LLM: one prompt, every tool, up to 6 turns
             SA-->>B: grounded hypotheses, cited ids, tokens, cost
+        else core-* rung
+            B->>C: diagnose(result, repeat)
+            C->>C: planner, investigators, critic on DagScheduler in-process, one part changed
+            C->>LLM: the product's prompts
+            C-->>B: report: findings, citation validity, usage
         end
         B->>J: append Diagnosis
     end
