@@ -29,14 +29,19 @@ system to diagnose it three times while the fault is still active, and cleans up
 
 | Metric | multi-agent | single-agent |
 | --- | --- | --- |
-| Top-1 root-cause accuracy (%) | mean ± sd | mean ± sd |
+| Top-1 and top-3 service accuracy (%) | mean ± sd | mean ± sd |
+| Top-1 root-cause accuracy (%) | | |
 | Top-3 root-cause accuracy (%) | | |
+| No root cause named (%) | | |
 | Citation validity (%) | | |
 | Median and p95 time to diagnosis (s) | | |
 | Tokens and cost per incident | | |
 
 A diagnosis is right when the candidate's service (or one the ground truth accepts) and its
-category both match. Citation validity counts distinct IDs visible to the model over distinct
+category both match. "No root cause named" is the share of finished diagnoses that named no
+cause, such as an "insufficient evidence" report; it is counted apart from failures. Every
+scenario here has a known cause, so each one is also wrong: the catalog does not yet test
+whether a system abstains when the evidence really is missing. Citation validity counts distinct IDs visible to the model over distinct
 IDs cited in each answer, pooled within the run. This metric uses the legacy JSON
 key `evidence_precision`. It measures ID validity, not whether an observation
 proves a claim. Use a fresh journal name after changing the model, prompts, labels
