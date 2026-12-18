@@ -110,3 +110,22 @@ def test_faults_of_different_types_stack(faults: FaultInjector) -> None:
 def test_invalid_fault_specs_are_rejected(body: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         FaultSpec.model_validate(body)
+
+
+def test_telemetry_faults_are_off_until_injected(faults: FaultInjector) -> None:
+    assert not faults.logs_quiet()
+    assert not faults.metrics_quiet()
+    assert faults.noise_message() is None
+    faults.inject(FaultSpec(type=FaultType.QUIET_LOGS))
+    faults.inject(FaultSpec(type=FaultType.QUIET_METRICS))
+    assert faults.logs_quiet()
+    assert faults.metrics_quiet()
+
+
+def test_log_noise_hits_about_its_rate_with_its_message(faults: FaultInjector) -> None:
+    faults.inject(FaultSpec(type=FaultType.LOG_NOISE, params={"message": "boom", "rate": 0.5}))
+    hits = [faults.noise_message() for _ in range(400)]
+    assert set(hits) == {"boom", None}
+    assert 140 < hits.count("boom") < 260
+    faults.inject(FaultSpec(type=FaultType.LOG_NOISE, params={"rate": 1.0}))
+    assert faults.noise_message() == "cache refresh failed: connection reset"

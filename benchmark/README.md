@@ -1,7 +1,7 @@
 # Benchmark: fault catalog with ground truth
 
 `faults.yaml` lists 10 ways to break the demo, the alert each one must fire, and the true root
-cause. `scenarios.yaml` grows them into 69 labelled scenarios, and `make bench` scores
+cause. `scenarios.yaml` grows them into 79 labelled scenarios, and `make bench` scores
 IncidentPilot against single-agent and alert-only baselines on all of them (FR-8). Design notes:
 [ADR-0006](../docs/adr/0006-benchmark-fault-catalog.md),
 [ADR-0021](../docs/adr/0021-benchmark-design-and-limits.md) and the
@@ -14,7 +14,7 @@ make up
 export INCIDENTPILOT_LLM_TEMPERATURE=0
 export INCIDENTPILOT_INCIDENT_MEMORY_ENABLED=false
 make api                                       # in another terminal, with GROQ_API_KEY set
-make bench                                     # 69 scenarios x 3 systems x 3 repeats
+make bench                                     # 79 scenarios x 3 systems x 3 repeats
 make bench ARGS="--limit 15 --repeats 1"       # a quick subset
 make bench ARGS="--only payments-error-rate --systems single-agent"
 ```
@@ -46,9 +46,9 @@ IDs cited in each answer, pooled within the run. This metric uses the legacy JSO
 key `evidence_precision`. It measures ID validity, not whether an observation
 proves a claim. Use a fresh journal name after changing the model, prompts, labels
 or scoring definition. The fixed alert-only control reads only the selected alert.
-The cross-service table separately scores 15 cascades where the alerting service is
-never accepted as the cause. These scenarios reuse fault families and do not measure
-generalization to unseen fault types. `--parallel N` runs N diagnoses at
+The cross-service table separately scores the 25 scenarios where the alerting service is
+never accepted as the cause: 15 cascades and the 10 harder ones below. For fault types the
+prompts were never tuned on, run the held-out subset (see "Held out"). `--parallel N` runs N diagnoses at
 once during a scenario; scenarios always run one by one. The results folder is git-ignored;
 commit a run you want to keep with `git add -f`.
 
@@ -93,7 +93,7 @@ uv run python -m benchmark.compare benchmark/results/nightly.json --require-nigh
 ```
 
 The nightly gate requires successful diagnoses from both model systems on all 15
-selected scenarios, including five cascades. Multi-agent service accuracy must meet
+selected scenarios, including four cascades and two harder ones. Multi-agent service accuracy must meet
 NFR-2 (70% top-1 and 85% top-3). These are requirements, not observed baselines.
 Custom subsets bypass the nightly comparison.
 
@@ -106,10 +106,10 @@ uv run python -m benchmark.compare path/to/nightly.json --require-nightly --writ
 git add benchmark/baseline.json
 ```
 
-Before a release, run the full 69 scenarios with three repeats (`make bench`) and keep the
+Before a release, run the full 79 scenarios with three repeats (`make bench`) and keep the
 results with `git add -f benchmark/results/<date>.*`.
 
-## The 69 scenarios (`scenarios.yaml`)
+## The 79 scenarios (`scenarios.yaml`)
 
 `make bench-generate` rewrites `scenarios.yaml` from `faults.yaml` and the templates in
 `generate.py`: seven fault families (error rate, latency, slow query, memory leak, dependency
@@ -118,6 +118,48 @@ of 20, 45 or 90 s. About a third also run a mild *noise* fault (80 ms latency or
 unrelated service, under every alert threshold, so the labelled root cause stays the only one.
 Ids say what each one is, for example `latency-payments-1500ms-w45-noisy`. Edit the templates,
 never the YAML; `make check` fails if the file and the generator disagree.
+
+### Harder scenarios (IP-31)
+
+In the first 54 scenarios the alerting service is always an acceptable answer, so a fixed rule
+that names it with its alert's usual categories (`alert-only`) gets 98% top-3 accuracy without
+reading any evidence. Fifteen cascades and ten harder scenarios fire the alert upstream of the
+fault, and each harder kind adds something that points the wrong way:
+
+| Kind | What happens |
+| --- | --- |
+| `two-faults` | Two real faults at once; only one explains the alert that fired. |
+| `misleading-deploy` | A harmless change to the alerting service just before the fault elsewhere. |
+| `missing-telemetry` | The faulty service writes no logs (`quiet_logs`); its metrics still show it. |
+| `noisy-neighbour` | A healthy service logs misleading errors (`log_noise`) that blame another one. |
+| `no-cause` | The faulty service writes no logs and serves no metrics: only its callers show it failed, not why. The ground truth says `expect_no_cause`, so naming no cause is right and naming any is wrong. |
+
+The alert-only control on the current catalog (in-sample, from the labels alone):
+
+| Scenarios | Top-1 service | Top-1 root cause | Top-3 root cause |
+| --- | --- | --- | --- |
+| First 54 (alert on the faulty service) | 100% | 64.8% | 98.1% |
+| 15 cascades | 0% | 0% | 0% |
+| 10 harder scenarios | 0% | 0% | 0% |
+| All 79 | 68.4% | 44.3% | 67.1% |
+| Held out (15) | 60.0% | 60.0% | 60.0% |
+
+A system has to read the evidence to score on the last 25. One limit: the bench applies a
+code change to the working tree and rebuilds the service but does not commit it, while the
+code agent reads only committed history (`git log`, `git show`). So the deploy in
+`misleading-deploy`, like the bad commits in the hand-written scenarios, is not yet visible to
+the agents as a commit.
+
+### Held out
+
+`subsets/held-out.txt` lists every scenario whose root cause is a latency fault (15, including
+latency cascades). It is written by `make bench-generate`, and a test keeps all of them out of
+`subsets/nightly.txt`, the subset used to judge prompt and ranking changes. Run it to see how a
+change does on a fault type it was not tuned on:
+
+```bash
+make bench ARGS="--subset held-out --repeats 1 --name held-out"
+```
 
 ## Run it
 

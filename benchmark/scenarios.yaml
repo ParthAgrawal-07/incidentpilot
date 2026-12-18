@@ -1330,3 +1330,237 @@ scenarios:
       query duration metrics show where the time goes.
   family: cascade
   warmup_s: 45.0
+- id: two-faults-payments-errors-inventory-slow
+  title: gateway errors while payments fails and inventory is also slow
+  injection:
+  - kind: fault
+    service: payments
+    type: error_rate
+    params:
+      rate: 0.6
+  - kind: fault
+    service: inventory
+    type: latency
+    params:
+      ms: 700.0
+  expected_alert:
+    alertname: HighErrorRate
+    service: gateway
+  root_cause:
+    service: payments
+    category: application
+    explanation: payments returns 500 on about 60% of charges; orders fails its payment calls and returns
+      502, so the alert fires upstream of the fault.
+  family: two-faults
+  warmup_s: 45.0
+- id: two-faults-inventory-slow-payments-errors
+  title: gateway is slow while inventory queries crawl and payments also fails
+  injection:
+  - kind: fault
+    service: inventory
+    type: slow_query
+    params:
+      ms: 800.0
+  - kind: fault
+    service: payments
+    type: error_rate
+    params:
+      rate: 0.2
+  expected_alert:
+    alertname: HighLatency
+    service: gateway
+  root_cause:
+    service: inventory
+    category: database
+    explanation: inventory's stock queries take about 800 ms more; orders waits on inventory, so the latency
+      alert fires upstream of the fault.
+  family: two-faults
+  warmup_s: 45.0
+- id: misleading-deploy-orders-payments-errors
+  title: orders errors right after a harmless orders deploy; payments is failing
+  injection:
+  - kind: code_change
+    service: orders
+    patch: patches/orders-prefix-order-ids.patch
+    commit_message: 'refactor(orders): prefix order ids'
+  - kind: fault
+    service: payments
+    type: error_rate
+    params:
+      rate: 0.6
+  expected_alert:
+    alertname: HighErrorRate
+    service: orders
+  root_cause:
+    service: payments
+    category: application
+    explanation: payments returns 500 on about 60% of charges; orders fails its payment calls and returns
+      502, so the alert fires upstream of the fault.
+  family: misleading-deploy
+  warmup_s: 45.0
+- id: misleading-deploy-orders-inventory-slow
+  title: orders is slow right after a harmless orders deploy; inventory queries crawl
+  injection:
+  - kind: code_change
+    service: orders
+    patch: patches/orders-prefix-order-ids.patch
+    commit_message: 'refactor(orders): prefix order ids'
+  - kind: fault
+    service: inventory
+    type: slow_query
+    params:
+      ms: 800.0
+  expected_alert:
+    alertname: HighLatency
+    service: orders
+  root_cause:
+    service: inventory
+    category: database
+    explanation: inventory's stock queries take about 800 ms more; orders waits on inventory, so the latency
+      alert fires upstream of the fault.
+  family: misleading-deploy
+  warmup_s: 45.0
+- id: missing-telemetry-payments-errors-no-logs
+  title: orders errors while payments fails and writes no logs
+  injection:
+  - kind: fault
+    service: payments
+    type: error_rate
+    params:
+      rate: 0.6
+  - kind: fault
+    service: payments
+    type: quiet_logs
+  expected_alert:
+    alertname: HighErrorRate
+    service: orders
+  root_cause:
+    service: payments
+    category: application
+    explanation: payments returns 500 on about 60% of charges; orders fails its payment calls and returns
+      502, so the alert fires upstream of the fault.
+  family: missing-telemetry
+  warmup_s: 45.0
+- id: missing-telemetry-inventory-slow-no-logs
+  title: orders is slow while inventory queries crawl and inventory writes no logs
+  injection:
+  - kind: fault
+    service: inventory
+    type: slow_query
+    params:
+      ms: 800.0
+  - kind: fault
+    service: inventory
+    type: quiet_logs
+  expected_alert:
+    alertname: HighLatency
+    service: orders
+  root_cause:
+    service: inventory
+    category: database
+    explanation: inventory's stock queries take about 800 ms more; orders waits on inventory, so the latency
+      alert fires upstream of the fault.
+  family: missing-telemetry
+  warmup_s: 45.0
+- id: noisy-neighbour-orders-logs-inventory-payments-errors
+  title: orders errors from payments while orders logs unrelated inventory cache errors
+  injection:
+  - kind: fault
+    service: payments
+    type: error_rate
+    params:
+      rate: 0.6
+  - kind: fault
+    service: orders
+    type: log_noise
+    params:
+      message: 'inventory cache stale: connection reset'
+      rate: 0.5
+    noise: true
+  expected_alert:
+    alertname: HighErrorRate
+    service: orders
+  root_cause:
+    service: payments
+    category: application
+    explanation: payments returns 500 on about 60% of charges; orders fails its payment calls and returns
+      502, so the alert fires upstream of the fault.
+  family: noisy-neighbour
+  warmup_s: 45.0
+- id: noisy-neighbour-gateway-logs-payments-inventory-slow
+  title: gateway is slow from inventory while gateway logs unrelated payments token errors
+  injection:
+  - kind: fault
+    service: inventory
+    type: slow_query
+    params:
+      ms: 800.0
+  - kind: fault
+    service: gateway
+    type: log_noise
+    params:
+      message: payments token refresh failed
+      rate: 0.5
+    noise: true
+  expected_alert:
+    alertname: HighLatency
+    service: gateway
+  root_cause:
+    service: inventory
+    category: database
+    explanation: inventory's stock queries take about 800 ms more; orders waits on inventory, so the latency
+      alert fires upstream of the fault.
+  family: noisy-neighbour
+  warmup_s: 45.0
+- id: no-cause-payments-silent-errors
+  title: orders errors while payments fails with no logs and no metrics
+  injection:
+  - kind: fault
+    service: payments
+    type: error_rate
+    params:
+      rate: 0.6
+  - kind: fault
+    service: payments
+    type: quiet_logs
+  - kind: fault
+    service: payments
+    type: quiet_metrics
+  expected_alert:
+    alertname: HighErrorRate
+    service: orders
+  root_cause:
+    service: payments
+    category: application
+    explanation: 'payments returns 500 on about 60% of charges; orders fails its payment calls and returns
+      502, so the alert fires upstream of the fault. Its own logs and metrics are silent, so the evidence
+      shows only that it failed, not why: the right answer is to name no cause.'
+    expect_no_cause: true
+  family: no-cause
+  warmup_s: 45.0
+- id: no-cause-inventory-silent-latency
+  title: orders is slow while inventory is slow with no logs and no metrics
+  injection:
+  - kind: fault
+    service: inventory
+    type: latency
+    params:
+      ms: 1500.0
+  - kind: fault
+    service: inventory
+    type: quiet_logs
+  - kind: fault
+    service: inventory
+    type: quiet_metrics
+  expected_alert:
+    alertname: HighLatency
+    service: orders
+  root_cause:
+    service: inventory
+    category: application
+    explanation: 'inventory answers about 1.5 s slower; orders waits on it, so the latency alert fires
+      upstream. Its own logs and metrics are silent, so the evidence shows only that it failed, not why:
+      the right answer is to name no cause.'
+    expect_no_cause: true
+  family: no-cause
+  warmup_s: 45.0

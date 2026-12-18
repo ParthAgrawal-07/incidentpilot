@@ -36,6 +36,7 @@ class ServiceContext:
     def __post_init__(self) -> None:
         self.metrics = Metrics(self.name)
         self.log = configure_logging(self.name, os.getenv("DEMO_LOG_LEVEL", "INFO"))
+        self.log.addFilter(lambda _record: not self.faults.logs_quiet())
         self._client: httpx.AsyncClient | None = None
 
     @property
@@ -145,6 +146,9 @@ def create_app(ctx: ServiceContext) -> FastAPI:
                 }
             },
         )
+        noise = ctx.faults.noise_message()
+        if noise is not None:
+            ctx.log.error(noise, extra={"fields": {"route": route}})
         response.headers[TRACE_HEADER] = trace_id_var.get()
         return response
 
@@ -154,7 +158,8 @@ def create_app(ctx: ServiceContext) -> FastAPI:
 
     @app.get("/metrics")
     async def metrics() -> Response:
-        return Response(generate_latest(ctx.metrics.registry), media_type=CONTENT_TYPE_LATEST)
+        body = b"" if ctx.faults.metrics_quiet() else generate_latest(ctx.metrics.registry)
+        return Response(body, media_type=CONTENT_TYPE_LATEST)
 
     @app.post("/inject-fault")
     async def inject_fault(spec: FaultSpec) -> ActiveFault:

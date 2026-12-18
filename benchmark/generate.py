@@ -29,6 +29,7 @@ from benchmark.catalog import (
     CATALOG_PATH,
     Catalog,
     Category,
+    CodeChangeStep,
     DemoService,
     ExpectedAlert,
     FaultStep,
@@ -206,6 +207,175 @@ def variants() -> Iterator[Variant]:
         )
 
 
+HARD_KINDS = ("two-faults", "misleading-deploy", "missing-telemetry", "noisy-neighbour", "no-cause")
+"""Scenario kinds a fixed rule from the alert cannot solve (IP-31)."""
+HARD_WARMUP_S = 45.0
+PAYMENTS_ERRORS = _fault("payments", FaultType.ERROR_RATE, rate=0.6)
+INVENTORY_SLOW_QUERIES = _fault("inventory", FaultType.SLOW_QUERY, ms=800.0)
+PAYMENTS_CAUSE = _cause(
+    "payments",
+    Category.APPLICATION,
+    "payments returns 500 on about 60% of charges; orders fails its payment calls and "
+    "returns 502, so the alert fires upstream of the fault.",
+)
+INVENTORY_CAUSE = _cause(
+    "inventory",
+    Category.DATABASE,
+    "inventory's stock queries take about 800 ms more; orders waits on inventory, so the "
+    "latency alert fires upstream of the fault.",
+)
+
+
+def _quiet(service: DemoService, *kinds: FaultType) -> list[Step]:
+    return [FaultStep(kind="fault", service=service, type=kind) for kind in kinds]
+
+
+def _noise_logs(service: DemoService, message: str) -> FaultStep:
+    return FaultStep(
+        kind="fault",
+        service=service,
+        type=FaultType.LOG_NOISE,
+        params={"message": message, "rate": 0.5},
+        noise=True,
+    )
+
+
+def _hard(
+    kind: str,
+    slug: str,
+    title: str,
+    injection: list[Step],
+    alert: ExpectedAlert,
+    cause: RootCause,
+) -> Scenario:
+    return Scenario(
+        id=f"{kind}-{slug}",
+        family=kind,
+        title=title,
+        injection=injection,
+        expected_alert=alert,
+        root_cause=cause,
+        warmup_s=HARD_WARMUP_S,
+    )
+
+
+def hard_scenarios() -> list[Scenario]:
+    """Two of each kind in ``HARD_KINDS``. Each alert fires upstream of its fault, so the
+    alerting service is never the answer, and each adds something that points elsewhere."""
+    orders_errors = ExpectedAlert(alertname="HighErrorRate", service="orders")
+    orders_slow = ExpectedAlert(alertname="HighLatency", service="orders")
+    gateway_errors = ExpectedAlert(alertname="HighErrorRate", service="gateway")
+    gateway_slow = ExpectedAlert(alertname="HighLatency", service="gateway")
+    deploy = CodeChangeStep(
+        kind="code_change",
+        service="orders",
+        patch="patches/orders-prefix-order-ids.patch",
+        commit_message="refactor(orders): prefix order ids",
+    )
+    unknowable = (
+        " Its own logs and metrics are silent, so the evidence shows only that it failed, "
+        "not why: the right answer is to name no cause."
+    )
+    return [
+        _hard(
+            "two-faults",
+            "payments-errors-inventory-slow",
+            "gateway errors while payments fails and inventory is also slow",
+            [PAYMENTS_ERRORS, _fault("inventory", FaultType.LATENCY, ms=700.0)],
+            gateway_errors,
+            PAYMENTS_CAUSE,
+        ),
+        _hard(
+            "two-faults",
+            "inventory-slow-payments-errors",
+            "gateway is slow while inventory queries crawl and payments also fails",
+            [INVENTORY_SLOW_QUERIES, _fault("payments", FaultType.ERROR_RATE, rate=0.2)],
+            gateway_slow,
+            INVENTORY_CAUSE,
+        ),
+        _hard(
+            "misleading-deploy",
+            "orders-payments-errors",
+            "orders errors right after a harmless orders deploy; payments is failing",
+            [deploy, PAYMENTS_ERRORS],
+            orders_errors,
+            PAYMENTS_CAUSE,
+        ),
+        _hard(
+            "misleading-deploy",
+            "orders-inventory-slow",
+            "orders is slow right after a harmless orders deploy; inventory queries crawl",
+            [deploy, INVENTORY_SLOW_QUERIES],
+            orders_slow,
+            INVENTORY_CAUSE,
+        ),
+        _hard(
+            "missing-telemetry",
+            "payments-errors-no-logs",
+            "orders errors while payments fails and writes no logs",
+            [PAYMENTS_ERRORS, *_quiet("payments", FaultType.QUIET_LOGS)],
+            orders_errors,
+            PAYMENTS_CAUSE,
+        ),
+        _hard(
+            "missing-telemetry",
+            "inventory-slow-no-logs",
+            "orders is slow while inventory queries crawl and inventory writes no logs",
+            [INVENTORY_SLOW_QUERIES, *_quiet("inventory", FaultType.QUIET_LOGS)],
+            orders_slow,
+            INVENTORY_CAUSE,
+        ),
+        _hard(
+            "noisy-neighbour",
+            "orders-logs-inventory-payments-errors",
+            "orders errors from payments while orders logs unrelated inventory cache errors",
+            [PAYMENTS_ERRORS, _noise_logs("orders", "inventory cache stale: connection reset")],
+            orders_errors,
+            PAYMENTS_CAUSE,
+        ),
+        _hard(
+            "noisy-neighbour",
+            "gateway-logs-payments-inventory-slow",
+            "gateway is slow from inventory while gateway logs unrelated payments token errors",
+            [INVENTORY_SLOW_QUERIES, _noise_logs("gateway", "payments token refresh failed")],
+            gateway_slow,
+            INVENTORY_CAUSE,
+        ),
+        _hard(
+            "no-cause",
+            "payments-silent-errors",
+            "orders errors while payments fails with no logs and no metrics",
+            [
+                PAYMENTS_ERRORS,
+                *_quiet("payments", FaultType.QUIET_LOGS, FaultType.QUIET_METRICS),
+            ],
+            orders_errors,
+            PAYMENTS_CAUSE.model_copy(
+                update={
+                    "expect_no_cause": True,
+                    "explanation": PAYMENTS_CAUSE.explanation + unknowable,
+                }
+            ),
+        ),
+        _hard(
+            "no-cause",
+            "inventory-silent-latency",
+            "orders is slow while inventory is slow with no logs and no metrics",
+            [
+                _fault("inventory", FaultType.LATENCY, ms=1500.0),
+                *_quiet("inventory", FaultType.QUIET_LOGS, FaultType.QUIET_METRICS),
+            ],
+            orders_slow,
+            _cause(
+                "inventory",
+                Category.APPLICATION,
+                "inventory answers about 1.5 s slower; orders waits on it, so the latency alert "
+                "fires upstream." + unknowable,
+            ).model_copy(update={"expect_no_cause": True}),
+        ),
+    ]
+
+
 def _slug(value: str) -> str:
     cleaned = "".join(c if c.isalnum() else "-" for c in value.lower()).strip("-")
     return cleaned or "empty"
@@ -277,7 +447,41 @@ def generate(seed: int = SEED, base: Catalog | None = None) -> Catalog:
                     root_cause=variant.cause,
                 )
             )
+    scenarios += hard_scenarios()
     return Catalog(version=1, scenarios=scenarios)
+
+
+HELD_OUT_FAULTS = frozenset({FaultType.LATENCY})
+"""Fault types held out of every subset used to tune prompts or weights (IP-31): a scenario
+whose root cause is one of them belongs to the held-out set only."""
+HELD_OUT_NAME = "subsets/held-out.txt"
+"""Written next to the catalog: ``benchmark/subsets/held-out.txt`` by default."""
+
+
+def root_faults(scenario: Scenario) -> frozenset[FaultType]:
+    """The fault types injected into the root-cause service (noise excluded)."""
+    return frozenset(
+        step.type
+        for step in scenario.injection
+        if isinstance(step, FaultStep)
+        and not step.noise
+        and step.service == scenario.root_cause.service
+    )
+
+
+def held_out(catalog: Catalog) -> list[str]:
+    """Ids of every scenario whose root cause is a held-out fault type, in catalog order."""
+    return [s.id for s in catalog.scenarios if root_faults(s) & HELD_OUT_FAULTS]
+
+
+def render_held_out(catalog: Catalog) -> str:
+    kinds = ", ".join(sorted(HELD_OUT_FAULTS))
+    return (
+        f"# Held out (IP-31): every scenario whose root cause is a {kinds} fault. Generated by\n"
+        "# `make bench-generate`. Keep these out of the subsets used to tune prompts and\n"
+        "# ranking weights (nightly.txt); run them to see how a change does on unseen faults.\n"
+        + "".join(f"{i}\n" for i in held_out(catalog))
+    )
 
 
 HEADER = (
@@ -299,16 +503,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, default=SEED)
     parser.add_argument("--check", action="store_true", help="fail if the file is out of date")
     args = parser.parse_args(argv)
-    text = render(generate(args.seed))
+    catalog = generate(args.seed)
+    held_out_path = args.out.parent / HELD_OUT_NAME
+    outputs = {args.out: render(catalog), held_out_path: render_held_out(catalog)}
     if args.check:
-        current = args.out.read_text(encoding="utf-8") if args.out.exists() else ""
-        if current != text:
-            print(f"{args.out} is out of date: run make bench-generate", file=sys.stderr)
-            return 1
-        return 0
-    args.out.write_text(text, encoding="utf-8")
-    print(f"wrote {len(generate(args.seed).scenarios)} scenarios to {args.out}")
+        stale = [p for p, text in outputs.items() if _read(p) != text]
+        for path in stale:
+            print(f"{path} is out of date: run make bench-generate", file=sys.stderr)
+        return 1 if stale else 0
+    for path, text in outputs.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    print(f"wrote {len(catalog.scenarios)} scenarios to {args.out} and {held_out_path}")
     return 0
+
+
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8") if path.exists() else ""
 
 
 if __name__ == "__main__":
