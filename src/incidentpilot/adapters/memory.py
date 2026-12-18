@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 from incidentpilot.domain.events import RunEvent
 from incidentpilot.domain.models import Incident
+from incidentpilot.domain.ports.event_log import LoggedEvent
 from incidentpilot.domain.ports.run_queue import Claim
 from incidentpilot.domain.run import Run, StepResult
 
@@ -58,6 +59,61 @@ class InMemoryEventSink:
 
     def kinds(self) -> list[str]:
         return [event.kind for event in self.events]
+
+
+class InMemoryRunEventLog:
+    """RunEventLog for local mode and tests: one process, bounded memory.
+
+    Keeps the last ``max_events`` events of each of the last ``max_runs`` runs. Ids are the
+    event's position in its run, counted from 1, so they stay valid after trimming.
+    """
+
+    def __init__(self, *, max_events: int = 2000, max_runs: int = 200) -> None:
+        self._runs: dict[UUID, deque[tuple[int, RunEvent]]] = {}
+        self._counts: dict[UUID, int] = {}
+        self._max_events = max_events
+        self._max_runs = max_runs
+        self._changed = asyncio.Condition()
+
+    async def publish(self, event: RunEvent) -> None:
+        log = self._runs.get(event.run_id)
+        if log is None:
+            while len(self._runs) >= self._max_runs:
+                oldest = next(iter(self._runs))
+                del self._runs[oldest]
+                del self._counts[oldest]
+            log = self._runs[event.run_id] = deque(maxlen=self._max_events)
+        count = self._counts.get(event.run_id, 0) + 1
+        self._counts[event.run_id] = count
+        log.append((count, event))
+        async with self._changed:
+            self._changed.notify_all()
+
+    async def read(
+        self, run_id: UUID, after: str | None = None, *, wait_s: float = 0.0
+    ) -> list[LoggedEvent]:
+        start = _position(after)
+        found = self._after(run_id, start)
+        if found or wait_s <= 0:
+            return found
+        async with self._changed:
+            try:
+                await asyncio.wait_for(
+                    self._changed.wait_for(lambda: bool(self._after(run_id, start))), wait_s
+                )
+            except TimeoutError:
+                return []
+        return self._after(run_id, start)
+
+    def _after(self, run_id: UUID, start: int) -> list[LoggedEvent]:
+        return [LoggedEvent(str(n), event) for n, event in self._runs.get(run_id, ()) if n > start]
+
+
+def _position(after: str | None) -> int:
+    """An id from this log as a number; anything else reads from the start."""
+    if after is None or not after.isdigit():
+        return 0
+    return int(after)
 
 
 class InMemoryRunQueue:

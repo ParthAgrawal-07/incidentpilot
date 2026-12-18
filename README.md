@@ -204,6 +204,17 @@ Jaeger, so open `http://localhost:16686/trace/<trace_id>`. With no endpoint noth
 Design: [ADR-0023](docs/adr/0023-one-trace-per-run.md), diagram:
 [tracing.md](docs/architecture/tracing.md).
 
+## Watching a run live (IP-22)
+
+Open `http://localhost:8800/ui?run=<run id>` to follow an investigation as it happens: the plan
+as a graph with each step's status, the findings and report as they arrive, a timeline of
+every step, tool call, retry and critic decision, and approve and reject buttons for a tested
+fix (they ask for the approval token). The page reads `GET /v1/runs/{id}/events`, a stream of
+server-sent events that replays the run so far, then follows it, and resumes after a dropped
+connection. Workers write the events to a Redis stream per run, kept for a week. Design:
+[ADR-0024](docs/adr/0024-live-run-events-and-run-page.md), diagrams:
+[live-events.md](docs/architecture/live-events.md).
+
 ## Deploy on one VM
 
 `make deploy-up` runs the whole system on one Linux VM with Docker Compose: the demo

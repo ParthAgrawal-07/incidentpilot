@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IncidentPilot run</title>
+  <link rel="stylesheet" href="/ui/app.css">
+  <script src="/ui/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1>IncidentPilot</h1>
+    <form id="open-run">
+      <label for="run-id">Run id</label>
+      <input id="run-id" name="run" autocomplete="off" spellcheck="false" placeholder="paste a run id">
+      <button type="submit">Open</button>
+    </form>
+  </header>
+
+  <main id="run" hidden>
+    <section class="summary">
+      <h2 id="title">Run</h2>
+      <dl>
+        <dt>Status</dt><dd><span id="status" class="badge">loading</span> <span id="reason"></span></dd>
+        <dt>Live</dt><dd id="live">connecting</dd>
+        <dt>Trace</dt><dd id="trace"></dd>
+        <dt>Used</dt><dd id="usage"></dd>
+      </dl>
+    </section>
+
+    <section>
+      <h2>Plan</h2>
+      <div id="dag" class="dag" aria-label="Steps of the run, in the order they can run"></div>
+    </section>
+
+    <section id="decision" hidden>
+      <h2>Proposed fix</h2>
+      <p id="fix-summary"></p>
+      <pre id="fix-diff"></pre>
+      <form id="decide">
+        <label>Your name <input id="approver" required maxlength="100" autocomplete="name"></label>
+        <label>Approval token <input id="token" type="password" required autocomplete="off"></label>
+        <label>Comment <input id="comment" maxlength="2000"></label>
+        <div class="buttons">
+          <button type="submit" value="approve" class="approve">Approve</button>
+          <button type="submit" value="reject" class="reject">Reject</button>
+        </div>
+        <p id="decide-result" role="status"></p>
+      </form>
+    </section>
+
+    <section>
+      <h2>Findings</h2>
+      <p id="report-state"></p>
+      <div id="root-cause"></div>
+      <ol id="findings"></ol>
+      <details>
+        <summary>Full report</summary>
+        <pre id="report-md"></pre>
+      </details>
+    </section>
+
+    <section>
+      <h2>Timeline</h2>
+      <ol id="timeline" class="timeline" reversed></ol>
+    </section>
+  </main>
+</body>
+</html>

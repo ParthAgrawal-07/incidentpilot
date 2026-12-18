@@ -97,7 +97,8 @@ ssh -i <your-key.pem> -N -L 3000:localhost:3000 -L 8800:localhost:8800 -L 8080:l
   -L 16686:localhost:16686 ubuntu@<instance-public-ip>
 ```
 
-Then Grafana is at http://localhost:3000, the API docs at http://localhost:8800/docs, Jaeger at
+Then Grafana is at http://localhost:3000, the API docs at http://localhost:8800/docs, a run's
+live page at http://localhost:8800/ui?run=<run id> (ADR-0024), Jaeger at
 http://localhost:16686 (each run's `trace_id` opens its trace, ADR-0023) and the demo gateway
 at http://localhost:8080. To watch a real investigation, break a demo service
 (see [demo/README.md](../demo/README.md)) and wait for the alert, or follow the logs with

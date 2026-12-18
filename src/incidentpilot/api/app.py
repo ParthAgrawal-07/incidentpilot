@@ -5,11 +5,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, Request, Response, status
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import SecretStr, ValidationError
 
 from incidentpilot.api.approvals import (
@@ -17,6 +18,7 @@ from incidentpilot.api.approvals import (
     FixesDisabledError,
     NotWaitingError,
 )
+from incidentpilot.api.events import run_events
 from incidentpilot.api.problems import ProblemError, install_problem_handlers, problem_responses
 from incidentpilot.api.report import build_report, report_markdown
 from incidentpilot.api.schemas import (
@@ -36,10 +38,24 @@ from incidentpilot.api.service import (
 )
 from incidentpilot.api.webhook import SIGNATURE_HEADER, authorized, bearer_matches
 from incidentpilot.domain.fix import Decision
-from incidentpilot.domain.run import Run
+from incidentpilot.domain.run import Run, RunStatus
 
 IDEMPOTENCY_KEY = "Idempotency-Key"
 MAX_KEY_LENGTH = 255
+EVENTS_WAIT_S = 15.0
+"""How long the event stream waits for news before it sends a keep-alive line."""
+
+UI_DIR = Path(__file__).parent / "ui"
+UI_FILES = {"app.js": "text/javascript", "app.css": "text/css"}
+UI_HEADERS = {
+    # Only this API's own script, styles and data; no inline code, no other origin, no frames.
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; "
+    "connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; "
+    "frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-cache",
+}
 
 Lifespan = Callable[[FastAPI], AbstractAsyncContextManager[None]]
 
@@ -166,6 +182,67 @@ def create_app(
         """The same report as Markdown, for a person or a ticket."""
         text = report_markdown(build_report(await _load(svc, run_id)))
         return PlainTextResponse(text, media_type="text/markdown; charset=utf-8")
+
+    @app.get(
+        "/v1/runs/{run_id}/events",
+        tags=["runs"],
+        response_class=StreamingResponse,
+        responses={
+            200: {
+                "content": {"text/event-stream": {}},
+                "description": "Server-sent events: every event so far, then new ones live",
+            },
+            **problem_responses(404, 422, 503),
+        },
+    )
+    async def stream_events(
+        run_id: UUID,
+        request: Request,
+        svc: Service,
+        last_event_id: Annotated[
+            str | None,
+            Header(alias="Last-Event-ID", description="Resume after this event id."),
+        ] = None,
+    ) -> StreamingResponse:
+        """Follow the run live: step starts and ends, tool calls, retries, the critic, the fix
+        and the decision. Each event's name is its ``kind``; the stream ends with ``end`` once
+        the run has ended."""
+        await _load(svc, run_id)
+        if svc.events is None:
+            raise ProblemError(
+                503, "events-disabled", "Run events are not kept on this server", None
+            )
+
+        async def status(rid: UUID) -> RunStatus:
+            return (await _load(svc, rid)).status
+
+        stream = run_events(
+            svc.events,
+            run_id,
+            status,
+            last_event_id=last_event_id,
+            wait_s=EVENTS_WAIT_S,
+            disconnected=request.is_disconnected,
+        )
+        return StreamingResponse(
+            stream,
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.get("/ui", include_in_schema=False)
+    async def ui_page() -> Response:
+        """The run timeline page (IP-22); ``/ui?run=<id>`` follows one run."""
+        body = (UI_DIR / "index.html").read_bytes()
+        return Response(body, media_type="text/html; charset=utf-8", headers=UI_HEADERS)
+
+    @app.get("/ui/{name}", include_in_schema=False)
+    async def ui_asset(name: str) -> Response:
+        media_type = UI_FILES.get(name)
+        if media_type is None:
+            raise ProblemError(404, "not-found", "No such file", None)
+        body = (UI_DIR / name).read_bytes()
+        return Response(body, media_type=f"{media_type}; charset=utf-8", headers=UI_HEADERS)
 
     @app.post(
         "/v1/webhooks/alertmanager",

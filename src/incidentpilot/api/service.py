@@ -13,9 +13,11 @@ from incidentpilot.api.approvals import FixReview, decide
 from incidentpilot.api.schemas import AlertmanagerAlert, AlertmanagerPayload, AlertOutcome
 from incidentpilot.domain.budget import Budget
 from incidentpilot.domain.catalog import ServiceCatalog
+from incidentpilot.domain.events import FixDecided
 from incidentpilot.domain.fix import Decision
 from incidentpilot.domain.models import Alert, Severity
 from incidentpilot.domain.ports.clock import Clock
+from incidentpilot.domain.ports.event_log import RunEventLog
 from incidentpilot.domain.ports.idempotency import IdempotencyStore
 from incidentpilot.domain.ports.run_queue import RunQueue
 from incidentpilot.domain.ports.state_store import StateStore
@@ -61,6 +63,7 @@ class RunService:
         default_budget: Budget | None = None,
         key_ttl_s: float = 24 * 3600,
         fixes: FixReview | None = None,
+        events: RunEventLog | None = None,
     ) -> None:
         self.planner = planner
         self.catalog = catalog
@@ -71,6 +74,8 @@ class RunService:
         self.default_budget = default_budget or Budget()
         self.key_ttl_s = key_ttl_s
         self.fixes = fixes
+        self.events = events
+        """Where workers' run events are kept, for ``GET /v1/runs/{id}/events`` (IP-22)."""
 
     async def start(self, alert: Alert, key: str, budget: Budget | None = None) -> Started:
         """Plan, save and queue a run for the alert, unless ``key`` already started one.
@@ -139,7 +144,23 @@ class RunService:
                 fixes=self.fixes,
             )
             span.set_attribute("incidentpilot.run.status", decided.status.value)
-            return decided
+        await self._publish_decision(decided, decision)
+        return decided
+
+    async def _publish_decision(self, run: Run, decision: Decision) -> None:
+        if self.events is None or run.approval is None:
+            return
+        event = FixDecided(
+            run_id=run.id,
+            at=self.clock.now(),
+            step_id=run.approval.step_id,
+            decision=decision,
+            status=run.status,
+        )
+        try:
+            await self.events.publish(event)
+        except Exception:
+            logger.exception("could not record the decision on run %s as an event", run.id)
 
     async def from_alertmanager(self, payload: AlertmanagerPayload) -> list[AlertOutcome]:
         """Start one run per firing alert. A repeat of the same alert starts nothing new."""

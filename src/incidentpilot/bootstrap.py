@@ -16,7 +16,7 @@ from incidentpilot.adapters.catalog import load_service_catalog
 from incidentpilot.adapters.change_request import GitHubChangeRequest, LocalGitChangeRequest
 from incidentpilot.adapters.clock import SystemClock
 from incidentpilot.adapters.codebase import RepoCodebase
-from incidentpilot.adapters.events import LoggingEventSink
+from incidentpilot.adapters.events import FanOutEventSink, LoggingEventSink
 from incidentpilot.adapters.fixed_temperature import FixedTemperatureLLM
 from incidentpilot.adapters.groq import DEFAULT_CATALOG, GroqLLMClient
 from incidentpilot.adapters.groq.prompt_guard import GroqPromptGuard
@@ -25,6 +25,7 @@ from incidentpilot.adapters.mcp import McpToolPort, stdio_server
 from incidentpilot.adapters.memory import (
     InMemoryIdempotencyStore,
     InMemoryIncidentRepository,
+    InMemoryRunEventLog,
     InMemoryRunQueue,
     InMemoryStateStore,
 )
@@ -34,6 +35,7 @@ from incidentpilot.adapters.postgres import (
     create_engine,
     migrate,
 )
+from incidentpilot.adapters.redis_event_log import RedisRunEventLog
 from incidentpilot.adapters.redis_idempotency import RedisIdempotencyStore
 from incidentpilot.adapters.redis_queue import RedisRunQueue
 from incidentpilot.adapters.sandbox import DockerSandbox
@@ -51,6 +53,7 @@ from incidentpilot.domain.budget import Budget
 from incidentpilot.domain.memory import RESOLVED, past_incident
 from incidentpilot.domain.ports.change_request import ChangeRequestPort
 from incidentpilot.domain.ports.clock import Clock
+from incidentpilot.domain.ports.event_log import RunEventLog
 from incidentpilot.domain.ports.event_sink import EventSink
 from incidentpilot.domain.ports.idempotency import IdempotencyStore
 from incidentpilot.domain.ports.incident_memory import IncidentMemory
@@ -303,14 +306,16 @@ async def api_runtime(
     """
     resolved = settings or Settings()
     clock = SystemClock()
-    events = LoggingEventSink()
     async with AsyncExitStack() as stack:
         model = llm if llm is not None else await stack.enter_async_context(llm_client(resolved))
         store: StateStore
         queue: RunQueue
         idempotency: IdempotencyStore
         memory: IncidentMemory | None
+        log: RunEventLog
         if resolved.database_url is None:
+            log = InMemoryRunEventLog(max_events=resolved.event_log_max_events)
+            events = FanOutEventSink([LoggingEventSink(), log])
             store, queue = InMemoryStateStore(), InMemoryRunQueue()
             memory = incident_memory(None, resolved)
             idempotency = InMemoryIdempotencyStore()
@@ -338,6 +343,7 @@ async def api_runtime(
             await migrate(engine)
             store, queue = PostgresStateStore(engine), RedisRunQueue(redis)
             idempotency = RedisIdempotencyStore(redis)
+            log = event_log(redis, resolved)
             memory = incident_memory(engine, resolved)
         fixes: FixReview | None = None
         if resolved.fix_enabled:
@@ -359,7 +365,15 @@ async def api_runtime(
             default_budget=default_budget(resolved),
             key_ttl_s=resolved.idempotency_ttl_s,
             fixes=fixes,
+            events=log,
         )
+
+
+def event_log(redis: Redis, settings: Settings) -> RedisRunEventLog:
+    """Where workers write run events and the API reads them (IP-22)."""
+    return RedisRunEventLog(
+        redis, max_events=settings.event_log_max_events, ttl_s=settings.event_log_ttl_s
+    )
 
 
 async def _stop_worker(stop: asyncio.Event, task: asyncio.Task[int]) -> None:
@@ -399,16 +413,26 @@ async def run_worker(settings: Settings | None = None) -> int:
     """Work runs from Postgres and Redis until SIGINT or SIGTERM; return how many finished."""
     resolved = settings or Settings()
     clock = SystemClock()
-    events = LoggingEventSink()
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
     with tracing(resolved.otel_endpoint, f"{resolved.otel_service_name}-worker"):
-        return await _work(resolved, events, clock, stop)
+        return await _work(resolved, clock, stop)
 
 
-async def _work(resolved: Settings, events: EventSink, clock: Clock, stop: asyncio.Event) -> int:
+async def _work(resolved: Settings, clock: Clock, stop: asyncio.Event) -> int:
+    redis = Redis.from_url(resolved.redis_url.get_secret_value())
+    try:
+        events = FanOutEventSink([LoggingEventSink(), event_log(redis, resolved)])
+        return await _work_with(resolved, events, clock, stop)
+    finally:
+        await redis.aclose()
+
+
+async def _work_with(
+    resolved: Settings, events: EventSink, clock: Clock, stop: asyncio.Event
+) -> int:
     async with (
         llm_client(resolved) as llm,
         tool_port() as tools,
