@@ -59,6 +59,7 @@ jobs:
     timeout-minutes: 180
     env:
       INCIDENTPILOT_LLM_TEMPERATURE: "0"
+      INCIDENTPILOT_INCIDENT_MEMORY_ENABLED: "false"
       SUBSET: ${{ inputs.subset || 'nightly' }}
     steps:
       - uses: actions/checkout@v4

@@ -150,6 +150,7 @@ class _Execution:
         step = self.run.graph.step(step_id)
         key = self.run.idempotency_key(step_id)
         attempts = self.run.steps[step_id].attempts
+        initial_attempts = attempts
         while True:
             async with self.slots:
                 cached = await self.s.store.get_step_result(key)
@@ -161,7 +162,7 @@ class _Execution:
                         await self.succeed(step_id, attempts, cached, reused=True)
                     return
                 limit = self.tracker.exhausted()
-                if limit is not None and attempts == 0:
+                if limit is not None and attempts == initial_attempts:
                     self.budget_stop = limit
                     await self.skip(step_id, f"{limit} budget exhausted")
                     return

@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 BASELINE_PATH = Path(__file__).with_name("baseline.json")
 METRICS: dict[str, str] = {
     "top3_accuracy": "Top-3 root-cause accuracy (%)",
-    "evidence_precision": "Evidence precision (%)",
+    "evidence_precision": "Citation validity (%)",
 }
 
 

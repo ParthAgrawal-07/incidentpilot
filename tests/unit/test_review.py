@@ -307,3 +307,16 @@ def test_evidence_precision_is_none_when_nothing_was_cited() -> None:
 def test_evidence_quality_reads_back_its_own_json() -> None:
     quality = evidence_quality([finding("s", "c", ev("log:1"))], {"log:1": ev("log:1")}, None)
     assert type(quality).model_validate_json(quality.model_dump_json()) == quality
+
+
+def test_symptom_only_report_abstains_and_preserves_evidence() -> None:
+    symptom = apply_verdict(
+        finding(),
+        ClaimVerdict.model_validate({"claim_id": 0, "verdict": "supported", "role": "symptom"}),
+        {},
+    )
+    assert symptom
+    report = build_report([symptom], [])
+    assert report.root_cause is None
+    assert report.timeline
+    assert symptom.claim in report.to_markdown()

@@ -64,12 +64,19 @@ class ToolResultGuard:
     async def screen(self, result: ToolResult) -> tuple[ToolResult, GuardReport]:
         tally = _Tally()
         query = tally.add(await screen(self._stored, result.query))
-        items = await asyncio.gather(*(self._item(item, tally) for item in result.items))
+        items = await asyncio.gather(
+            *(self._item(item, tally, result.tool) for item in result.items)
+        )
         guarded = result.model_copy(update={"query": query, "items": tuple(items)})
         return guarded, tally.report()
 
-    async def _item(self, item: ToolItem, tally: _Tally) -> ToolItem:
-        summary = tally.add(await screen(self._model, item.summary))
+    async def _item(self, item: ToolItem, tally: _Tally, tool: str) -> ToolItem:
+        # Screen the combined excerpt as model input, never expose raw data fields.
+        text = item.summary
+        excerpt = item.data.get("text")
+        if tool in {"show_diff", "search_runbooks"} and isinstance(excerpt, str) and excerpt:
+            text += "\n" + excerpt
+        summary = tally.add(await screen(self._model, text))
         data = {key: await self._value(value, tally) for key, value in item.data.items()}
         return item.model_copy(update={"summary": summary, "data": data})
 

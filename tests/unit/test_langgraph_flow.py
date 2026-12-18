@@ -121,7 +121,7 @@ async def scheduled(
     """The same investigation on the product's own DagScheduler."""
     llm = FakeLLM(responder=responder)
     port = tools or FakeTools({"search_logs": LOGS})
-    plan = await Planner(llm, PromptRegistry()).plan(ALERT, CATALOG)
+    plan = await Planner(llm, PromptRegistry()).plan(ALERT, CATALOG, budget)
     scheduler = DagScheduler(
         investigator_handlers(port, llm, LoggingEventSink(), _Clock()),
         InMemoryStateStore(),

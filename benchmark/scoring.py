@@ -217,7 +217,7 @@ def summarise(scores: Iterable[Score]) -> list[SystemSummary]:
 ROWS: tuple[tuple[str, str, str, float], ...] = (
     ("Top-1 root-cause accuracy (%)", "top1_accuracy", "{:.1f}", 100.0),
     ("Top-3 root-cause accuracy (%)", "top3_accuracy", "{:.1f}", 100.0),
-    ("Evidence precision (%)", "evidence_precision", "{:.1f}", 100.0),
+    ("Citation validity (%)", "evidence_precision", "{:.1f}", 100.0),
     ("Median time to diagnosis (s)", "median_s", "{:.1f}", 1.0),
     ("p95 time to diagnosis (s)", "p95_s", "{:.1f}", 1.0),
     ("Tokens per incident", "tokens_per_incident", "{:,.0f}", 1.0),

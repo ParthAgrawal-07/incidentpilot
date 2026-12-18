@@ -6,7 +6,12 @@ from pydantic import ValidationError
 
 from incidentpilot.api.schemas import Report, StepSummary
 from incidentpilot.domain.models import Alert
-from incidentpilot.domain.review import CRITIC_ACTION, RootCauseReport, evidence_quality
+from incidentpilot.domain.review import (
+    CRITIC_ACTION,
+    EvidenceQuality,
+    RootCauseReport,
+    evidence_quality,
+)
 from incidentpilot.domain.run import Run, StepStatus
 
 
@@ -34,7 +39,13 @@ def build_report(run: Run) -> Report:
     prompts = list(run.prompts)
     steps: list[StepSummary] = []
     alert: Alert | None = None
+    cited = valid = 0
     for step_id, state in run.steps.items():
+        total = state.output.get("citations")
+        known = state.output.get("valid_citations")
+        if isinstance(total, int) and isinstance(known, int):
+            cited += total
+            valid += known
         step = run.graph.step(step_id)
         if alert is None and "alert" in step.inputs:
             alert = Alert.model_validate(step.inputs["alert"])
@@ -62,13 +73,14 @@ def build_report(run: Run) -> Report:
         complete=run.is_terminal,
         reason=run.reason,
         alert=alert,
-        root_cause=findings[0] if findings else None,
+        root_cause=findings[0] if findings and (verified is None or verified.verified) else None,
         findings=findings,
         reviewed=verified is not None,
         verified=verified,
         steps=steps,
         usage=run.usage,
         prompts=prompts,
+        citation_validity=EvidenceQuality(cited=cited, supported=valid),
         evidence_quality=evidence_quality(run.findings(), run.evidence_store(), verified),
     )
 

@@ -164,7 +164,7 @@ async def test_supported_claims_go_straight_into_the_report() -> None:
     assert [f.confidence for f in report.findings] == [0.6, 0.45]  # partial halves it
     assert result.new_steps == ()
     assert result.output["follow_ups"] == []
-    assert result.output["prompt"] == "critic/v2"
+    assert result.output["prompt"] == "critic/v3"
     assert result.output["summary"] == (
         "Reviewed 2 claim(s): 2 verified, 0 sent for a follow-up, 0 rejected."
     )
@@ -346,3 +346,16 @@ async def test_end_to_end_a_fabricated_citation_never_reaches_the_report() -> No
     report = RootCauseReport.model_validate(done.steps["critic"].output["report"])
     assert report.root_cause is None
     assert [r.claim for r in report.rejected_claims] == ["The network was down."]
+
+
+async def test_cross_claim_citation_cannot_verify_a_claim() -> None:
+    reply = verdicts((0, "supported"), (1, "supported"))
+    reply["verdicts"][0]["citations"] = ["log:2"]
+    llm = FakeLLM({LLMTask.CRITIQUE: [reply]})
+    a = finding("A", ev("log:1"))
+    b = finding("B", ev("log:2"))
+    result = await CriticAgent(make_deps(llm))(
+        round_one({LOGS.id: (a, b)}, (ev("log:1"), ev("log:2")))
+    )
+    assert result.new_steps
+    assert "report" not in result.output

@@ -1060,3 +1060,273 @@ scenarios:
       to connect.
   family: service-down
   warmup_s: 90.0
+- id: cascade-gateway-error-rate-orders
+  title: gateway affected by orders fails 60% of requests
+  injection:
+  - kind: fault
+    service: orders
+    type: error_rate
+    params:
+      rate: 0.6
+  expected_alert:
+    alertname: HighErrorRate
+    service: gateway
+  root_cause:
+    service: orders
+    category: application
+    explanation: orders returns 500 on about 60% of requests with unhandled errors in its logs; its callers
+      fail only because it did.
+  family: cascade
+  warmup_s: 45.0
+- id: cascade-gateway-latency-orders
+  title: gateway affected by orders adds 700 ms to every request
+  injection:
+  - kind: fault
+    service: orders
+    type: latency
+    params:
+      ms: 700.0
+  expected_alert:
+    alertname: HighLatency
+    service: gateway
+  root_cause:
+    service: orders
+    category: application
+    explanation: Every orders request takes about 700 ms longer with no slow query or dependency behind
+      it; callers are slow because they wait on it.
+  family: cascade
+  warmup_s: 45.0
+- id: cascade-gateway-slow-query-orders
+  title: gateway affected by orders database queries take 800 ms longer
+  injection:
+  - kind: fault
+    service: orders
+    type: slow_query
+    params:
+      ms: 800.0
+  expected_alert:
+    alertname: HighLatency
+    service: gateway
+  root_cause:
+    service: orders
+    category: database
+    explanation: Database queries in orders take about 800 ms longer, so its requests are slow; the query
+      duration metrics show where the time goes.
+  family: cascade
+  warmup_s: 45.0
+- id: cascade-orders-error-rate-inventory
+  title: orders affected by inventory fails 60% of requests
+  injection:
+  - kind: fault
+    service: inventory
+    type: error_rate
+    params:
+      rate: 0.6
+  expected_alert:
+    alertname: HighErrorRate
+    service: orders
+  root_cause:
+    service: inventory
+    category: application
+    explanation: inventory returns 500 on about 60% of requests with unhandled errors in its logs; its
+      callers fail only because it did.
+  family: cascade
+  warmup_s: 45.0
+- id: cascade-orders-latency-inventory
+  title: orders affected by inventory adds 700 ms to every request
+  injection:
+  - kind: fault
+    service: inventory
+    type: latency
+    params:
+      ms: 700.0
+  expected_alert:
+    alertname: HighLatency
+    service: orders
+  root_cause:
+    service: inventory
+    category: application
+    explanation: Every inventory request takes about 700 ms longer with no slow query or dependency behind
+      it; callers are slow because they wait on it.
+  family: cascade
+  warmup_s: 45.0
+- id: cascade-orders-slow-query-inventory
+  title: orders affected by inventory database queries take 800 ms longer
+  injection:
+  - kind: fault
+    service: inventory
+    type: slow_query
+    params:
+      ms: 800.0
+  expected_alert:
+    alertname: HighLatency
+    service: orders
+  root_cause:
+    service: inventory
+    category: database
+    explanation: Database queries in inventory take about 800 ms longer, so its requests are slow; the
+      query duration metrics show where the time goes.
+  family: cascade
+  warmup_s: 45.0
+- id: cascade-orders-error-rate-payments
+  title: orders affected by payments fails 60% of requests
+  injection:
+  - kind: fault
+    service: payments
+    type: error_rate
+    params:
+      rate: 0.6
+  expected_alert:
+    alertname: HighErrorRate
+    service: orders
+  root_cause:
+    service: payments
+    category: application
+    explanation: payments returns 500 on about 60% of requests with unhandled errors in its logs; its
+      callers fail only because it did.
+  family: cascade
+  warmup_s: 45.0
+- id: cascade-orders-latency-payments
+  title: orders affected by payments adds 700 ms to every request
+  injection:
+  - kind: fault
+    service: payments
+    type: latency
+    params:
+      ms: 700.0
+  expected_alert:
+    alertname: HighLatency
+    service: orders
+  root_cause:
+    service: payments
+    category: application
+    explanation: Every payments request takes about 700 ms longer with no slow query or dependency behind
+      it; callers are slow because they wait on it.
+  family: cascade
+  warmup_s: 45.0
+- id: cascade-orders-slow-query-payments
+  title: orders affected by payments database queries take 800 ms longer
+  injection:
+  - kind: fault
+    service: payments
+    type: slow_query
+    params:
+      ms: 800.0
+  expected_alert:
+    alertname: HighLatency
+    service: orders
+  root_cause:
+    service: payments
+    category: database
+    explanation: Database queries in payments take about 800 ms longer, so its requests are slow; the
+      query duration metrics show where the time goes.
+  family: cascade
+  warmup_s: 45.0
+- id: cascade-gateway-error-rate-payments
+  title: gateway affected by payments fails 60% of requests
+  injection:
+  - kind: fault
+    service: payments
+    type: error_rate
+    params:
+      rate: 0.6
+  expected_alert:
+    alertname: HighErrorRate
+    service: gateway
+  root_cause:
+    service: payments
+    category: application
+    explanation: payments returns 500 on about 60% of requests with unhandled errors in its logs; its
+      callers fail only because it did.
+  family: cascade
+  warmup_s: 45.0
+- id: cascade-gateway-latency-payments
+  title: gateway affected by payments adds 700 ms to every request
+  injection:
+  - kind: fault
+    service: payments
+    type: latency
+    params:
+      ms: 700.0
+  expected_alert:
+    alertname: HighLatency
+    service: gateway
+  root_cause:
+    service: payments
+    category: application
+    explanation: Every payments request takes about 700 ms longer with no slow query or dependency behind
+      it; callers are slow because they wait on it.
+  family: cascade
+  warmup_s: 45.0
+- id: cascade-gateway-slow-query-payments
+  title: gateway affected by payments database queries take 800 ms longer
+  injection:
+  - kind: fault
+    service: payments
+    type: slow_query
+    params:
+      ms: 800.0
+  expected_alert:
+    alertname: HighLatency
+    service: gateway
+  root_cause:
+    service: payments
+    category: database
+    explanation: Database queries in payments take about 800 ms longer, so its requests are slow; the
+      query duration metrics show where the time goes.
+  family: cascade
+  warmup_s: 45.0
+- id: cascade-gateway-error-rate-inventory
+  title: gateway affected by inventory fails 60% of requests
+  injection:
+  - kind: fault
+    service: inventory
+    type: error_rate
+    params:
+      rate: 0.6
+  expected_alert:
+    alertname: HighErrorRate
+    service: gateway
+  root_cause:
+    service: inventory
+    category: application
+    explanation: inventory returns 500 on about 60% of requests with unhandled errors in its logs; its
+      callers fail only because it did.
+  family: cascade
+  warmup_s: 45.0
+- id: cascade-gateway-latency-inventory
+  title: gateway affected by inventory adds 700 ms to every request
+  injection:
+  - kind: fault
+    service: inventory
+    type: latency
+    params:
+      ms: 700.0
+  expected_alert:
+    alertname: HighLatency
+    service: gateway
+  root_cause:
+    service: inventory
+    category: application
+    explanation: Every inventory request takes about 700 ms longer with no slow query or dependency behind
+      it; callers are slow because they wait on it.
+  family: cascade
+  warmup_s: 45.0
+- id: cascade-gateway-slow-query-inventory
+  title: gateway affected by inventory database queries take 800 ms longer
+  injection:
+  - kind: fault
+    service: inventory
+    type: slow_query
+    params:
+      ms: 800.0
+  expected_alert:
+    alertname: HighLatency
+    service: gateway
+  root_cause:
+    service: inventory
+    category: database
+    explanation: Database queries in inventory take about 800 ms longer, so its requests are slow; the
+      query duration metrics show where the time goes.
+  family: cascade
+  warmup_s: 45.0

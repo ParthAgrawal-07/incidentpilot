@@ -121,6 +121,6 @@ def test_markdown_table_has_a_row_per_metric_and_a_column_per_system() -> None:
     lines = table.splitlines()
     assert lines[0] == "| Metric | multi-agent | single-agent |"
     assert "| Top-1 root-cause accuracy (%) | 100.0 | 0.0 |" in lines
-    assert "| Evidence precision (%) | n/a | n/a |" in lines
+    assert "| Citation validity (%) | n/a | n/a |" in lines
     assert "| Median time to diagnosis (s) | 12.0 | 4.0 |" in lines
     assert "1 repeat(s)" in table

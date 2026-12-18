@@ -14,6 +14,7 @@ Subclasses only say which tools they may use and how to gather (ADR-0014).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from abc import ABC, abstractmethod
@@ -125,6 +126,18 @@ class ToolCalls:
         self._allowed = allowed
         self.results: list[ToolResult] = []
         self.errors: list[ToolCallError] = []
+
+    async def batch(self, tool: str, requests: list[dict[str, JsonValue]]) -> None:
+        """At most four concurrent calls, merging results in request order."""
+        for start in range(0, len(requests), 4):
+            batch = requests[start : start + 4]
+            slots = [ToolCalls(self._agent, self._ctx, self._allowed) for _ in batch]
+            async with asyncio.TaskGroup() as group:
+                for slot, args in zip(slots, batch, strict=True):
+                    group.create_task(slot.call(tool, args))
+            for slot in slots:
+                self.results.extend(slot.results)
+                self.errors.extend(slot.errors)
 
     async def call(self, tool: str, arguments: Mapping[str, JsonValue]) -> ToolResult | None:
         """Call one tool. Returns None (and records the error) if the call failed."""
@@ -269,6 +282,9 @@ class InvestigatorAgent(ABC):
                     reason=dropped.reason,
                 )
             )
+        cited = {cid for claim in response.value.claims for cid in claim.citations}
+        output["citations"] = len(cited)
+        output["valid_citations"] = len(cited.intersection(e.id for e in shown))
         output["summary"] = response.value.summary
         output["prompt"] = prompt.ref
         output["dropped_claims"] = len(grounded.dropped)

@@ -27,13 +27,15 @@ class LogsAgent(InvestigatorAgent):
     tools: ClassVar[frozenset[str]] = frozenset({"search_logs"})
 
     async def gather(self, task: AgentTask, tools: ToolCalls) -> None:
-        for logql, limit in log_queries(task.service):
-            await tools.call(
-                "search_logs",
+        await tools.batch(
+            "search_logs",
+            [
                 {
                     "logql": logql,
                     "start": task.start.isoformat(),
                     "end": task.end.isoformat(),
                     "limit": limit,
-                },
-            )
+                }
+                for logql, limit in log_queries(task.service)
+            ],
+        )

@@ -122,7 +122,7 @@ async def test_an_alert_becomes_a_finished_run_with_a_grounded_report(app: FastA
     assert report["evidence_quality"]["reviewed"] is True
     assert report["evidence_quality"]["supported"] == 1
     assert [s["id"] for s in report["steps"]] == ["logs-payments", "critic"]
-    assert report["prompts"] == ["planner/v3", "logs/v2", "critic/v2"]
+    assert report["prompts"] == ["planner/v3", "logs/v2", "critic/v3"]
     assert report["usage"]["tokens"] == 450
     assert report["trace_id"] == UUID(run_id).hex
     assert markdown.startswith(

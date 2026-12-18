@@ -43,11 +43,19 @@ class Evidence(BaseModel):
     observed_at: datetime
 
 
+class CausalRole(StrEnum):
+    CAUSE = "cause"
+    CONTRIBUTOR = "contributor"
+    SYMPTOM = "symptom"
+    UNCERTAIN = "uncertain"
+
+
 class Finding(BaseModel):
     """A claim a step makes about the incident, with the evidence that supports it."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    role: CausalRole | None = None
     step_id: str = Field(min_length=1)
     claim: str = Field(min_length=1)
     service: str | None = Field(default=None, description="Service the claim points at.")
