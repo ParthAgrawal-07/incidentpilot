@@ -13,23 +13,56 @@ erDiagram
         uuid id PK
         uuid incident_id "nullable, indexed"
         varchar status "indexed: pending, running, ..."
-        jsonb document "the whole Run model"
+        jsonb document "the run's header: budget, usage, status, prompts, approval"
+        varchar owner "the claim token allowed to write (fencing)"
+        boolean dispatch_pending "saved but not yet queued"
         timestamptz created_at
         timestamptz updated_at
+    }
+    run_steps {
+        uuid run_id PK
+        varchar step_id PK
+        int position "order in the graph"
+        jsonb definition "the Step"
+        jsonb state "its StepState, without findings and evidence"
+    }
+    run_findings {
+        uuid run_id PK
+        varchar step_id PK
+        int position PK
+        jsonb item "one Finding"
+    }
+    run_evidence {
+        uuid run_id PK
+        varchar step_id PK
+        int position PK
+        jsonb item "one Evidence"
     }
     step_results {
         varchar key PK "run id : step id"
         jsonb result "StepResult: output and findings"
         timestamptz created_at
     }
+    runs ||--o{ run_steps : "one per graph step"
+    run_steps ||--o{ run_findings : ""
+    run_steps ||--o{ run_evidence : ""
     runs ||--o{ step_results : "key starts with the run id"
 ```
 
-`runs.document` is `Run.model_dump(mode="json")`, so the schema does not change when the run
-model gains a field. `status` and `incident_id` are copied out for queries. A step result is
-written once (`ON CONFLICT DO NOTHING`); the first writer wins, which is what makes a step
-idempotent across workers. Migrations live in `src/incidentpilot/adapters/postgres/migrations`
-and a test checks they match `tables.py`.
+A run is stored as rows (IP-36, [ADR-0030](../adr/0030-incremental-checkpoints-in-rows.md)):
+its header in `runs.document`, one `run_steps` row per step, and each step's findings and
+evidence in rows of their own. `run_rows.to_rows` and `from_rows` convert between the two and
+a property test checks they round-trip. Every row is stored as model JSON, so the schema does
+not change when a model gains a field. A save writes the header only if it changed and
+rewrites only the steps whose content changed since this store last wrote or read the run
+(it keeps a digest per row), so a long run does not rewrite every earlier step's evidence.
+`status` and `incident_id` are copied out for queries.
+
+A step result is written once (`ON CONFLICT DO NOTHING`); the first writer wins, which is what
+makes a step idempotent across workers. It duplicates the step's output and evidence on
+purpose: it is what a resumed worker reuses if it crashed after the step finished but before
+the run was saved. Migrations live in `src/incidentpilot/adapters/postgres/migrations` and a
+test checks they match `tables.py`.
 
 ## Redis keys
 

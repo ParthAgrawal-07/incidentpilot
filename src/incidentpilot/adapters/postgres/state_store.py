@@ -1,30 +1,50 @@
-"""StateStore on Postgres: each run save and step result is a checkpoint to resume from."""
+"""StateStore on Postgres: each run save and step result is a checkpoint to resume from.
+
+A run is stored as rows (IP-36, ADR-0030): its header in ``runs``, one row per step in
+``run_steps``, and each step's findings and evidence in ``run_findings`` and ``run_evidence``.
+A save writes only the header and steps whose content changed since this store last wrote or
+read the run, so a long run does not rewrite every earlier step's evidence on each checkpoint.
+"""
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select, update
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import Table, delete, func, select, update
+from sqlalchemy.dialects.postgresql import Insert, insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from incidentpilot.adapters.postgres.tables import runs, step_results
+from incidentpilot.adapters.postgres.run_rows import RunRows, StepRows, from_rows, to_rows
+from incidentpilot.adapters.postgres.tables import (
+    run_evidence,
+    run_findings,
+    run_steps,
+    runs,
+    step_results,
+)
 from incidentpilot.domain.ports.run_queue import Claim, RunQueue
 from incidentpilot.domain.ports.state_store import StaleClaimError
 from incidentpilot.domain.run import Run, RunStatus, StepResult
 
+HEADER = "\x00header"
+"""Key of the header's digest among a run's step digests (no step id starts with NUL)."""
+MAX_REMEMBERED_RUNS = 1024
+"""Runs whose written digests are kept; older ones are written in full on their next save."""
+
 
 class PostgresStateStore:
-    """Runs are stored whole as JSONB (one row each); step results once per idempotency key."""
+    """Runs as rows, written incrementally; step results once per idempotency key."""
 
     def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine
         self._owner: ContextVar[Claim | None] = ContextVar("owner", default=None)
-        self._cached: ContextVar[set[str] | None] = ContextVar("cached", default=None)
+        self._written: OrderedDict[UUID, dict[str, str]] = OrderedDict()
+        """Per run, the digest of each row as this store last wrote or read it."""
 
     async def dispatch(self, queue: RunQueue, run_id: UUID | None = None) -> None:
         """Publish committed pending runs. A crash after publish may redeliver the ID."""
@@ -42,7 +62,7 @@ class PostgresStateStore:
     @asynccontextmanager
     async def claim_scope(self, claim: Claim, queue: RunQueue, ttl: float) -> AsyncIterator[None]:
         # Lock before revalidating the Redis lease so a paused owner cannot
-        # replace a newer fence. Child tasks inherit the token and cache.
+        # replace a newer fence. Child tasks inherit the token.
         async with self._engine.begin() as conn:
             row = select(runs.c.id).where(runs.c.id == claim.run_id).with_for_update()
             if await conn.scalar(row) is not None:
@@ -54,12 +74,10 @@ class PostgresStateStore:
                     .values(owner=claim.token, dispatch_pending=False)
                 )
         owner = self._owner.set(claim)
-        cached = self._cached.set(set())
         try:
             yield
         finally:
             self._owner.reset(owner)
-            self._cached.reset(cached)
 
     async def _check_owner(self, conn: AsyncConnection) -> None:
         claim = self._owner.get()
@@ -70,21 +88,6 @@ class PostgresStateStore:
             if current != claim.token:
                 raise StaleClaimError
 
-    def _document(self, run: Run) -> dict[str, Any]:
-        # During execution immutable outputs already live in step_results.
-        # Terminal/approval snapshots stay self-contained for history and reviews.
-        cached = self._cached.get()
-        if run.status is not RunStatus.RUNNING or not cached:
-            return run.model_dump(mode="json")
-        refs = {
-            sid: {"output", "findings", "evidence"}
-            for sid, state in run.steps.items()
-            if state.status.value == "succeeded" and run.idempotency_key(sid) in cached
-        }
-        doc = run.model_dump(mode="json", exclude={"steps": refs})
-        doc["result_refs"] = list(refs)
-        return doc
-
     async def save_run(self, run: Run) -> None:
         await self._save(run, dispatch=False)
 
@@ -92,79 +95,70 @@ class PostgresStateStore:
         await self._save(run, dispatch=True)
 
     async def _save(self, run: Run, *, dispatch: bool) -> None:
-        document = self._document(run)
-        statement = insert(runs).values(
-            dispatch_pending=dispatch,
-            id=run.id,
-            incident_id=run.incident_id,
-            status=run.status.value,
-            document=document,
-        )
-        statement = statement.on_conflict_do_update(
-            index_elements=[runs.c.id],
-            set_={"status": run.status.value, "document": document, "updated_at": func.now()},
-        )
+        rows = to_rows(run)
+        seen = self._written.get(run.id, {})
+        changed = [s for s in rows.steps if seen.get(s.step_id) != s.digest]
         async with self._engine.begin() as connection:
             await self._check_owner(connection)
-            await connection.execute(statement)
+            if dispatch or seen.get(HEADER) != rows.header_digest:
+                await connection.execute(_upsert_header(run, rows.header, dispatch))
+            for step in changed:
+                await _write_step(connection, run.id, step)
+        self._remember(run.id, rows)
+
+    def _remember(self, run_id: UUID, rows: RunRows) -> None:
+        """What the database now holds for this run, as digests; the oldest runs are dropped."""
+        digests = {s.step_id: s.digest for s in rows.steps}
+        self._written[run_id] = {HEADER: rows.header_digest, **digests}
+        self._written.move_to_end(run_id)
+        while len(self._written) > MAX_REMEMBERED_RUNS:
+            self._written.popitem(last=False)
 
     async def load_run(self, run_id: UUID) -> Run | None:
         async with self._engine.connect() as connection:
-            document = await connection.scalar(select(runs.c.document).where(runs.c.id == run_id))
-            if document is None:
+            header = await connection.scalar(select(runs.c.document).where(runs.c.id == run_id))
+            if header is None:
                 return None
-            refs = document.pop("result_refs", [])
-            if refs:
-                keys = {f"{run_id}:{sid}": sid for sid in refs}
-                rows = await connection.execute(
-                    select(step_results.c.key, step_results.c.result).where(
-                        step_results.c.key.in_(keys)
-                    )
+            steps = (
+                await connection.execute(select(run_steps).where(run_steps.c.run_id == run_id))
+            ).all()
+            findings = await _items(connection, run_findings, run_id)
+            evidence = await _items(connection, run_evidence, run_id)
+        run = from_rows(
+            header,
+            (
+                StepRows(
+                    step_id=row.step_id,
+                    position=row.position,
+                    definition=row.definition,
+                    state=row.state,
+                    findings=tuple(findings.get(row.step_id, ())),
+                    evidence=tuple(evidence.get(row.step_id, ())),
                 )
-                for key, payload in rows:
-                    sid = keys.pop(key)
-                    document["steps"][sid].update(
-                        {k: payload[k] for k in ("output", "findings", "evidence")}
-                    )
-                    self._remember(key)
-                if keys:
-                    msg = "checkpoint references missing results"
-                    raise RuntimeError(msg)
-        return Run.model_validate(document)
-
-    def _remember(self, key: str) -> None:
-        cached = self._cached.get()
-        if cached is not None:
-            cached.add(key)
+                for row in steps
+            ),
+        )
+        self._remember(run.id, to_rows(run))
+        return run
 
     async def runs_with_status(self, *statuses: RunStatus) -> list[Run]:
         """Every run in one of these statuses, oldest first (for indexing, not for workers)."""
         query = (
-            select(runs.c.document)
+            select(runs.c.id)
             .where(runs.c.status.in_([s.value for s in statuses]))
             .order_by(runs.c.created_at)
         )
         async with self._engine.connect() as connection:
-            documents = (await connection.scalars(query)).all()
-        result = []
-        for doc in documents:
-            if "result_refs" in doc:
-                loaded = await self.load_run(UUID(doc["id"]))
-                if loaded and loaded.status in statuses:
-                    result.append(loaded)
-            else:
-                result.append(Run.model_validate(doc))
-        return result
+            ids = (await connection.scalars(query)).all()
+        loaded = [await self.load_run(run_id) for run_id in ids]
+        return [run for run in loaded if run is not None and run.status in statuses]
 
     async def get_step_result(self, key: str) -> StepResult | None:
         async with self._engine.connect() as connection:
             result = await connection.scalar(
                 select(step_results.c.result).where(step_results.c.key == key)
             )
-        if result is None:
-            return None
-        self._remember(key)
-        return StepResult.model_validate(result)
+        return None if result is None else StepResult.model_validate(result)
 
     async def put_step_result(self, key: str, result: StepResult) -> None:
         statement = (
@@ -175,4 +169,61 @@ class PostgresStateStore:
         async with self._engine.begin() as connection:
             await self._check_owner(connection)
             await connection.execute(statement)
-        self._remember(key)
+
+
+def _upsert_header(run: Run, header: dict[str, Any], dispatch: bool) -> Insert:
+    statement = insert(runs).values(
+        dispatch_pending=dispatch,
+        id=run.id,
+        incident_id=run.incident_id,
+        status=run.status.value,
+        document=header,
+    )
+    return statement.on_conflict_do_update(
+        index_elements=[runs.c.id],
+        set_={"status": run.status.value, "document": header, "updated_at": func.now()},
+    )
+
+
+async def _write_step(connection: AsyncConnection, run_id: UUID, step: StepRows) -> None:
+    """Replace one step's row and its findings and evidence."""
+    upsert = insert(run_steps).values(
+        run_id=run_id,
+        step_id=step.step_id,
+        position=step.position,
+        definition=step.definition,
+        state=step.state,
+    )
+    await connection.execute(
+        upsert.on_conflict_do_update(
+            index_elements=[run_steps.c.run_id, run_steps.c.step_id],
+            set_={k: upsert.excluded[k] for k in ("position", "definition", "state")},
+        )
+    )
+    for table, items in ((run_findings, step.findings), (run_evidence, step.evidence)):
+        await connection.execute(
+            delete(table).where(table.c.run_id == run_id, table.c.step_id == step.step_id)
+        )
+        if items:
+            await connection.execute(
+                insert(table),
+                [
+                    {"run_id": run_id, "step_id": step.step_id, "position": n, "item": item}
+                    for n, item in enumerate(items)
+                ],
+            )
+
+
+async def _items(
+    connection: AsyncConnection, table: Table, run_id: UUID
+) -> dict[str, list[dict[str, Any]]]:
+    """A run's findings or evidence, grouped by step, each in order."""
+    rows = await connection.execute(
+        select(table.c.step_id, table.c.item)
+        .where(table.c.run_id == run_id)
+        .order_by(table.c.step_id, table.c.position)
+    )
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for step_id, item in rows:
+        grouped.setdefault(step_id, []).append(item)
+    return grouped
