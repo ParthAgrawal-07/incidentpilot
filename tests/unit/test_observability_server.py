@@ -356,3 +356,137 @@ class TestFailures:
         fake.fail_with = lambda _: httpx.Response(503, json=["down"])
         result = await call(make_server(fake, http), "list_alerts", {})
         assert error_text(result).endswith("alertmanager rejected the query (HTTP 503)")
+
+
+# ---- excerpts for the model: metric trends and log context (IP-33) -------------------------------
+
+
+def ns(when: datetime) -> str:
+    return str(int(when.timestamp()) * 1_000_000_000)
+
+
+def streams(service: str, *lines: tuple[datetime, str], level: str = "info") -> dict[str, Any]:
+    stream = {"service": service, "level": level}
+    values = [[ns(t), text] for t, text in lines]
+    return {
+        "status": "success",
+        "data": {"resultType": "streams", "result": [{"stream": stream, "values": values}]},
+    }
+
+
+class TestMetricTrend:
+    def test_before_at_start_and_peak_with_times(self) -> None:
+        from incidentpilot.mcp_servers.observability.schemas import MetricPoint
+        from incidentpilot.mcp_servers.observability.server import metric_trend
+
+        t = END - timedelta(minutes=3)
+        points = [
+            MetricPoint(at=t - timedelta(seconds=30), value=0.01),
+            MetricPoint(at=t - timedelta(seconds=15), value=None),
+            MetricPoint(at=t, value=0.2),
+            MetricPoint(at=t + timedelta(seconds=15), value=0.9),
+            MetricPoint(at=t + timedelta(seconds=30), value=0.5),
+        ]
+        assert metric_trend(points, t) == (
+            "Trend around 20:19:00Z: before 0.01 at 20:18:30Z; at start 0.2 at 20:19:00Z; "
+            "peak 0.9 at 20:19:15Z"
+        )
+
+    def test_partial_and_empty_series(self) -> None:
+        from incidentpilot.mcp_servers.observability.schemas import MetricPoint
+        from incidentpilot.mcp_servers.observability.server import metric_trend
+
+        early = [MetricPoint(at=START, value=1.0)]
+        assert metric_trend(early, END) == "Trend around 20:22:00Z: before 1 at 20:17:00Z"
+        assert metric_trend([MetricPoint(at=START, value=None)], END) is None
+        assert metric_trend([], END) is None
+
+    async def test_around_adds_the_trend_to_every_series(
+        self, fake: FakeBackends, http: httpx.AsyncClient
+    ) -> None:
+        around = datetime.fromtimestamp(1797365962, UTC)
+        args = {"promql": "up", **RANGE, "around": around.isoformat()}
+        out = await structured(make_server(fake, http), "query_metrics", args)
+        assert all(s["text"].startswith("Trend around ") for s in out["items"])
+        plain = await structured(
+            make_server(fake, http), "query_metrics", {"promql": "up", **RANGE}
+        )
+        assert all(s["text"] is None for s in plain["items"])
+
+
+class TestLogContext:
+    MATCH = END - timedelta(minutes=1)
+
+    def route(self, fake: FakeBackends, context: dict[str, Any] | None) -> None:
+        matched = streams(
+            "payments",
+            (self.MATCH, "ERROR db timeout"),
+            (self.MATCH - timedelta(minutes=2), "ERROR older"),
+            level="error",
+        )
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            if request.url.params["query"] == '{service="payments"}':
+                if context is None:
+                    return httpx.Response(503, text="loki down")
+                return httpx.Response(200, json=context)
+            return httpx.Response(200, json=matched)
+
+        fake.fail_with = handle
+
+    async def test_a_match_carries_the_lines_its_service_logged_just_before_it(
+        self, fake: FakeBackends, http: httpx.AsyncClient
+    ) -> None:
+        before = streams(
+            "payments",
+            (self.MATCH, "ERROR db timeout"),
+            (self.MATCH - timedelta(seconds=2), "pool exhausted, waiting"),
+            (self.MATCH - timedelta(seconds=5), "GET /pay 200"),
+        )
+        self.route(fake, before)
+        args = {"logql": "{a=1}", **RANGE, "context": 2}
+        out = await structured(make_server(fake, http), "search_logs", args)
+
+        assert out["items"][0]["text"] == (
+            "20:20:55Z GET /pay 200\n20:20:58Z pool exhausted, waiting\n20:21:00Z ERROR db timeout"
+        )
+        ask = fake.requests[1].url.params
+        assert ask["limit"] == "3"
+        assert ask["start"] == ns(self.MATCH - timedelta(seconds=60))
+
+    async def test_context_is_capped_and_only_for_the_newest_matches(
+        self, fake: FakeBackends, http: httpx.AsyncClient
+    ) -> None:
+        self.route(fake, streams("payments", (self.MATCH, "ERROR db timeout")))
+        server = make_server(fake, http, max_context_lines=1, max_context_items=1)
+        out = await structured(server, "search_logs", {"logql": "{a=1}", **RANGE, "context": 9})
+        assert out["items"][0]["text"] is not None
+        assert out["items"][1]["text"] is None
+        assert [r.url.params["limit"] for r in fake.requests[1:]] == ["2"]
+
+    async def test_a_failed_context_query_leaves_the_line_without_it(
+        self, fake: FakeBackends, http: httpx.AsyncClient
+    ) -> None:
+        self.route(fake, None)
+        args = {"logql": "{a=1}", **RANGE, "context": 2}
+        out = await structured(make_server(fake, http), "search_logs", args)
+        assert [item["text"] for item in out["items"]] == [None, None]
+
+    async def test_a_line_missed_by_the_window_query_is_still_shown(
+        self, fake: FakeBackends, http: httpx.AsyncClient
+    ) -> None:
+        self.route(fake, streams("payments", (self.MATCH - timedelta(seconds=1), "just before")))
+        args = {"logql": "{a=1}", **RANGE, "context": 1}
+        out = await structured(make_server(fake, http), "search_logs", args)
+        assert out["items"][0]["text"].splitlines() == [
+            "20:20:59Z just before",
+            "20:21:00Z ERROR db timeout",
+        ]
+
+    async def test_without_context_nothing_more_is_asked(
+        self, fake: FakeBackends, http: httpx.AsyncClient
+    ) -> None:
+        self.route(fake, streams("payments"))
+        out = await structured(make_server(fake, http), "search_logs", {"logql": "{a=1}", **RANGE})
+        assert len(fake.requests) == 1
+        assert all(item["text"] is None for item in out["items"])

@@ -67,6 +67,8 @@ class AgentDeps:
     """Guardrails every tool result passes before an agent keeps it (ADR-0018)."""
     max_evidence: int = 60
     """Most evidence items shown to the model in one step."""
+    max_evidence_chars: int = 24000
+    """Most characters of evidence (with excerpts) shown to the model in one step."""
 
 
 @dataclass(frozen=True)
@@ -269,7 +271,8 @@ class InvestigatorAgent(ABC):
         remaining = ctx.budget.remaining_tokens()
         if remaining == 0:
             raise BudgetExceededError(BudgetLimit.TOKENS, ctx.budget.usage())
-        chars = min(24000, remaining * 3) if remaining is not None else 24000
+        cap = self.deps.max_evidence_chars
+        chars = min(cap, remaining * 3) if remaining is not None else cap
         shown: list[Evidence] = []
         for observation in evidence.values():
             size = len(observation.model_dump_json())

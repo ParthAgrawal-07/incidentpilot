@@ -143,6 +143,20 @@
   "query_metrics": {
     "input": {
       "properties": {
+        "around": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Incident start: adds each series' trend around it as text.",
+          "title": "Around"
+        },
         "end": {
           "description": "Range end, ISO 8601 with a timezone.",
           "format": "date-time",
@@ -291,6 +305,19 @@
               "description": "Short readable text for an agent or a person.",
               "title": "Summary",
               "type": "string"
+            },
+            "text": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "With around: the value before that time, at it and the peak after it.",
+              "title": "Text"
             }
           },
           "required": [
@@ -359,6 +386,13 @@
   "search_logs": {
     "input": {
       "properties": {
+        "context": {
+          "default": 0,
+          "description": "Lines logged just before each of the newest matches.",
+          "minimum": 0,
+          "title": "Context",
+          "type": "integer"
+        },
         "end": {
           "description": "Range end, ISO 8601 with a timezone.",
           "format": "date-time",
@@ -437,6 +471,19 @@
               "description": "Short readable text for an agent or a person.",
               "title": "Summary",
               "type": "string"
+            },
+            "text": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "With context: this line and the ones its service logged just before it.",
+              "title": "Text"
             }
           },
           "required": [
