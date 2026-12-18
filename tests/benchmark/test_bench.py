@@ -529,3 +529,18 @@ def test_cli_lists_a_subset_and_rejects_a_missing_one(capsys: pytest.CaptureFixt
     assert len(capsys.readouterr().out.splitlines()) == 15
     assert main(["--list", "--subset", "no-such-subset"]) == 2
     assert "no-such-subset" in capsys.readouterr().err
+
+
+def test_resume_orphaned_diagnosis_and_filter_subset(catalog: Catalog, tmp_path: Path) -> None:
+    path = tmp_path / "audit.jsonl"
+    system = Scripted(MULTI_AGENT, set(IDS))
+    bench = Bench(FakeRunner(catalog), [system], Journal(path), repeats=1)
+    selected = scenarios(catalog)
+    bench.run(selected[1:])
+    d = system.diagnose(alerted(selected[0]), 1)
+    bench.journal.record(d.model_copy(update={"status": "failed"}))
+    bench.journal = Journal(path)
+    runs = bench.run(selected[:1])
+    assert len(runs.scores) == 1
+    assert not runs.scores[0].top1
+    assert not runs.scores[0].top3

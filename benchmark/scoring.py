@@ -85,7 +85,7 @@ def distinct(candidates: Sequence[Candidate]) -> list[Candidate]:
 
 
 def score(diagnosis: Diagnosis, truth: RootCause) -> Score:
-    ranked = distinct(diagnosis.candidates)
+    ranked = distinct(diagnosis.candidates) if diagnosis.status == "ok" else []
     precision = (
         diagnosis.supported_evidence / diagnosis.cited_evidence
         if diagnosis.cited_evidence

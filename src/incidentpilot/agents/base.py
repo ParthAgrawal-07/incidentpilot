@@ -253,7 +253,9 @@ class InvestigatorAgent(ABC):
             prompt=prompt.ref,
         )
         response = await BudgetedLLMClient(self.deps.llm, ctx.budget).complete(request)
-        grounded = ground_claims(ctx.step.id, response.value, evidence, task.service)
+        grounded = ground_claims(
+            ctx.step.id, response.value, {e.id: e for e in shown if e.id is not None}, task.service
+        )
         for dropped in grounded.dropped:
             logger.warning(
                 "step %s: dropped claim %r: %s", ctx.step.id, dropped.claim, dropped.reason

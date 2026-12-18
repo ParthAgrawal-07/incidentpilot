@@ -7,6 +7,8 @@ the human decision on it. Nothing here runs code, touches git or calls GitHub.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -104,6 +106,11 @@ class Workspace(BaseModel):
     editable: tuple[str, ...] = Field(min_length=1, description="Paths a patch may change.")
     shown: tuple[str, ...] = Field(min_length=1, description="Paths shown to the model.")
     test_command: tuple[str, ...] = Field(min_length=1)
+
+    def digest(self, diff: str) -> str:
+        """Bind approval to the sandbox inputs and patch, independent of key order."""
+        content = json.dumps([self.model_dump(mode="json"), diff], sort_keys=True)
+        return hashlib.sha256(content.encode()).hexdigest()
 
 
 class ChangeRequestKind(StrEnum):

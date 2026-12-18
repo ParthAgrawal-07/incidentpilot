@@ -362,3 +362,16 @@ async def test_a_stored_result_whose_steps_clash_fails_the_step() -> None:
     done = await h.scheduler.execute(run)
     assert done.steps["a"].status is StepStatus.FAILED
     assert h.handler.calls == []
+
+
+async def test_restore_last_paid_step_when_budget_exhausted() -> None:
+    h = harness()
+    run = new_run(step("a"), budget=Budget(max_steps=1)).move_to(RunStatus.RUNNING)
+    run = run.charge(Usage(steps=1)).with_step(
+        "a", StepState(status=StepStatus.RUNNING, attempts=1)
+    )
+    await h.store.put_step_result(run.idempotency_key("a"), StepResult(output={"cached": True}))
+    done = await h.scheduler.execute(run)
+    assert done.status is RunStatus.SUCCEEDED
+    assert done.steps["a"].output["cached"]
+    assert not h.handler.calls

@@ -524,3 +524,11 @@ def test_each_agent_has_a_prompt() -> None:
 
     for kind in StepKind:
         assert "$service" not in prompts.get(kind.value).render(service="orders")
+
+
+async def test_hidden_evidence_cannot_ground_claims() -> None:
+    llm = FakeLLM({LLMTask.SUMMARIZE: [report({"claim": "timeout", "citations": ["log:2"]})]})
+    agent = LogsAgent(deps(FakeTools({"search_logs": LOGS_OK}), llm, max_evidence=1))
+    out = await agent(ctx())
+    assert not out.findings
+    assert len(out.evidence) == 2

@@ -129,7 +129,7 @@ class LangGraphFlow:
 
     async def _plan(self, state: FlowState) -> FlowState:
         alert = state["alert"]
-        plan = await self.planner.plan(alert, self.catalog)
+        plan = await self.planner.plan(alert, self.catalog, self.budget)
         created = self.now() if self.now is not None else alert.starts_at
         run = plan.start_run(created, self.budget).move_to(RunStatus.RUNNING)
         return {"run": run, "started": self.monotonic()}

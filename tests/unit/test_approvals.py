@@ -77,6 +77,7 @@ def waiting_run(*, failed_step: bool = False) -> Run:
         output={
             "summary": "Proposed a fix.",
             "status": "tested",
+            "tested_digest": workspace().digest(PROPOSAL.diff),
             "proposal": PROPOSAL.model_dump(mode="json"),
             "sandbox": SandboxResult(passed=True, exit_code=0, output="1 passed").model_dump(
                 mode="json"
@@ -366,3 +367,11 @@ async def test_a_bad_body_is_422(env: Env, client: httpx.AsyncClient, body: dict
     run = await env.saved(waiting_run())
     response = await client.post(f"/v1/runs/{run.id}/approve", json=body, headers=AUTH)
     assert response.status_code == 422
+
+
+async def test_approval_refuses_drift_outside_patch(changes: FakeChangeRequests) -> None:
+    env = Env(FixReview(FakeCodebase(workspace(code=BROKEN + "# changed")), changes))
+    run = await env.saved(waiting_run())
+    with pytest.raises(ChangeRequestFailedError, match="retest"):
+        await env.service.decide(run.id, Decision.APPROVED, "tester")
+    assert not changes.opened

@@ -168,7 +168,7 @@ async def test_a_request_still_being_planned_answers_409(
 ) -> None:
     release = asyncio.Event()
 
-    async def slow(alert: Any, catalog: Any) -> Any:
+    async def slow(alert: Any, catalog: Any, budget: Budget) -> Any:
         await release.wait()
         raise AssertionError  # never reached in this test
 
@@ -188,12 +188,12 @@ async def test_a_failed_request_frees_its_key(env: Env, client: httpx.AsyncClien
     calls = 0
     real = env.service.planner.plan
 
-    async def flaky(alert: Any, catalog: Any) -> Any:
+    async def flaky(alert: Any, catalog: Any, budget: Budget) -> Any:
         nonlocal calls
         calls += 1
         if calls == 1:
             raise RuntimeError("planner crashed")
-        return await real(alert, catalog)
+        return await real(alert, catalog, budget)
 
     env.service.planner.plan = flaky  # type: ignore[method-assign]
     headers = key()

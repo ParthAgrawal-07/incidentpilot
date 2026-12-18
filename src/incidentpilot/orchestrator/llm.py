@@ -28,7 +28,11 @@ class BudgetedLLMClient:
         self._budget = budget
 
     async def complete[T: BaseModel](self, request: LLMRequest[T]) -> LLMResponse[T]:
-        remaining = self._budget.budget.remaining_tokens(self._budget.usage())
+        usage = self._budget.usage()
+        cap = self._budget.budget.max_cost_usd
+        if cap is not None and usage.cost_usd >= cap:
+            raise BudgetExceededError(BudgetLimit.COST, usage)
+        remaining = self._budget.remaining_tokens()
         if remaining == 0:
             raise BudgetExceededError(BudgetLimit.TOKENS, self._budget.usage())
         if remaining is not None and request.max_tokens > remaining:

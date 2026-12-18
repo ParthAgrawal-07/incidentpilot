@@ -7,8 +7,10 @@ it uses the domain's default plan, so an investigation always starts (ADR-0013).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import time
 from collections.abc import Sequence
 from datetime import datetime
 from enum import StrEnum
@@ -18,7 +20,7 @@ from pydantic import BaseModel, ConfigDict
 
 from incidentpilot.agents.prompts import PromptRegistry
 from incidentpilot.agents.quoting import quote_untrusted
-from incidentpilot.domain.budget import Budget, Usage
+from incidentpilot.domain.budget import Budget, BudgetExceededError, Usage
 from incidentpilot.domain.catalog import ServiceCatalog
 from incidentpilot.domain.graph import TaskGraph
 from incidentpilot.domain.llm import LLMError, LLMRequest, LLMResponse, LLMTask, Message
@@ -29,6 +31,8 @@ from incidentpilot.domain.ports.incident_memory import IncidentMemory
 from incidentpilot.domain.ports.llm_client import LLMClient
 from incidentpilot.domain.review import with_review
 from incidentpilot.domain.run import Run
+from incidentpilot.orchestrator.budget_tracker import BudgetTracker
+from incidentpilot.orchestrator.llm import BudgetedLLMClient
 
 logger = logging.getLogger(__name__)
 
@@ -110,7 +114,30 @@ class Planner:
         self._memory = memory
         self._similar_limit = similar_limit
 
-    async def plan(self, alert: Alert, catalog: ServiceCatalog) -> Plan:
+    async def plan(
+        self, alert: Alert, catalog: ServiceCatalog, budget: Budget | None = None
+    ) -> Plan:
+        if budget is None:
+            return await self._plan(alert, catalog, self._llm)
+        tracker = BudgetTracker(budget, Usage(), time.monotonic)
+        if tracker.exhausted() is None:
+            try:
+                async with asyncio.timeout(budget.max_wall_s):
+                    plan = await self._plan(alert, catalog, BudgetedLLMClient(self._llm, tracker))
+                return plan.model_copy(update={"usage": tracker.usage()})
+            except (BudgetExceededError, TimeoutError):
+                pass
+        fallback = default_plan(alert, catalog, self._max_steps)
+        return Plan(
+            graph=self._finish(build_graph(fallback, alert, catalog, self._max_steps)),
+            source=PlanSource.FALLBACK,
+            prompt=self._prompts.get(PROMPT_NAME, self._prompt_version).ref,
+            rationale=fallback.rationale,
+            problems=("planning budget exhausted",),
+            usage=tracker.usage(),
+        )
+
+    async def _plan(self, alert: Alert, catalog: ServiceCatalog, llm: LLMClient) -> Plan:
         """A validated plan for the alert. Never raises for a bad model reply."""
         similar = await self._similar(alert)
         seen = tuple(p.id for p in similar)
@@ -129,7 +156,7 @@ class Planner:
         usage = Usage()
         for source in (PlanSource.MODEL, PlanSource.RETRY):
             try:
-                response = await self._llm.complete(
+                response = await llm.complete(
                     LLMRequest(
                         task=LLMTask.PLAN,
                         messages=tuple(messages),

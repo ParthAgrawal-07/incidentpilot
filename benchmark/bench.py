@@ -134,17 +134,32 @@ class Bench:
         ]
 
     def run(self, scenarios: Iterable[Scenario]) -> Runs:
-        for scenario in scenarios:
+        selected = {s.id: s for s in scenarios}
+        for scenario in selected.values():
+            prior = self.journal.outcomes.get(scenario.id)
+            if prior and prior.ground_truth != scenario.root_cause:
+                msg = f"ground truth changed for {scenario.id}, use a new journal"
+                raise ValueError(msg)
             if not self.pending(scenario.id):
+                if prior is None:
+                    # Legacy journals wrote the outcome after the last diagnosis.
+                    self.journal.record_outcome(
+                        ScenarioOutcome(
+                            scenario_id=scenario.id,
+                            status="alerted",
+                            ground_truth=scenario.root_cause,
+                        )
+                    )
                 self.log(f"[{scenario.id}] already done, skipping")
                 continue
             result = self.run_scenario(scenario, self._diagnose)
-            self.journal.record_outcome(outcome_of(result))
             if result.status != "alerted":
+                self.journal.record_outcome(outcome_of(result))
                 self.log(f"[{scenario.id}] {result.status}: not diagnosed")
-        return self.results()
+        return self.results(set(selected))
 
     def _diagnose(self, result: ScenarioResult) -> None:
+        self.journal.record_outcome(outcome_of(result))
         todo = self.pending(result.scenario_id)
 
         def one(item: tuple[Diagnoser, int]) -> None:
@@ -159,8 +174,9 @@ class Bench:
         with ThreadPoolExecutor(max_workers=max(1, self.parallel)) as pool:
             list(pool.map(one, todo))
 
-    def results(self) -> Runs:
-        truth = {o.scenario_id: o.ground_truth for o in self.journal.outcomes.values()}
+    def results(self, selected: set[str]) -> Runs:
+        outcomes = [o for o in self.journal.outcomes.values() if o.scenario_id in selected]
+        truth = {o.scenario_id: o.ground_truth for o in outcomes}
         wanted = {d.name for d in self.diagnosers}
         scores = [
             score(d, truth[d.scenario_id])
@@ -172,7 +188,7 @@ class Bench:
         summaries = sorted(summarise(scores), key=lambda s: order.get(s.system, len(order)))
         not_alerted = [
             o
-            for o in self.journal.outcomes.values()
+            for o in outcomes
             if o.status != "alerted"
             and not any(s.diagnosis.scenario_id == o.scenario_id for s in scores)
         ]

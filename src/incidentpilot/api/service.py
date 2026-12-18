@@ -96,7 +96,7 @@ class RunService:
                 "plan",
                 {"incidentpilot.alert": alert.name, "incidentpilot.service": alert.service},
             ) as span:
-                plan = await self.planner.plan(alert, self.catalog)
+                plan = await self.planner.plan(alert, self.catalog, chosen)
                 span.set_attribute("incidentpilot.plan.source", plan.source.value)
                 span.set_attribute("incidentpilot.plan.steps", len(plan.graph.steps))
             run = plan.start_run(self.clock.now(), chosen, run_id=run_id)

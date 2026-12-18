@@ -125,10 +125,11 @@ class _Execution:
         try:
             while True:
                 await self.skip_blocked()
-                if self.tracker.exhausted() is None:
-                    for step_id in self.run.ready_steps():
-                        if step_id not in in_flight:
-                            in_flight[step_id] = asyncio.create_task(self.run_step(step_id))
+                # A cached result may have been written just before a crash.
+                # run_step checks the cache before admitting any new work.
+                for step_id in self.run.ready_steps():
+                    if step_id not in in_flight:
+                        in_flight[step_id] = asyncio.create_task(self.run_step(step_id))
                 if not in_flight:
                     break
                 done, _ = await asyncio.wait(
