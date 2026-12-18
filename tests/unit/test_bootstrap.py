@@ -227,6 +227,30 @@ async def test_the_guard_follows_the_settings() -> None:
     assert report.withheld == 1
 
 
+def test_agents_show_at_most_60_evidence_items_by_default() -> None:
+    assert Settings(_env_file=None).max_evidence == 60
+
+
+def test_the_evidence_limit_is_read_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("INCIDENTPILOT_MAX_EVIDENCE", "20")
+    assert Settings(_env_file=None).max_evidence == 20
+
+
+def test_the_evidence_limit_must_be_at_least_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("INCIDENTPILOT_MAX_EVIDENCE", "0")
+    with pytest.raises(ValueError, match="max_evidence"):
+        Settings(_env_file=None)
+
+
+def test_every_agent_shows_the_configured_number_of_evidence_items() -> None:
+    settings = Settings(_env_file=None, max_evidence=20)
+    handlers = investigator_handlers(
+        FakeTools(), FakeLLM(), InMemoryEventSink(), FixedClock(NOW), settings
+    )
+    for kind in ("logs_agent", "metrics_agent", "code_agent", "critic"):
+        assert handlers[kind].deps.max_evidence == 20, kind  # type: ignore[attr-defined]
+
+
 async def test_every_agent_screens_with_the_classifier_it_is_given() -> None:
     handlers = investigator_handlers(
         FakeTools(), FakeLLM(), InMemoryEventSink(), FixedClock(NOW), None, Scores(0.99)

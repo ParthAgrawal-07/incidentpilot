@@ -257,13 +257,15 @@ def investigator_handlers(
     Every tool result they receive passes the guardrails first (``tool_guard``). Every tool
     and LLM call is traced (``orchestrator.tracing``).
     """
+    resolved = settings or Settings()
     deps = AgentDeps(
         tools=TracedTools(tools),
         llm=TracedLLMClient(llm),
         prompts=PromptRegistry(),
         events=events,
         clock=clock,
-        guard=tool_guard(settings, classifier),
+        guard=tool_guard(resolved, classifier),
+        max_evidence=resolved.max_evidence,
     )
     fix: FixAgent | None = None
     if settings is not None and settings.fix_enabled:
