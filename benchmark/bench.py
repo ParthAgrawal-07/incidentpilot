@@ -4,6 +4,7 @@ make up            # the stack, with the API started with INCIDENTPILOT_LLM_TEMP
 make bench         # all 54 scenarios (benchmark/scenarios.yaml)
 python -m benchmark.bench --only payments-error-rate,orders-slow-query --repeats 1
 python -m benchmark.bench --limit 15 --systems multi-agent
+python -m benchmark.bench --subset nightly --repeats 1 --systems multi-agent,langgraph
 
 For each scenario the runner injects the fault once, waits for its alert and then, while the
 fault is still active, asks each system to diagnose the alert ``--repeats`` times. Every
@@ -232,7 +233,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--systems",
         default=f"{MULTI_AGENT},{SINGLE_AGENT}",
-        help="comma-separated systems to score (default: both)",
+        help="comma-separated systems to score: multi-agent, single-agent, langgraph "
+        "(default: multi-agent,single-agent)",
     )
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument(

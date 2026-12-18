@@ -24,10 +24,12 @@ from benchmark.bench import (
 )
 from benchmark.catalog import Catalog, Scenario, load_benchmark
 from benchmark.diagnosers import (
+    LANGGRAPH,
     MULTI_AGENT,
     SINGLE_AGENT,
     ApiDiagnoser,
     BaselineDiagnoser,
+    LangGraphDiagnoser,
     NoAlertError,
     alert_of,
     by_name,
@@ -281,11 +283,51 @@ def test_baseline_errors_are_recorded(catalog: Catalog) -> None:
 
 
 def test_by_name_builds_the_named_systems_in_order() -> None:
-    systems = by_name([SINGLE_AGENT, MULTI_AGENT], "http://x:1")
-    assert [s.name for s in systems] == [SINGLE_AGENT, MULTI_AGENT]
+    systems = by_name([SINGLE_AGENT, MULTI_AGENT, LANGGRAPH], "http://x:1")
+    assert [s.name for s in systems] == [SINGLE_AGENT, MULTI_AGENT, LANGGRAPH]
     assert systems[1].base_url == "http://x:1"
     with pytest.raises(ValueError, match="unknown system"):
         by_name(["three-agents"], "http://x")
+
+
+# ---- the same agents orchestrated by LangGraph (IP-23) ------------------------------------------
+
+
+def test_langgraph_diagnoser_scores_the_report_like_the_api(catalog: Catalog) -> None:
+    seen: list[Alert] = []
+    run_id = uuid.uuid4()
+    clock = Clock()
+
+    async def investigate(alert: Alert) -> Report:
+        seen.append(alert)
+        clock.sleep(7)
+        return Report.model_validate(report(run_id, RunStatus.SUCCEEDED, complete=True))
+
+    result = alerted(catalog.get("payments-error-rate"))
+    out = LangGraphDiagnoser(investigate=investigate, monotonic=clock.monotonic).diagnose(result, 2)
+    api = api_diagnoser(FakeApi(run_id=run_id), Clock()).diagnose(result, 2)
+
+    assert seen[0].service == "payments"
+    assert out.system == LANGGRAPH
+    assert out.seconds == 7.0
+    same = ("status", "candidates", "cited_evidence", "supported_evidence", "tokens", "cost_usd")
+    assert [getattr(out, f) for f in same] == [getattr(api, f) for f in same]
+    assert out.run_id == str(run_id)
+
+
+def test_langgraph_failures_are_recorded(catalog: Catalog) -> None:
+    async def partial_failure(_alert: Alert) -> Report:
+        return Report.model_validate(report(uuid.uuid4(), RunStatus.FAILED, complete=True))
+
+    async def crashing(_alert: Alert) -> Report:
+        raise RuntimeError("GROQ_API_KEY is not set")
+
+    result = alerted(catalog.get("payments-error-rate"))
+    assert LangGraphDiagnoser(investigate=partial_failure).diagnose(result, 1).status == "failed"
+    crashed = LangGraphDiagnoser(investigate=crashing).diagnose(result, 1)
+    assert crashed.status == "error"
+    assert crashed.error is not None
+    assert "GROQ_API_KEY" in crashed.error
 
 
 # ---- the eval runner ---------------------------------------------------------------------------

@@ -215,6 +215,22 @@ connection. Workers write the events to a Redis stream per run, kept for a week.
 [ADR-0024](docs/adr/0024-live-run-events-and-run-page.md), diagrams:
 [live-events.md](docs/architecture/live-events.md).
 
+## Comparing with LangGraph (IP-23)
+
+`comparisons/langgraph_flow.py` runs the same planner, agents, critic, prompts and tools on a
+LangGraph graph instead of the DAG scheduler, so the two orchestration cores can be compared
+like for like. Unit tests check that both give the same run on the offline cases, and the
+benchmark can score both on the 15 nightly scenarios (needs a Groq key and `make up`):
+
+```bash
+make bench ARGS="--subset nightly --repeats 1 --systems multi-agent,langgraph"
+```
+
+Findings, the numbers so far and which I would pick in a company:
+[docs/langgraph-comparison.md](docs/langgraph-comparison.md). Design:
+[ADR-0025](docs/adr/0025-langgraph-comparison.md). LangGraph is a development dependency only;
+the Docker image does not install it.
+
 ## Deploy on one VM
 
 `make deploy-up` runs the whole system on one Linux VM with Docker Compose: the demo

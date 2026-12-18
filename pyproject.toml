@@ -58,9 +58,12 @@ gui = [
 mutation = [
     "mutmut>=3.10.0",
 ]
+comparison = [
+    "langgraph>=1.0",
+]
 
 [tool.uv]
-default-groups = ["dev", "demo"]
+default-groups = ["dev", "demo", "comparison"]
 
 [build-system]
 requires = ["hatchling"]
@@ -160,7 +163,8 @@ output = "reports/coverage.xml"
 # Mutate the pure core; adapters are covered by integration tests instead.
 source_paths = ["src/incidentpilot/domain/", "src/incidentpilot/orchestrator/"]
 also_copy = [
-    "src/incidentpilot/", "tests/", "docs/", "demo/", "tools/", "benchmark/", "runbooks/",
+    "src/incidentpilot/", "tests/", "docs/", "demo/", "tools/", "benchmark/", "comparisons/",
+    "runbooks/",
     "observability/", "config/",
     # Read by tests/unit/test_deploy_config.py.
     "compose.yaml", "compose.deploy.yaml", "compose.fixes.yaml", "Dockerfile", ".dockerignore",
