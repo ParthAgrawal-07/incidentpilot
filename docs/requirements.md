@@ -20,6 +20,8 @@ Each requirement has an ID so stories, tests and ADRs can point at it.
 | FR-8 | **Benchmark.** A catalog of injected faults with labelled root causes scores diagnosis accuracy, latency and cost per incident. | `benchmark/` |
 | FR-9 | **History and retrieval.** Past incidents and their resolutions are searchable and offered to agents as context. | Retrieval tests |
 
+FR-5 remains partially implemented. Code patches run in the sandbox. Runtime configuration lives outside the editable workspace, so the report currently provides operator recovery guidance for configuration incidents.
+
 ## Non-functional requirements
 
 | ID | Category | Requirement | Target |

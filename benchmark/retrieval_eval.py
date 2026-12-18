@@ -15,6 +15,7 @@ import argparse
 import asyncio
 import json
 import statistics
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -68,6 +69,7 @@ class Score:
     recall: float
     ndcg: float
     queries: int
+    median_ms: float = 0.0
 
 
 def load_queries(path: Path = QUERIES_PATH) -> list[LabelledQuery]:
@@ -112,15 +114,24 @@ async def evaluate(
     scores = []
     for variant in variants:
         recalls, ndcgs = [], []
+        timings = []
         for labelled in queries:
+            start = time.perf_counter()
             found = await retriever.search(
                 labelled.query, k, mode=variant.mode, rerank=variant.rerank
             )
+            timings.append(1000 * (time.perf_counter() - start))
             ranked = [r.document.id for r in found]
             recalls.append(recall_at_k(ranked, labelled.relevant, k))
             ndcgs.append(ndcg_at_k(ranked, labelled.relevant, k))
         scores.append(
-            Score(variant.name, statistics.fmean(recalls), statistics.fmean(ndcgs), len(queries))
+            Score(
+                variant.name,
+                statistics.fmean(recalls),
+                statistics.fmean(ndcgs),
+                len(queries),
+                statistics.median(timings),
+            )
         )
     return scores
 
@@ -140,8 +151,11 @@ def check_labels(documents: Sequence[Document], queries: Sequence[LabelledQuery]
         raise ValueError(msg)
 
 
-async def run(k: int, out: Path | None) -> list[Score]:
+async def run(k: int, out: Path | None, kind: str | None = None) -> list[Score]:
     documents, queries = corpus(), load_queries()
+    if kind:
+        documents = [d for d in documents if d.kind == kind]
+        queries = [q for q in queries if all(key.startswith(kind + ":") for key in q.relevant)]
     check_labels(documents, queries)
     retriever = default_retriever()
     await retriever.add(documents)
@@ -150,6 +164,7 @@ async def run(k: int, out: Path | None) -> list[Score]:
         out.parent.mkdir(parents=True, exist_ok=True)
         report = {
             "k": k,
+            "kind": kind or "combined",
             "documents": len(documents),
             "queries": len(queries),
             "embedder": "HashingEmbedder(256)",
@@ -166,8 +181,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--k", type=int, default=5, help="cut-off for Recall@k and NDCG@k")
     parser.add_argument("--out", type=Path, default=REPO_ROOT / "reports" / "retrieval-eval.json")
+    parser.add_argument("--kind", choices=["runbook", "incident"], help="Only evaluate this corpus")
     args = parser.parse_args(argv)
-    scores = asyncio.run(run(args.k, args.out))
+    scores = asyncio.run(run(args.k, args.out, args.kind))
     print(table(scores, args.k))
     return 0
 

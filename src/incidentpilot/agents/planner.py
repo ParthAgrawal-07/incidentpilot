@@ -42,6 +42,7 @@ PROMPT_NAME = "planner"
 class PlanSource(StrEnum):
     """Where the graph came from."""
 
+    TEMPLATE = "template"
     MODEL = "model"
     """The model's first plan was valid."""
     RETRY = "retry"
@@ -102,6 +103,7 @@ class Planner:
         review: bool = True,
         memory: IncidentMemory | None = None,
         similar_limit: int = 3,
+        template_alerts: frozenset[str] = frozenset(),
     ) -> None:
         if max_steps < 1:
             msg = f"max_steps must be at least 1, got {max_steps}"
@@ -113,10 +115,19 @@ class Planner:
         self._review = review
         self._memory = memory
         self._similar_limit = similar_limit
+        self._template_alerts = template_alerts
 
     async def plan(
         self, alert: Alert, catalog: ServiceCatalog, budget: Budget | None = None
     ) -> Plan:
+        if alert.name in self._template_alerts:
+            spec = default_plan(alert, catalog, self._max_steps)
+            return Plan(
+                graph=self._finish(build_graph(spec, alert, catalog, self._max_steps)),
+                source=PlanSource.TEMPLATE,
+                prompt="template/v1",
+                rationale=spec.rationale,
+            )
         if budget is None:
             return await self._plan(alert, catalog, self._llm)
         tracker = BudgetTracker(budget, Usage(), time.monotonic)
@@ -243,6 +254,7 @@ def _describe(alert: Alert, catalog: ServiceCatalog, similar: Sequence[PastIncid
                 "summary": p.summary,
                 "root_cause": p.root_cause,
                 "similarity": p.score,
+                "provenance": p.provenance,
             }
             for p in similar
         ]

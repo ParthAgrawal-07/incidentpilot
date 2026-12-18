@@ -320,3 +320,10 @@ def test_symptom_only_report_abstains_and_preserves_evidence() -> None:
     assert report.root_cause is None
     assert report.timeline
     assert symptom.claim in report.to_markdown()
+
+
+def test_config_guidance_is_not_a_tested_code_patch() -> None:
+    report = build_report([finding(category=RootCauseCategory.CONFIG)], [])
+    assert report.configuration_guidance
+    assert "No configuration was changed" in report.to_markdown()
+    assert not sample_report().configuration_guidance

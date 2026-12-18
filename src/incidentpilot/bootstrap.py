@@ -356,6 +356,7 @@ async def api_runtime(
                 TracedLLMClient(model),
                 PromptRegistry(),
                 max_steps=resolved.plan_max_steps,
+                template_alerts=resolved.template_alerts,
                 memory=memory,
                 similar_limit=resolved.similar_incidents,
             ),

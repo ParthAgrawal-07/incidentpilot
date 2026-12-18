@@ -132,6 +132,18 @@ class RootCauseReport(BaseModel):
         """True when the report names a root cause."""
         return self.root_cause is not None
 
+    @property
+    def configuration_guidance(self) -> str | None:
+        """Configuration lives outside the editable source workspace."""
+        if not self.verified or self.category is not RootCauseCategory.CONFIG:
+            return None
+        return (
+            "Compare the affected service's configuration with its last healthy revision. "
+            "Validate the changed keys and restore the last known good values through "
+            "the deployment system. Check error rate and latency before closing the incident. "
+            "This is operator guidance. No configuration was changed or sandbox-tested."
+        )
+
     def to_json(self) -> dict[str, JsonValue]:
         """The report as plain JSON, for a step output or an API response."""
         data: dict[str, JsonValue] = self.model_dump(mode="json")
@@ -158,6 +170,8 @@ class RootCauseReport(BaseModel):
             ]
             lines += [_evidence_line(e) for e in self.evidence]
             lines.append("")
+        if self.configuration_guidance:
+            lines += ["## Configuration recovery", "", self.configuration_guidance, ""]
         others = self.findings[1:] if self.root_cause else self.findings
         if others:
             lines += ["## Other verified findings", ""]

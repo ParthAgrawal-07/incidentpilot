@@ -28,6 +28,11 @@ class BudgetedLLMClient:
         self._budget = budget
 
     async def complete[T: BaseModel](self, request: LLMRequest[T]) -> LLMResponse[T]:
+        estimated_prompt = sum(len(m.content) for m in request.messages) // 4
+        async with self._budget.reserve(request.max_tokens + estimated_prompt):
+            return await self._complete(request)
+
+    async def _complete[T: BaseModel](self, request: LLMRequest[T]) -> LLMResponse[T]:
         usage = self._budget.usage()
         cap = self._budget.budget.max_cost_usd
         if cap is not None and usage.cost_usd >= cap:

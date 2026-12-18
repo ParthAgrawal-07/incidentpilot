@@ -249,6 +249,7 @@ async def test_similar_past_incidents_are_shown_to_the_model_and_recorded() -> N
             "summary": "5xx after a deploy",
             "root_cause": "a null check removed in the last commit",
             "similarity": 0.71,
+            "provenance": "critic",
         }
     ]
 
@@ -309,3 +310,13 @@ async def test_no_retry_after_planner_reaches_token_cap() -> None:
     result = await planner(llm).plan(ALERT, CATALOG, Budget(max_tokens=150))
     assert len(llm.requests) == 1
     assert result.usage.tokens == 150
+
+
+async def test_template_route_avoids_planning_call() -> None:
+    llm = FakeLLM()
+    plan = await Planner(llm, PromptRegistry(), template_alerts=frozenset({ALERT.name})).plan(
+        ALERT, CATALOG
+    )
+    assert not llm.requests
+    assert plan.source is PlanSource.TEMPLATE
+    assert "critic" in plan.graph.ids

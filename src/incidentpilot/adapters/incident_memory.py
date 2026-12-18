@@ -24,6 +24,7 @@ def incident_document(incident: PastIncident) -> Document:
         "service": incident.service,
         "summary": incident.summary,
         "root_cause": incident.root_cause,
+        "provenance": incident.provenance,
     }
     if incident.category:
         metadata["category"] = incident.category
@@ -44,6 +45,9 @@ def incident_from_document(document: Document, score: float) -> PastIncident:
         service=meta["service"],
         summary=meta.get("summary", ""),
         root_cause=meta["root_cause"],
+        provenance="resolution"
+        if meta.get("provenance") == "resolution"
+        else ("human" if meta.get("provenance") == "human" else "critic"),
         category=meta.get("category"),
         score=round(score, 3),
     )
@@ -66,6 +70,9 @@ class RetrievalIncidentMemory:
 
     async def similar(self, alert: Alert, limit: int) -> list[PastIncident]:
         found = await self.retriever.search(alert_query(alert), limit, kind=INCIDENT)
+        found.sort(
+            key=lambda r: r.document.metadata.get("provenance") not in {"human", "resolution"}
+        )
         return [
             incident_from_document(r.document, r.score)
             for r in found

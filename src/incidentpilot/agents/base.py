@@ -28,6 +28,7 @@ from pydantic import JsonValue, ValidationError
 from incidentpilot.agents.guard import ToolResultGuard, default_guard
 from incidentpilot.agents.prompts import PromptRegistry
 from incidentpilot.agents.quoting import quote_untrusted
+from incidentpilot.domain.budget import BudgetExceededError, BudgetLimit
 from incidentpilot.domain.events import ClaimDropped, RunEvent, ToolCalled
 from incidentpilot.domain.findings import Evidence
 from incidentpilot.domain.grounding import AgentReport, ground_claims
@@ -255,7 +256,24 @@ class InvestigatorAgent(ABC):
         prompt = self.deps.prompts.get(
             self.kind.value, self.deps.prompt_versions.get(self.kind.value)
         )
-        shown = list(evidence.values())[: self.deps.max_evidence]
+        # Bound both count and estimated prompt size. Keep the full store for audit.
+        remaining = ctx.budget.remaining_tokens()
+        if remaining == 0:
+            raise BudgetExceededError(BudgetLimit.TOKENS, ctx.budget.usage())
+        chars = min(24000, remaining * 3) if remaining is not None else 24000
+        shown: list[Evidence] = []
+        for observation in evidence.values():
+            size = len(observation.model_dump_json())
+            if size > chars:
+                continue
+            shown.append(observation)
+            chars -= size
+            if len(shown) >= self.deps.max_evidence:
+                break
+        output["shown_evidence"] = len(shown)
+        if not shown:
+            output["summary"] = "No evidence fits the remaining prompt budget."
+            return StepResult(output=output, evidence=tuple(evidence.values()))
         request = LLMRequest(
             task=LLMTask.SUMMARIZE,
             messages=(

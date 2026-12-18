@@ -1061,7 +1061,7 @@ scenarios:
   family: service-down
   warmup_s: 90.0
 - id: cascade-gateway-error-rate-orders
-  title: gateway affected by orders fails 60% of requests
+  title: gateway reports HighErrorRate after a error-rate fault in orders
   injection:
   - kind: fault
     service: orders
@@ -1079,7 +1079,7 @@ scenarios:
   family: cascade
   warmup_s: 45.0
 - id: cascade-gateway-latency-orders
-  title: gateway affected by orders adds 700 ms to every request
+  title: gateway reports HighLatency after a latency fault in orders
   injection:
   - kind: fault
     service: orders
@@ -1097,7 +1097,7 @@ scenarios:
   family: cascade
   warmup_s: 45.0
 - id: cascade-gateway-slow-query-orders
-  title: gateway affected by orders database queries take 800 ms longer
+  title: gateway reports HighLatency after a slow-query fault in orders
   injection:
   - kind: fault
     service: orders
@@ -1115,7 +1115,7 @@ scenarios:
   family: cascade
   warmup_s: 45.0
 - id: cascade-orders-error-rate-inventory
-  title: orders affected by inventory fails 60% of requests
+  title: orders reports HighErrorRate after a error-rate fault in inventory
   injection:
   - kind: fault
     service: inventory
@@ -1133,7 +1133,7 @@ scenarios:
   family: cascade
   warmup_s: 45.0
 - id: cascade-orders-latency-inventory
-  title: orders affected by inventory adds 700 ms to every request
+  title: orders reports HighLatency after a latency fault in inventory
   injection:
   - kind: fault
     service: inventory
@@ -1151,7 +1151,7 @@ scenarios:
   family: cascade
   warmup_s: 45.0
 - id: cascade-orders-slow-query-inventory
-  title: orders affected by inventory database queries take 800 ms longer
+  title: orders reports HighLatency after a slow-query fault in inventory
   injection:
   - kind: fault
     service: inventory
@@ -1169,7 +1169,7 @@ scenarios:
   family: cascade
   warmup_s: 45.0
 - id: cascade-orders-error-rate-payments
-  title: orders affected by payments fails 60% of requests
+  title: orders reports HighErrorRate after a error-rate fault in payments
   injection:
   - kind: fault
     service: payments
@@ -1187,7 +1187,7 @@ scenarios:
   family: cascade
   warmup_s: 45.0
 - id: cascade-orders-latency-payments
-  title: orders affected by payments adds 700 ms to every request
+  title: orders reports HighLatency after a latency fault in payments
   injection:
   - kind: fault
     service: payments
@@ -1205,7 +1205,7 @@ scenarios:
   family: cascade
   warmup_s: 45.0
 - id: cascade-orders-slow-query-payments
-  title: orders affected by payments database queries take 800 ms longer
+  title: orders reports HighLatency after a slow-query fault in payments
   injection:
   - kind: fault
     service: payments
@@ -1223,7 +1223,7 @@ scenarios:
   family: cascade
   warmup_s: 45.0
 - id: cascade-gateway-error-rate-payments
-  title: gateway affected by payments fails 60% of requests
+  title: gateway reports HighErrorRate after a error-rate fault in payments
   injection:
   - kind: fault
     service: payments
@@ -1241,7 +1241,7 @@ scenarios:
   family: cascade
   warmup_s: 45.0
 - id: cascade-gateway-latency-payments
-  title: gateway affected by payments adds 700 ms to every request
+  title: gateway reports HighLatency after a latency fault in payments
   injection:
   - kind: fault
     service: payments
@@ -1259,7 +1259,7 @@ scenarios:
   family: cascade
   warmup_s: 45.0
 - id: cascade-gateway-slow-query-payments
-  title: gateway affected by payments database queries take 800 ms longer
+  title: gateway reports HighLatency after a slow-query fault in payments
   injection:
   - kind: fault
     service: payments
@@ -1277,7 +1277,7 @@ scenarios:
   family: cascade
   warmup_s: 45.0
 - id: cascade-gateway-error-rate-inventory
-  title: gateway affected by inventory fails 60% of requests
+  title: gateway reports HighErrorRate after a error-rate fault in inventory
   injection:
   - kind: fault
     service: inventory
@@ -1295,7 +1295,7 @@ scenarios:
   family: cascade
   warmup_s: 45.0
 - id: cascade-gateway-latency-inventory
-  title: gateway affected by inventory adds 700 ms to every request
+  title: gateway reports HighLatency after a latency fault in inventory
   injection:
   - kind: fault
     service: inventory
@@ -1313,7 +1313,7 @@ scenarios:
   family: cascade
   warmup_s: 45.0
 - id: cascade-gateway-slow-query-inventory
-  title: gateway affected by inventory database queries take 800 ms longer
+  title: gateway reports HighLatency after a slow-query fault in inventory
   injection:
   - kind: fault
     service: inventory

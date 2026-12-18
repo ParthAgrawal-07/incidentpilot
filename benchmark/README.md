@@ -1,8 +1,8 @@
 # Benchmark: fault catalog with ground truth
 
 `faults.yaml` lists 10 ways to break the demo, the alert each one must fire, and the true root
-cause. `scenarios.yaml` grows them into 54 labelled scenarios, and `make bench` scores
-IncidentPilot against a single-agent baseline on all of them (FR-8). Design notes:
+cause. `scenarios.yaml` grows them into 69 labelled scenarios, and `make bench` scores
+IncidentPilot against single-agent and alert-only baselines on all of them (FR-8). Design notes:
 [ADR-0006](../docs/adr/0006-benchmark-fault-catalog.md),
 [ADR-0021](../docs/adr/0021-benchmark-design-and-limits.md) and the
 [sequence diagram](../docs/architecture/sequence-benchmark-run.md).
@@ -10,9 +10,11 @@ IncidentPilot against a single-agent baseline on all of them (FR-8). Design note
 ## Score the systems (`make bench`)
 
 ```bash
-make up                                        # stack; start the API with INCIDENTPILOT_LLM_TEMPERATURE=0
+make up
+export INCIDENTPILOT_LLM_TEMPERATURE=0
+export INCIDENTPILOT_INCIDENT_MEMORY_ENABLED=false
 make api                                       # in another terminal, with GROQ_API_KEY set
-make bench                                     # 54 scenarios x 2 systems x 3 repeats
+make bench                                     # 69 scenarios x 3 systems x 3 repeats
 make bench ARGS="--limit 15 --repeats 1"       # a quick subset
 make bench ARGS="--only payments-error-rate --systems single-agent"
 ```
@@ -29,13 +31,19 @@ system to diagnose it three times while the fault is still active, and cleans up
 | --- | --- | --- |
 | Top-1 root-cause accuracy (%) | mean ± sd | mean ± sd |
 | Top-3 root-cause accuracy (%) | | |
-| Evidence precision (%) | | |
+| Citation validity (%) | | |
 | Median and p95 time to diagnosis (s) | | |
 | Tokens and cost per incident | | |
 
 A diagnosis is right when the candidate's service (or one the ground truth accepts) and its
-category both match. Evidence precision is the share of cited evidence ids that exist and that
-the critic kept (for the baseline: that a tool returned). `--parallel N` runs N diagnoses at
+category both match. Citation validity counts distinct IDs visible to the model over distinct
+IDs cited in each answer, pooled within the run. This metric uses the legacy JSON
+key `evidence_precision`. It measures ID validity, not whether an observation
+proves a claim. Use a fresh journal name after changing the model, prompts, labels
+or scoring definition. The fixed alert-only control reads only the selected alert.
+The cross-service table separately scores 15 cascades where the alerting service is
+never accepted as the cause. These scenarios reuse fault families and do not measure
+generalization to unseen fault types. `--parallel N` runs N diagnoses at
 once during a scenario; scenarios always run one by one. The results folder is git-ignored;
 commit a run you want to keep with `git add -f`.
 
@@ -46,22 +54,27 @@ The nightly workflow (`.github/workflows/nightly-evals.yml`, ADR-0022) runs the 
 
 ```bash
 make bench ARGS="--subset nightly --repeats 1 --name nightly"
-uv run python -m benchmark.compare benchmark/results/nightly.json       # table, exit 1 on a regression
+uv run python -m benchmark.compare benchmark/results/nightly.json --require-nightly
 ```
+
+The nightly gate requires successful diagnoses from both model systems on all 15
+selected scenarios, including five cascades. Multi-agent service accuracy must meet
+NFR-2 (70% top-1 and 85% top-3). These are requirements, not observed baselines.
+Custom subsets bypass the nightly comparison.
 
 A metric fails when it is more than `tolerance_points` (5) below the baseline, or missing from
 the results. The committed baseline starts with `null` metrics, which never fail. After the first
 nightly run you are happy with, download its `nightly-bench` artifact and write it in:
 
 ```bash
-uv run python -m benchmark.compare path/to/nightly.json --write-baseline
+uv run python -m benchmark.compare path/to/nightly.json --require-nightly --write-baseline
 git add benchmark/baseline.json
 ```
 
-Before a release, run the full 54 scenarios with three repeats (`make bench`) and keep the
+Before a release, run the full 69 scenarios with three repeats (`make bench`) and keep the
 results with `git add -f benchmark/results/<date>.*`.
 
-## The 54 scenarios (`scenarios.yaml`)
+## The 69 scenarios (`scenarios.yaml`)
 
 `make bench-generate` rewrites `scenarios.yaml` from `faults.yaml` and the templates in
 `generate.py`: seven fault families (error rate, latency, slow query, memory leak, dependency
@@ -108,3 +121,14 @@ The command exits non-zero if the expected alert didn't arrive within `--timeout
 
 A bad commit is applied to your working tree and rebuilt into the container for the length of
 the run, then reverted. Don't run one while you have unsaved edits to the same service.
+
+
+## Retrieval by corpus
+
+Run both evaluations before changing production search defaults. JSON scores include
+median query latency in milliseconds. These commands use the in-memory backend.
+
+```bash
+uv run python -m benchmark.retrieval_eval --kind runbook --out reports/runbooks.json
+uv run python -m benchmark.retrieval_eval --kind incident --out reports/incidents.json
+```

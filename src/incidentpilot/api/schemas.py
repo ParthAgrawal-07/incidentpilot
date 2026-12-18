@@ -167,6 +167,7 @@ class Report(BaseModel):
     steps: list[StepSummary]
     usage: Usage
     prompts: list[str] = Field(description="Every prompt version the run used.")
+    configuration_guidance: str | None = None
     citation_validity: EvidenceQuality | None = None
     evidence_quality: EvidenceQuality = Field(
         default_factory=EvidenceQuality,

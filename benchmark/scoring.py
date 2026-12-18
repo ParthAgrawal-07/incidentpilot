@@ -58,6 +58,8 @@ class Score(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     diagnosis: Diagnosis
+    service_top1: bool
+    service_top3: bool
     top1: bool
     top3: bool
     evidence_precision: float | None
@@ -91,8 +93,11 @@ def score(diagnosis: Diagnosis, truth: RootCause) -> Score:
         if diagnosis.cited_evidence
         else None
     )
+    services = list(dict.fromkeys(c.service for c in ranked if c.service))
     return Score(
         diagnosis=diagnosis,
+        service_top1=bool(services) and truth.accepts(services[0]),
+        service_top3=any(truth.accepts(service) for service in services[:3]),
         top1=bool(ranked) and matches(ranked[0], truth),
         top3=any(matches(c, truth) for c in ranked[:3]),
         evidence_precision=precision,
@@ -124,6 +129,8 @@ class RepeatMetrics(BaseModel):
     repeat: int
     scenarios: int
     completed: int
+    service_top1_accuracy: float
+    service_top3_accuracy: float
     top1_accuracy: float
     top3_accuracy: float
     evidence_precision: float | None
@@ -140,6 +147,8 @@ class SystemSummary(BaseModel):
 
     system: str
     repeats: list[RepeatMetrics]
+    service_top1_accuracy: Spread
+    service_top3_accuracy: Spread
     top1_accuracy: Spread
     top3_accuracy: Spread
     evidence_precision: Spread
@@ -180,6 +189,8 @@ def repeat_metrics(repeat: int, scores: Sequence[Score]) -> RepeatMetrics:
         repeat=repeat,
         scenarios=total,
         completed=len(done),
+        service_top1_accuracy=sum(s.service_top1 for s in scores) / total if total else 0.0,
+        service_top3_accuracy=sum(s.service_top3 for s in scores) / total if total else 0.0,
         top1_accuracy=sum(s.top1 for s in scores) / total if total else 0.0,
         top3_accuracy=sum(s.top3 for s in scores) / total if total else 0.0,
         evidence_precision=_mean(s.evidence_precision for s in done),
@@ -202,6 +213,8 @@ def summarise(scores: Iterable[Score]) -> list[SystemSummary]:
             SystemSummary(
                 system=system,
                 repeats=rows,
+                service_top1_accuracy=spread(r.service_top1_accuracy for r in rows),
+                service_top3_accuracy=spread(r.service_top3_accuracy for r in rows),
                 top1_accuracy=spread(r.top1_accuracy for r in rows),
                 top3_accuracy=spread(r.top3_accuracy for r in rows),
                 evidence_precision=spread(r.evidence_precision for r in rows),
@@ -215,6 +228,8 @@ def summarise(scores: Iterable[Score]) -> list[SystemSummary]:
 
 
 ROWS: tuple[tuple[str, str, str, float], ...] = (
+    ("Top-1 service accuracy (%)", "service_top1_accuracy", "{:.1f}", 100.0),
+    ("Top-3 service accuracy (%)", "service_top3_accuracy", "{:.1f}", 100.0),
     ("Top-1 root-cause accuracy (%)", "top1_accuracy", "{:.1f}", 100.0),
     ("Top-3 root-cause accuracy (%)", "top3_accuracy", "{:.1f}", 100.0),
     ("Citation validity (%)", "evidence_precision", "{:.1f}", 100.0),

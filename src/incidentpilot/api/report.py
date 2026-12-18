@@ -80,6 +80,7 @@ def build_report(run: Run) -> Report:
         steps=steps,
         usage=run.usage,
         prompts=prompts,
+        configuration_guidance=verified.configuration_guidance if verified else None,
         citation_validity=EvidenceQuality(cited=cited, supported=valid),
         evidence_quality=evidence_quality(run.findings(), run.evidence_store(), verified),
     )

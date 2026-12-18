@@ -81,6 +81,10 @@ class Settings(BaseSettings):
     catalog_path: Path = Field(
         default=Path("config/services.yaml"), description="Service catalog the planner uses."
     )
+    template_alerts: frozenset[str] = Field(
+        default=frozenset(),
+        description="Alerts using the deterministic investigation graph instead of an LLM plan.",
+    )
     plan_max_steps: int = Field(default=8, ge=1, description="Most steps a plan may have.")
     run_max_tokens: int | None = Field(
         default=60_000, ge=0, description="Default token budget of a run."

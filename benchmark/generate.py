@@ -268,7 +268,10 @@ def generate(seed: int = SEED, base: Catalog | None = None) -> Catalog:
                     id=f"cascade-{caller}-{variant.family}-{root}",
                     family="cascade",
                     warmup_s=45,
-                    title=f"{caller} affected by {variant.title}",
+                    title=(
+                        f"{caller} reports {variant.alert.alertname} after a "
+                        f"{variant.family} fault in {root}"
+                    ),
                     injection=[variant.step],
                     expected_alert=ExpectedAlert(alertname=variant.alert.alertname, service=caller),
                     root_cause=variant.cause,

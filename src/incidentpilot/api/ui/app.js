@@ -150,6 +150,9 @@ function drawReport(report) {
   } else if (report.reviewed || report.complete) {
     root.append(el("p", "waiting_approval", "Insufficient evidence to identify a root cause."));
   }
+  if (report.configuration_guidance) {
+    root.append(el("p", null, report.configuration_guidance));
+  }
   const list = $("findings");
   const expanded = new Set(Array.from(list.querySelectorAll("details[open]"), d => d.dataset.id));
   clear(list);

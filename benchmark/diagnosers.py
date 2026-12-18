@@ -246,6 +246,7 @@ async def live_langgraph(alert: Alert) -> Report:
                 TracedLLMClient(llm),
                 PromptRegistry(),
                 max_steps=settings.plan_max_steps,
+                template_alerts=settings.template_alerts,
                 memory=incident_memory(None, settings),
                 similar_limit=settings.similar_incidents,
             ),
