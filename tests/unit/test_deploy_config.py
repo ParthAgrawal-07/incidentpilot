@@ -134,6 +134,14 @@ def test_app_settings_names_are_real(deploy: dict[str, dict[str, Any]]) -> None:
                 assert key in known, f"{name}: {key} is not a setting"
 
 
+def test_app_sends_traces_to_jaeger(deploy: dict[str, dict[str, Any]]) -> None:
+    jaeger = _services(ROOT / "observability/docker-compose.yml")["jaeger"]
+    assert "4318:4318" in jaeger["ports"]
+    for name in APP_SERVICES:
+        url = deploy[name]["environment"]["INCIDENTPILOT_OTEL_ENDPOINT"]
+        assert url == "http://jaeger:4318"
+
+
 def test_app_reads_the_checkout_without_docker(deploy: dict[str, dict[str, Any]]) -> None:
     for name in APP_SERVICES:
         service = deploy[name]

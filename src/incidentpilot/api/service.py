@@ -20,6 +20,7 @@ from incidentpilot.domain.ports.idempotency import IdempotencyStore
 from incidentpilot.domain.ports.run_queue import RunQueue
 from incidentpilot.domain.ports.state_store import StateStore
 from incidentpilot.domain.run import Run
+from incidentpilot.orchestrator.tracing import run_span
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +86,14 @@ class RunService:
         if held is not None:
             return await self._replay(key, held, digest)
         try:
-            plan = await self.planner.plan(alert, self.catalog)
+            with run_span(
+                run_id,
+                "plan",
+                {"incidentpilot.alert": alert.name, "incidentpilot.service": alert.service},
+            ) as span:
+                plan = await self.planner.plan(alert, self.catalog)
+                span.set_attribute("incidentpilot.plan.source", plan.source.value)
+                span.set_attribute("incidentpilot.plan.steps", len(plan.graph.steps))
             run = plan.start_run(self.clock.now(), chosen, run_id=run_id)
             await self.store.save_run(run)
             await self.queue.enqueue(run.id)
@@ -119,16 +127,19 @@ class RunService:
     ) -> Run:
         """A person approves or rejects the run's tested fix (see ``api.approvals``)."""
         run = await self.get(run_id)
-        return await decide(
-            run,
-            decision,
-            approver,
-            comment,
-            store=self.store,
-            idempotency=self.idempotency,
-            clock=self.clock,
-            fixes=self.fixes,
-        )
+        with run_span(run_id, "decision", {"incidentpilot.decision": decision.value}) as span:
+            decided = await decide(
+                run,
+                decision,
+                approver,
+                comment,
+                store=self.store,
+                idempotency=self.idempotency,
+                clock=self.clock,
+                fixes=self.fixes,
+            )
+            span.set_attribute("incidentpilot.run.status", decided.status.value)
+            return decided
 
     async def from_alertmanager(self, payload: AlertmanagerPayload) -> list[AlertOutcome]:
         """Start one run per firing alert. A repeat of the same alert starts nothing new."""

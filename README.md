@@ -22,7 +22,7 @@ Run `make help` for every target.
 Needs Docker with Compose v2.
 
 ```bash
-make up          # demo services + Prometheus, Loki, Alertmanager, Grafana (http://localhost:3000)
+make up          # demo services + Prometheus, Loki, Alertmanager, Grafana (http://localhost:3000), Jaeger (:16686)
 make demo-load   # steady traffic
 curl -X POST localhost:8082/inject-fault -H 'content-type: application/json' \
   -d '{"type":"error_rate","params":{"rate":0.3}}'
@@ -194,12 +194,22 @@ cross-encoder plug in behind the same ports. Design:
 [ADR-0019](docs/adr/0019-hybrid-retrieval-and-incident-memory.md), diagrams:
 [retrieval.md](docs/architecture/retrieval.md).
 
+## Tracing (IP-21)
+
+Every run is one OpenTelemetry trace, and its trace id is the run id: the API returns it as
+`trace_id` on each run and on the report. Spans cover the plan, each step, each agent, every
+tool call and every LLM call (model, prompt version, tokens and cost), across the API and the
+workers. Turn it on with `INCIDENTPILOT_OTEL_ENDPOINT=http://localhost:4318`; `make up` starts
+Jaeger, so open `http://localhost:16686/trace/<trace_id>`. With no endpoint nothing is sent.
+Design: [ADR-0023](docs/adr/0023-one-trace-per-run.md), diagram:
+[tracing.md](docs/architecture/tracing.md).
+
 ## Deploy on one VM
 
 `make deploy-up` runs the whole system on one Linux VM with Docker Compose: the demo
 services, the observability stack, IncidentPilot's API and worker, Postgres with pgvector and
 Redis. Alertmanager sends alerts straight to the API, and every port stays on 127.0.0.1, so you
-reach Grafana and the API over an SSH tunnel. `make deploy-smoke` checks it without calling
+reach Grafana, Jaeger and the API over an SSH tunnel. `make deploy-smoke` checks it without calling
 the LLM, and `make deploy-up FIXES=1` adds fix proposals. Step by step, on an AWS EC2
 Graviton instance: [docs/deploy.md](docs/deploy.md). Design:
 [ADR-0020](docs/adr/0020-one-vm-docker-compose-deploy.md), diagram:
@@ -249,10 +259,10 @@ CI (`.github/workflows/ci.yml`) runs `make check` on every pull request and on p
 - [CONTRIBUTING.md](CONTRIBUTING.md): branch, commit, PR and merge flow
 - [Requirements](docs/requirements.md): numbered functional and non-functional requirements
 - [Testing](docs/testing.md): every test level and technique, and how to run each one
-- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling, ADR-0004 demo faults, ADR-0005 observability, ADR-0006 benchmark, ADR-0007 testing strategy, ADR-0008 run and budget model, ADR-0009 DAG scheduler, ADR-0010 checkpoints and run queue, ADR-0011 LLM port and Groq adapter, ADR-0012 MCP tool servers, ADR-0013 planner and prompts, ADR-0014 agents and grounding, ADR-0015 HTTP API and webhook, ADR-0016 critic, ADR-0017 fix sandbox and approval, ADR-0018 guardrails, ADR-0019 hybrid retrieval, ADR-0020 one-VM deploy, ADR-0021 benchmark design, ADR-0022 nightly live evals
+- [Architecture decisions](docs/adr/): ADR-0001 hexagonal, ADR-0002 stack, ADR-0003 tooling, ADR-0004 demo faults, ADR-0005 observability, ADR-0006 benchmark, ADR-0007 testing strategy, ADR-0008 run and budget model, ADR-0009 DAG scheduler, ADR-0010 checkpoints and run queue, ADR-0011 LLM port and Groq adapter, ADR-0012 MCP tool servers, ADR-0013 planner and prompts, ADR-0014 agents and grounding, ADR-0015 HTTP API and webhook, ADR-0016 critic, ADR-0017 fix sandbox and approval, ADR-0018 guardrails, ADR-0019 hybrid retrieval, ADR-0020 one-VM deploy, ADR-0021 benchmark design, ADR-0022 nightly live evals, ADR-0023 one trace per run
 - [UML diagrams](docs/architecture/README.md): context, components, class, state, sequence
 - [Deploy](docs/deploy.md): run everything on one VM with Docker Compose
 - [Demo system](demo/README.md): the four services IncidentPilot diagnoses, and how to break them
-- [Observability](observability/README.md): Prometheus, Loki, Alertmanager and Grafana for the demo
+- [Observability](observability/README.md): Prometheus, Loki, Alertmanager, Grafana and Jaeger for the demo
 - [Benchmark](benchmark/README.md): 54 fault scenarios with ground truth, the runner that replays them, and `make bench`, which scores IncidentPilot against a single-agent baseline
 - [Standup log](docs/standup.md)

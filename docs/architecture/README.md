@@ -22,6 +22,7 @@ to later stories.
 | [Guardrails](guardrails.md) | class, sequence | guardrail chain on tool output, Prompt Guard, quoting (IP-17) |
 | [Retrieval](retrieval.md) | class, sequence | hybrid search, reciprocal rank fusion, incident memory (IP-18) |
 | [HTTP API](api.md) | class, sequence, flow | routes, idempotent run creation, webhook auth (IP-14) |
+| [Tracing](tracing.md) | component, flow | one OpenTelemetry trace per run, span tree, Jaeger (IP-21) |
 | [Diagnose an alert](sequence-diagnose-alert.md) | sequence | alert in to report out |
 | [Run a benchmark scenario](sequence-benchmark-run.md) | sequence, class | fault catalog, runner and its ports (IP-5) |
 | [Demo deployment](deployment-demo.md) | deployment | demo services (IP-3) and observability stack (IP-4) |

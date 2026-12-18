@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Checks a running one-VM deploy (`make deploy-up`, docs/deploy.md) without calling the LLM:
 # the API answers, the worker stays up, git can read the mounted checkout, Alertmanager can
-# reach the API's webhook with the shared secret, Postgres indexes the runbooks, and no port is
-# open beyond 127.0.0.1.
+# reach the API's webhook with the shared secret, Postgres indexes the runbooks, a span from the
+# app reaches Jaeger under its run's trace id, and no port is open beyond 127.0.0.1.
 set -euo pipefail
 
 COMPOSE=(docker compose -f compose.yaml -f compose.deploy.yaml)
@@ -53,6 +53,25 @@ check "runbooks indexed in Postgres (pgvector)"
 indexed=$("${COMPOSE[@]}" exec -T worker python -m incidentpilot index 2>&1 | tail -n 1)
 case "$indexed" in "indexed 0 "*|"") echo "$indexed"; exit 1 ;; esac
 ok "$indexed"
+
+check "a run span reaches Jaeger under the run's trace id"
+trace=$("${COMPOSE[@]}" exec -T worker python -c '
+from uuid import uuid4
+from incidentpilot.adapters.tracing import tracing
+from incidentpilot.orchestrator.tracing import run_span
+run_id = uuid4()
+with tracing("http://jaeger:4318", "incidentpilot-smoke"), run_span(run_id, "deploy smoke"):
+    pass
+print(run_id.hex)' | tail -n 1)
+for _ in $(seq 1 15); do
+  found=$(curl -fsS "${JAEGER:-http://127.0.0.1:16686}/api/traces/$trace" 2>/dev/null \
+    | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["data"][0]["spans"]))' \
+    2>/dev/null || true)
+  [ -n "$found" ] && break
+  sleep 2
+done
+[ -n "$found" ] || { echo "trace $trace not in Jaeger"; exit 1; }
+ok "trace $trace"
 
 check "no port published beyond 127.0.0.1"
 open=$("${COMPOSE[@]}" ps --format '{{.Name}} {{.Ports}}' | grep -E '0\.0\.0\.0:|\[::\]:' || true)

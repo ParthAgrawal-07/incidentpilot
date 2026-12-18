@@ -136,6 +136,7 @@ class SingleAgentBaseline:
                         messages=tuple(messages),
                         schema=Turn,
                         temperature=self.temperature,
+                        prompt=prompt.ref,
                     )
                 )
             except LLMError as exc:

@@ -149,6 +149,12 @@ class Run(BaseModel):
         return self.graph.topological_order()
 
     @property
+    def trace_id(self) -> str:
+        """The run's OpenTelemetry trace id (32 hex digits): its UUID, so every process that
+        works on the run puts its spans in one trace without passing anything along (ADR-0023)."""
+        return self.id.hex
+
+    @property
     def is_terminal(self) -> bool:
         return self.status in TERMINAL_STATUSES
 

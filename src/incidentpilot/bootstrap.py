@@ -37,6 +37,7 @@ from incidentpilot.adapters.postgres import (
 from incidentpilot.adapters.redis_idempotency import RedisIdempotencyStore
 from incidentpilot.adapters.redis_queue import RedisRunQueue
 from incidentpilot.adapters.sandbox import DockerSandbox
+from incidentpilot.adapters.tracing import tracing
 from incidentpilot.agents.base import AgentDeps
 from incidentpilot.agents.fix import FixAgent
 from incidentpilot.agents.guard import ToolResultGuard, default_guard
@@ -61,6 +62,7 @@ from incidentpilot.domain.ports.tool_port import ToolPort
 from incidentpilot.domain.services import IncidentService
 from incidentpilot.mcp_servers.repo_runbook import load_runbooks, section_document
 from incidentpilot.orchestrator import DagScheduler, StepHandler, Worker
+from incidentpilot.orchestrator.tracing import TracedLLMClient, TracedTools
 from incidentpilot.retrieval import (
     DocumentIndex,
     HashingEmbedder,
@@ -249,11 +251,12 @@ def investigator_handlers(
 ) -> Mapping[str, StepHandler]:
     """The logs, metrics and code agents, the critic and (when enabled) the fix agent.
 
-    Every tool result they receive passes the guardrails first (``tool_guard``).
+    Every tool result they receive passes the guardrails first (``tool_guard``). Every tool
+    and LLM call is traced (``orchestrator.tracing``).
     """
     deps = AgentDeps(
-        tools=tools,
-        llm=llm,
+        tools=TracedTools(tools),
+        llm=TracedLLMClient(llm),
         prompts=PromptRegistry(),
         events=events,
         clock=clock,
@@ -342,7 +345,7 @@ async def api_runtime(
             fixes = FixReview(RepoCodebase(resolved.repo_root), change_requests(resolved, http))
         yield RunService(
             Planner(
-                model,
+                TracedLLMClient(model),
                 PromptRegistry(),
                 max_steps=resolved.plan_max_steps,
                 memory=memory,
@@ -379,10 +382,11 @@ def create_api(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        async with api_runtime(resolved, llm=llm, tools=tools) as service:
-            app.state.service = service
-            yield
-            app.state.service = None
+        with tracing(resolved.otel_endpoint, f"{resolved.otel_service_name}-api"):
+            async with api_runtime(resolved, llm=llm, tools=tools) as service:
+                app.state.service = service
+                yield
+                app.state.service = None
 
     return create_app(
         webhook_secret=resolved.webhook_secret,
@@ -400,6 +404,11 @@ async def run_worker(settings: Settings | None = None) -> int:
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
+    with tracing(resolved.otel_endpoint, f"{resolved.otel_service_name}-worker"):
+        return await _work(resolved, events, clock, stop)
+
+
+async def _work(resolved: Settings, events: EventSink, clock: Clock, stop: asyncio.Event) -> int:
     async with (
         llm_client(resolved) as llm,
         tool_port() as tools,
