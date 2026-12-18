@@ -19,6 +19,8 @@ from incidentpilot.domain.llm import LLMRequest, LLMTask, LLMUnavailableError, M
 from incidentpilot.domain.memory import PastIncident
 from incidentpilot.domain.models import Alert, Severity
 from incidentpilot.domain.plan import PlanSpec, default_plan
+from incidentpilot.domain.ranking import RankingContext
+from incidentpilot.domain.review import RANKING_INPUT
 from incidentpilot.domain.run import RunStatus
 
 NOW = datetime(2026, 12, 15, 20, 5, tzinfo=UTC)
@@ -199,6 +201,18 @@ async def test_the_fallback_plan_is_reviewed_too() -> None:
     plan = await Planner(llm, PromptRegistry(), max_steps=3).plan(ALERT, CATALOG)
     assert plan.source is PlanSource.FALLBACK
     assert plan.graph.step("critic").depends_on == plan.graph.ids - {"critic"}
+
+
+async def test_the_review_step_carries_what_the_ranking_needs_about_the_incident() -> None:
+    for llm in (
+        FakeLLM({LLMTask.PLAN: [GOOD]}),
+        FakeLLM({LLMTask.PLAN: [LLMUnavailableError("x")]}),
+    ):
+        plan = await Planner(llm, PromptRegistry(), max_steps=5).plan(ALERT, CATALOG)
+        raw = plan.graph.step("critic").inputs[RANKING_INPUT]
+        assert RankingContext.model_validate(raw) == RankingContext(
+            alert_service="orders", alert_start=ALERT.starts_at, upstreams=frozenset({"payments"})
+        )
 
 
 # ---------- similar past incidents (IP-18) ----------

@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, computed_field
 
 from incidentpilot.domain.findings import CausalRole, Evidence, Finding, RootCauseCategory
 from incidentpilot.domain.graph import Step, TaskGraph
+from incidentpilot.domain.ranking import RankedCandidate, RankingContext, rank
 
 CRITIC_ACTION = "critic"
 """Step action of the critic (both rounds)."""
@@ -57,6 +58,10 @@ class ClaimVerdict(BaseModel):
     citations: list[str] = Field(
         default_factory=list,
         description="Evidence ids that support the claim (only ids from that claim's list).",
+    )
+    contradicted_by: list[str] = Field(
+        default_factory=list,
+        description="Evidence ids that speak against the claim (only ids from its list).",
     )
 
 
@@ -126,6 +131,8 @@ class RootCauseReport(BaseModel):
     """Every verified finding, most confident first (the root cause is the first)."""
     rejected_claims: tuple[RejectedClaim, ...] = ()
     timeline: tuple[TimelineEntry, ...] = ()
+    ranking: tuple[RankedCandidate, ...] = ()
+    """Every verified finding's score and the signals behind it, best first (ADR-0028)."""
 
     @property
     def verified(self) -> bool:
@@ -176,6 +183,12 @@ class RootCauseReport(BaseModel):
         if others:
             lines += ["## Other verified findings", ""]
             lines += [f"- {f.claim} (confidence {f.confidence:.2f})" for f in others]
+            lines.append("")
+        if self.ranking:
+            lines += ["## Why this ranking", ""]
+            lines += [
+                f"- {c.claim} (score {c.score:.2f}): " + "; ".join(c.signals) for c in self.ranking
+            ]
             lines.append("")
         if self.timeline:
             lines += ["## Timeline", ""]
@@ -238,6 +251,7 @@ def apply_verdict(
             "confidence": confidence,
             "evidence": (*finding.evidence, *extra),
             "role": CausalRole.UNCERTAIN if verdict.verdict is Verdict.PARTIAL else verdict.role,
+            "contradicted_by": tuple(dict.fromkeys(verdict.contradicted_by)),
         }
     )
 
@@ -251,26 +265,35 @@ def verdicts_by_claim(critique: Critique, count: int) -> dict[int, ClaimVerdict]
     return found
 
 
-def review_step(step_id: str, depends_on: Iterable[str]) -> Step:
+RANKING_INPUT = "ranking"
+"""The critic step's input with the run's ``RankingContext``."""
+
+
+def review_step(
+    step_id: str, depends_on: Iterable[str], context: RankingContext | None = None
+) -> Step:
     """The critic's first round: a join step after every investigation step."""
+    inputs: dict[str, JsonValue] = {"round": 1}
+    if context is not None:
+        inputs[RANKING_INPUT] = context.model_dump(mode="json")
     return Step(
         id=step_id,
         action=CRITIC_ACTION,
         depends_on=frozenset(depends_on),
-        inputs={"round": 1},
+        inputs=inputs,
         join=True,
         timeout_s=120.0,
     )
 
 
-def with_review(graph: TaskGraph) -> TaskGraph:
+def with_review(graph: TaskGraph, context: RankingContext | None = None) -> TaskGraph:
     """The graph plus a critic step that reviews everything the other steps find."""
     step_id = "critic"
     n = 1
     while step_id in graph.ids:
         n += 1
         step_id = f"critic-{n}"
-    return graph.extended((review_step(step_id, graph.ids),))
+    return graph.extended((review_step(step_id, graph.ids, context),))
 
 
 def _follow_up_id(critic_id: str, n: int) -> str:
@@ -333,7 +356,11 @@ def plan_follow_ups(
                 id=recheck_id(critic.id),
                 action=CRITIC_ACTION,
                 depends_on=frozenset({critic.id, *(s.id for s in steps)}),
-                inputs={"round": 2, "review_of": critic.id},
+                inputs={
+                    "round": 2,
+                    "review_of": critic.id,
+                    **{k: v for k, v in critic.inputs.items() if k == RANKING_INPUT},
+                },
                 join=True,
                 timeout_s=critic.timeout_s,
             )
@@ -378,23 +405,18 @@ def evidence_quality(
     return EvidenceQuality(cited=len(cited), supported=len(supported), reviewed=report is not None)
 
 
-def build_report(verified: Iterable[Finding], rejected: Iterable[RejectedClaim]) -> RootCauseReport:
+def build_report(
+    verified: Iterable[Finding],
+    rejected: Iterable[RejectedClaim],
+    context: RankingContext | None = None,
+) -> RootCauseReport:
     """The final report from the verified findings and the rejected claims.
 
-    Rank explicit causal findings first. Legacy reviews have no role.
-    Preserve useful symptom evidence when the critic cannot identify a cause.
+    Findings are ranked by causal evidence (``domain.ranking``, ADR-0028). The top one is the
+    root cause only if the critic did not call it a symptom, contributor or uncertain;
+    otherwise the report keeps the evidence but names no cause.
     """
-    ranked = sorted(
-        verified,
-        key=lambda f: (
-            f.role is CausalRole.CAUSE,
-            f.role is None,
-            f.category is not None,
-            len({item.source for item in f.evidence}),
-            f.confidence,
-        ),
-        reverse=True,
-    )
+    ranked, scores = rank(verified, context)
     rejected_claims = tuple(rejected)
     if not ranked:
         return RootCauseReport(root_cause=None, rejected_claims=rejected_claims)
@@ -412,6 +434,7 @@ def build_report(verified: Iterable[Finding], rejected: Iterable[RejectedClaim])
         evidence=top.evidence if top else (),
         findings=tuple(ranked),
         rejected_claims=rejected_claims,
+        ranking=tuple(scores),
         timeline=tuple(
             TimelineEntry(at=e.observed_at, source=e.source, summary=e.summary, evidence_id=e.id)
             for e in timeline[:TIMELINE_LIMIT]

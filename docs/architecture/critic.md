@@ -36,11 +36,22 @@ classDiagram
         +Finding[] findings
         +RejectedClaim[] rejected_claims
         +TimelineEntry[] timeline
+        +RankedCandidate[] ranking
         +to_json() dict
         +to_markdown() str
     }
     class Critique {
         +ClaimVerdict[] verdicts
+    }
+    class RankingContext {
+        +str alert_service
+        +datetime alert_start
+        +set~str~ upstreams
+    }
+    class RankedCandidate {
+        +str claim
+        +float score
+        +str[] signals
     }
     CriticAgent ..> Critique : asks the model for
     CriticAgent ..> Review : keeps between rounds
@@ -48,6 +59,8 @@ classDiagram
     Review o-- PendingClaim
     Review o-- RejectedClaim
     RootCauseReport o-- RejectedClaim
+    RootCauseReport o-- RankedCandidate
+    CriticAgent ..> RankingContext : reads from its step inputs
 ```
 
 ## The review loop
@@ -76,7 +89,14 @@ Round 2 also judges new claims the follow-ups made, and never adds more steps.
 
 ## The report
 
-The root cause is the most confident verified finding, preferring one with a category. The
-timeline lists every verified observation, oldest first (at most 20). The report is in the
+Verified findings are ranked by causal evidence (ADR-0028): the critic's role for the claim,
+whether it names a fault category, how many independent sources back it, whether its evidence
+starts before the alert, whether the alerting service depends on its service, a code change
+before the alert, and evidence the critic says contradicts it; the model's confidence only
+breaks ties. The planner puts the alert's service, start and upstream services on the critic
+step (`inputs.ranking`), and the recheck step copies them. The top finding is the root cause
+unless the critic called it a symptom, contributor or uncertain. The report's `ranking` lists
+each finding's score and signals, and the Markdown report explains them under "Why this
+ranking". The timeline lists every verified observation, oldest first (at most 20). The report is in the
 critic step's output under `report`; the API serves it as `verified` in
 `GET /v1/runs/{id}/report` and as Markdown at `GET /v1/runs/{id}/report.md`.

@@ -16,6 +16,12 @@
 - Payments logged database timeouts from 20:00. (confidence 0.70)
 - Latency rose. (confidence 0.95)
 
+## Why this ranking
+
+- Commit abc123 removed the database pool timeout an hour before the alert. (score 5.40): role not given (+2); names a code_change fault (+0.5); 2 independent source(s) (+2)
+- Payments logged database timeouts from 20:00. (score 4.20): role not given (+2); names a database fault (+0.5); 1 independent source(s) (+1)
+- Latency rose. (score 3.95): role not given (+2); 1 independent source(s) (+1)
+
 ## Timeline
 
 - 2026-12-15T19:00:00+00:00 [git] `commit:abc123` Removed pool timeout setting
