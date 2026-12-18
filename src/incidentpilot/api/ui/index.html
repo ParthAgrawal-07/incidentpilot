@@ -8,6 +8,7 @@
   <script src="/ui/app.js" defer></script>
 </head>
 <body>
+  <a class="skip" href="#headline">Skip to the root cause</a>
   <header>
     <h1>IncidentPilot</h1>
     <form id="open-run">
@@ -18,38 +19,27 @@
   </header>
 
   <main id="run" hidden>
-    <section class="summary">
-      <h2 id="title">Run</h2>
-      <dl>
-        <dt>Status</dt><dd><span id="status" class="badge">loading</span> <span id="reason"></span></dd>
-        <dt>Live</dt><dd id="live" role="status">connecting</dd>
-        <dt>Trace</dt><dd id="trace"></dd>
-        <dt>Used</dt><dd id="usage"></dd>
-      </dl>
+    <section id="incident" aria-labelledby="incident-title">
+      <h2 id="incident-title">Incident</h2>
+      <p id="incident-line" class="incident-line"></p>
+      <p id="live" class="live" role="status">connecting</p>
+      <article id="headline" class="headline" tabindex="-1" aria-live="polite">
+        <p class="verdict"><span id="verdict" class="badge">loading</span></p>
+        <h3 id="cause"></h3>
+        <p id="cause-meta" class="meta"></p>
+        <p id="confidence-line" class="confidence" hidden>
+          <label for="confidence">Confidence</label>
+          <meter id="confidence" min="0" max="1" low="0.4" high="0.7" optimum="1"></meter>
+          <span id="confidence-text"></span>
+        </p>
+        <ul id="why" class="why" aria-label="Why this is ranked first"></ul>
+        <p id="cause-citations" class="citations" aria-label="Evidence behind it"></p>
+        <p id="guidance" class="guidance" hidden></p>
+      </article>
     </section>
 
-    <section>
-      <h2>Findings</h2>
-      <p id="report-state"></p>
-      <div id="root-cause"></div>
-      <ol id="findings"></ol>
-      <details id="rejections" hidden>
-        <summary>Rejected hypotheses</summary>
-        <ul id="rejected"></ul>
-      </details>
-      <details id="markdown">
-        <summary>Full report</summary>
-        <pre id="report-md"></pre>
-      </details>
-    </section>
-
-    <section>
-      <h2>Plan</h2>
-      <div id="dag" class="dag" aria-label="Steps of the run, in the order they can run"></div>
-    </section>
-
-    <section id="decision" hidden>
-      <h2>Proposed fix</h2>
+    <section id="decision" hidden aria-labelledby="decision-title">
+      <h2 id="decision-title">Proposed fix</h2>
       <p id="fix-summary"></p>
       <pre id="fix-diff"></pre>
       <details id="sandbox" hidden>
@@ -68,8 +58,38 @@
       </form>
     </section>
 
-    <section>
-      <h2>Timeline</h2>
+    <section aria-labelledby="story-title">
+      <h2 id="story-title">What happened</h2>
+      <ol id="incident-timeline" class="story"></ol>
+    </section>
+
+    <section aria-labelledby="evidence-title">
+      <h2 id="evidence-title">Evidence</h2>
+      <p id="report-state"></p>
+      <ol id="evidence" class="evidence-list"></ol>
+    </section>
+
+    <section aria-labelledby="alternatives-title">
+      <h2 id="alternatives-title">Alternative hypotheses</h2>
+      <ol id="alternatives" class="alternatives"></ol>
+      <h3>Rejected by the critic</h3>
+      <ul id="rejected" class="rejected"></ul>
+    </section>
+
+    <section aria-labelledby="run-title">
+      <h2 id="run-title">Run</h2>
+      <dl>
+        <dt>Status</dt><dd><span id="status" class="badge">loading</span> <span id="reason"></span></dd>
+        <dt>Trace</dt><dd id="trace"></dd>
+      </dl>
+      <div id="budget" class="budget" aria-label="Spent against the run's budget"></div>
+      <h3>Plan</h3>
+      <div id="dag" class="dag" aria-label="Steps of the run, in the order they can run"></div>
+      <details id="markdown">
+        <summary>Full report (Markdown)</summary>
+        <pre id="report-md"></pre>
+      </details>
+      <h3>Run events</h3>
       <ol id="timeline" class="timeline" reversed></ol>
     </section>
   </main>

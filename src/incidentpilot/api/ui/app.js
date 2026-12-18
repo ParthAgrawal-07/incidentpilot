@@ -71,24 +71,267 @@ function drawDag(steps) {
   }
 }
 
-// ---------- run, report and fix ----------
+// ---------- the incident view: pure functions from the API's JSON to what the page shows ----------
+// They touch no DOM, so tests/gui/run_page.test.mjs can check them without a browser.
+
+const SOURCES = { loki: "logs", prometheus: "metrics", git: "code change", code: "code",
+  runbooks: "runbook", alertmanager: "alert" };
+
+function evidenceIndex(report) {
+  // Every observation any finding cites, once, in time order, with a stable anchor and the
+  // claims that cite it.
+  const byId = new Map();
+  const findings = [...(report.findings || []), ...(report.verified?.findings || [])];
+  for (const finding of findings) {
+    for (const e of finding.evidence || []) {
+      const key = e.id || `${e.source}:${e.query}:${e.summary}`;
+      if (!byId.has(key)) byId.set(key, { ...e, key, cited_by: [] });
+      const entry = byId.get(key);
+      if (!entry.cited_by.includes(finding.claim)) entry.cited_by.push(finding.claim);
+    }
+  }
+  const items = [...byId.values()].sort((a, b) => String(a.observed_at).localeCompare(b.observed_at));
+  items.forEach((item, n) => { item.anchor = `ev-${n + 1}`; });
+  return new Map(items.map((item) => [item.key, item]));
+}
+
+function headline(report) {
+  const root = report.root_cause;
+  const ranking = report.verified?.ranking || [];
+  const why = root ? (ranking.find((r) => r.claim === root.claim)?.signals || []) : [];
+  if (root) {
+    return {
+      state: report.reviewed ? "verified" : "preliminary",
+      label: report.reviewed ? "Root cause, verified by the critic" : "Preliminary: review pending",
+      claim: root.claim,
+      meta: [root.service, root.category && root.category.replace("_", " "), root.role]
+        .filter(Boolean).join(" · "),
+      confidence: root.confidence ?? null,
+      why,
+      cites: (root.evidence || []).map((e) => e.id || `${e.source}:${e.query}:${e.summary}`),
+    };
+  }
+  if (report.reviewed || report.complete) {
+    return { state: "none", label: "No root cause named",
+      claim: "Not enough evidence to name a root cause.", meta: "", confidence: null, why: [],
+      cites: [] };
+  }
+  return { state: "pending", label: "Investigating", claim: "Looking for the root cause…",
+    meta: "", confidence: null, why: [], cites: [] };
+}
+
+function alternatives(report) {
+  // The other verified findings, best first, with the critic's role and the ranking's reasons.
+  const rootClaim = report.root_cause?.claim;
+  const ranking = new Map((report.verified?.ranking || []).map((r) => [r.claim, r]));
+  const findings = report.reviewed ? (report.verified?.findings || []) : (report.findings || []);
+  return findings
+    .filter((f) => f.claim !== rootClaim)
+    .map((f) => ({
+      claim: f.claim,
+      role: f.role || "",
+      meta: [f.service, f.category && f.category.replace("_", " ")].filter(Boolean).join(" · "),
+      score: ranking.get(f.claim)?.score ?? null,
+      signals: ranking.get(f.claim)?.signals || [],
+      cites: (f.evidence || []).map((e) => e.id || `${e.source}:${e.query}:${e.summary}`),
+    }));
+}
+
+function rejectedClaims(report) {
+  return (report.verified?.rejected_claims || []).map((r) => ({ claim: r.claim, reason: r.reason }));
+}
+
+function incidentTimeline(report, index) {
+  // The observations in time order, with the code change, the first symptom and the alert
+  // marked: the story a responder reads first.
+  const entries = report.verified?.timeline?.length
+    ? report.verified.timeline.map((t) => ({ at: t.at, source: t.source, summary: t.summary,
+      key: t.evidence_id }))
+    : [...index.values()].map((e) => ({ at: e.observed_at, source: e.source, summary: e.summary,
+      key: e.key }));
+  const story = entries.map((e) => ({ ...e, mark: "" }));
+  const change = story.filter((e) => e.source === "git").sort(byTime)[0];
+  if (change) change.mark = "Code change";
+  const symptom = story.filter((e) => e.source !== "git").sort(byTime)[0];
+  if (symptom) symptom.mark = "First symptom";
+  if (report.alert?.starts_at) {
+    story.push({ at: report.alert.starts_at, source: "alert", key: null, mark: "Alert fired",
+      summary: `${report.alert.name} on ${report.alert.service}` +
+        (report.alert.summary ? `: ${report.alert.summary}` : "") });
+  }
+  return story.sort(byTime);
+}
+
+function byTime(a, b) {
+  return new Date(a.at) - new Date(b.at);
+}
+
+function budgetMeters(run) {
+  const usage = run.usage || {};
+  const budget = run.budget || {};
+  const meter = (label, used, max, show) => ({
+    label, used, max: max ?? null, text: show(used) + (max != null ? ` of ${show(max)}` : ""),
+    fraction: max ? Math.min(used / max, 1) : null,
+  });
+  return [
+    meter("Tokens", Number(usage.tokens || 0), budget.max_tokens, (n) => Math.round(n).toLocaleString("en")),
+    meter("Cost", Number(usage.cost_usd || 0), budget.max_cost_usd != null ? Number(budget.max_cost_usd) : null,
+      (n) => `$${n.toFixed(4)}`),
+    meter("Time", Number(usage.wall_s || 0), budget.max_wall_s, (n) => `${Math.round(n)} s`),
+  ];
+}
+
+// ---------- drawing: only textContent, never HTML ----------
+
+function citationLinks(keys, index) {
+  const links = [];
+  for (const key of keys) {
+    const item = index.get(key);
+    if (!item) continue;
+    const link = el("a", "cite-link", item.id || SOURCES[item.source] || item.source);
+    link.href = `#${item.anchor}`;
+    link.dataset.anchor = item.anchor;
+    links.push(link);
+  }
+  return links;
+}
+
+function openEvidence(anchor) {
+  // A citation opens the observation it cites and moves focus to it, for keyboard users too.
+  const panel = document.getElementById(anchor);
+  if (!panel) return;
+  panel.open = true;
+  const summary = panel.querySelector("summary");
+  (summary || panel).focus();
+}
+
+function drawHeadline(report, index) {
+  const view = headline(report);
+  const verdict = $("verdict");
+  verdict.textContent = view.label;
+  verdict.className = `badge ${view.state}`;
+  $("cause").textContent = view.claim;
+  $("cause-meta").textContent = view.meta;
+  $("confidence-line").hidden = view.confidence === null;
+  if (view.confidence !== null) {
+    $("confidence").value = view.confidence;
+    $("confidence-text").textContent = `${Math.round(view.confidence * 100)}%`;
+  }
+  const why = $("why");
+  clear(why);
+  for (const signal of view.why) why.append(el("li", null, signal));
+  const cites = $("cause-citations");
+  clear(cites);
+  for (const link of citationLinks(view.cites, index)) cites.append(link, document.createTextNode(" "));
+  $("guidance").hidden = !report.configuration_guidance;
+  $("guidance").textContent = report.configuration_guidance || "";
+  const alert = report.alert;
+  $("incident-line").textContent = alert
+    ? `${alert.name} on ${alert.service}` + (alert.summary ? `: ${alert.summary}` : "")
+    : "";
+}
+
+function drawEvidence(index) {
+  const list = $("evidence");
+  const open = new Set(Array.from(list.querySelectorAll("details[open]"), (d) => d.id));
+  clear(list);
+  for (const item of index.values()) {
+    const entry = el("li");
+    const panel = el("details", "evidence");
+    panel.id = item.anchor;
+    panel.open = open.has(item.anchor);
+    const summary = el("summary", null,
+      [item.id, SOURCES[item.source] || item.source, item.observed_at].filter(Boolean).join(" · "));
+    summary.tabIndex = 0;
+    panel.append(summary, el("pre", null, item.summary), el("div", "cite", `Query: ${item.query}`));
+    panel.append(el("div", "cite", `Cited by: ${item.cited_by.join("; ")}`));
+    entry.append(panel);
+    list.append(entry);
+  }
+}
+
+function drawStory(report, index) {
+  const list = $("incident-timeline");
+  clear(list);
+  for (const entry of incidentTimeline(report, index)) {
+    const item = el("li", entry.mark ? "marked" : null);
+    const time = el("time", null, new Date(entry.at).toLocaleTimeString());
+    time.dateTime = entry.at;
+    item.append(time);
+    if (entry.mark) item.append(el("strong", "mark", entry.mark));
+    item.append(el("span", "source", SOURCES[entry.source] || entry.source));
+    item.append(el("span", "what", entry.summary));
+    for (const link of citationLinks(entry.key ? [entry.key] : [], index)) item.append(link);
+    list.append(item);
+  }
+}
+
+function drawAlternatives(report, index) {
+  const list = $("alternatives");
+  clear(list);
+  const others = alternatives(report);
+  if (!others.length) list.append(el("li", "empty", "None."));
+  for (const alt of others) {
+    const item = el("li");
+    item.append(el("div", "claim", alt.claim));
+    const meta = [alt.role, alt.meta, alt.score !== null ? `score ${alt.score.toFixed(2)}` : ""];
+    item.append(el("div", "meta", meta.filter(Boolean).join(" · ")));
+    if (alt.signals.length) item.append(el("div", "signals", alt.signals.join("; ")));
+    const cites = el("div", "citations");
+    for (const link of citationLinks(alt.cites, index)) cites.append(link, document.createTextNode(" "));
+    item.append(cites);
+    list.append(item);
+  }
+  const rejected = $("rejected");
+  clear(rejected);
+  const gone = rejectedClaims(report);
+  if (!gone.length) rejected.append(el("li", "empty", "None."));
+  for (const r of gone) {
+    const item = el("li");
+    item.append(el("div", "claim", r.claim), el("div", "meta", `Critic: ${r.reason}`));
+    rejected.append(item);
+  }
+}
+
+function drawReport(report) {
+  $("report-state").textContent = report.reviewed ? "Reviewed by the critic."
+    : report.complete ? "Finished without review." : "Preliminary findings. Review pending.";
+  const index = evidenceIndex(report);
+  drawHeadline(report, index);
+  drawStory(report, index);
+  drawEvidence(index);
+  drawAlternatives(report, index);
+}
+
+function drawBudget(run) {
+  const box = $("budget");
+  clear(box);
+  for (const m of budgetMeters(run)) {
+    const row = el("div", "meter-row");
+    const label = el("span", "meter-label", m.label);
+    row.append(label);
+    if (m.fraction !== null) {
+      const meter = el("meter");
+      meter.min = 0;
+      meter.max = 1;
+      meter.high = 0.8;
+      meter.optimum = 0;
+      meter.value = m.fraction;
+      meter.setAttribute("aria-label", `${m.label} used`);
+      row.append(meter);
+    }
+    row.append(el("span", "meter-text", m.text));
+    box.append(row);
+  }
+}
 
 function drawRun(run) {
-  $("title").textContent = `Run ${run.id}`;
   const status = $("status");
   status.textContent = run.status.replace("_", " ");
   status.className = `badge ${run.status}`;
   $("reason").textContent = run.reason || "";
   $("trace").textContent = run.trace_id || "";
-  const usage = run.usage || {};
-  const parts = [];
-  if (usage.tokens !== undefined) {
-    const tokens = [usage.tokens, run.budget?.max_tokens].filter(n => n != null);
-    parts.push(tokens.join(" / ") + " tokens");
-  }
-  if (usage.cost_usd !== undefined) parts.push(`$${Number(usage.cost_usd).toFixed(4)}`);
-  if (usage.wall_s !== undefined) parts.push(`${Math.round(usage.wall_s)} s`);
-  $("usage").textContent = parts.join(", ");
+  drawBudget(run);
   drawDag(run.steps || []);
   drawFix(run);
 }
@@ -114,50 +357,24 @@ function drawFix(run) {
   }
 }
 
-function claimLine(finding) {
-  const item = el("li");
-  item.append(el("div", "claim", finding.claim));
-  const confidence = Math.round((finding.confidence || 0) * 100);
-  const meta = [finding.role, finding.service, finding.category, finding.step_id,
-    "Model confidence " + confidence + "%"];
-  item.append(el("div", "cite", meta.filter(Boolean).join(" · ")));
-  for (const e of finding.evidence || []) {
-    const panel = el("details", "evidence");
-    panel.dataset.id = e.id || "";
-    panel.append(el("summary", null, [e.id, e.source, e.observed_at].filter(Boolean).join(" · ")));
-    panel.append(el("pre", null, e.summary), el("div", "cite", e.query));
-    item.append(panel);
+// ---------- offline: keep the last loaded run so the page still reads without the network ----------
+
+function remember(runId, run, report) {
+  try {
+    sessionStorage.setItem(`incidentpilot:run:${runId}`,
+      JSON.stringify({ at: new Date().toISOString(), run, report }));
+  } catch {
+    // storage full or blocked: the page still works, just not after a reload while offline
   }
-  return item;
 }
 
-function drawReport(report) {
-  $("report-state").textContent = report.reviewed ? "Reviewed by the critic."
-    : report.complete ? "Finished without review." : "Preliminary findings. Review pending.";
-  const rejected = report.verified?.rejected_claims || [];
-  $("rejections").hidden = !rejected.length;
-  clear($("rejected"));
-  for (const entry of rejected) {
-    $("rejected").append(el("li", null, entry.claim + " — " + entry.reason));
+function recall(runId) {
+  try {
+    const raw = sessionStorage.getItem(`incidentpilot:run:${runId}`);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
   }
-  const root = $("root-cause");
-  clear(root);
-  if (report.root_cause) {
-    const box = el("div", "root");
-    box.append(el("strong", null, report.reviewed ? "Root cause · " : "Hypothesis · "));
-    box.append(document.createTextNode(report.root_cause.claim));
-    root.append(box);
-  } else if (report.reviewed || report.complete) {
-    root.append(el("p", "waiting_approval", "Insufficient evidence to identify a root cause."));
-  }
-  if (report.configuration_guidance) {
-    root.append(el("p", null, report.configuration_guidance));
-  }
-  const list = $("findings");
-  const expanded = new Set(Array.from(list.querySelectorAll("details[open]"), d => d.dataset.id));
-  clear(list);
-  for (const finding of report.findings || []) list.append(claimLine(finding));
-  for (const panel of list.querySelectorAll("details")) panel.open = expanded.has(panel.dataset.id);
 }
 
 // ---------- the live timeline ----------
@@ -196,6 +413,7 @@ function follow(runId) {
   let pending = null;
   let revision = 0;
   let markdownRevision = 0;
+  let drawn = false; // something is on the page, so a failed refresh keeps it
   const loadMarkdown = async () => {
     const request = ++markdownRevision;
     if (!$("markdown").open) return;
@@ -219,9 +437,20 @@ function follow(runId) {
         if (request !== revision) return;
         drawRun(run);
         drawReport(report);
+        drawn = true;
+        remember(runId, run, report);
         await loadMarkdown();
       } catch (error) {
-        if (request === revision) $("live").textContent = "Could not load run. " + error.message;
+        if (request !== revision) return;
+        const saved = drawn ? null : recall(runId);
+        if (saved) {
+          drawRun(saved.run);
+          drawReport(saved.report);
+          drawn = true;
+        }
+        $("live").textContent = drawn
+          ? `Offline: showing the run as last loaded${saved ? ` at ${new Date(saved.at).toLocaleTimeString()}` : ""}. ${error.message}`
+          : "Could not load run. " + error.message;
       }
     }, 150);
   };
@@ -276,7 +505,18 @@ function follow(runId) {
   });
 }
 
+function followCitations(root) {
+  root.addEventListener("click", (click) => {
+    const link = click.target.closest && click.target.closest("a.cite-link");
+    if (link) openEvidence(link.dataset.anchor);
+  });
+}
+
 function start() {
+  followCitations(document.body);
+  window.addEventListener("offline", () => {
+    $("live").textContent = "Offline: showing the run as last loaded.";
+  });
   const runId = new URLSearchParams(window.location.search).get("run");
   if (runId) {
     $("run-id").value = runId;
