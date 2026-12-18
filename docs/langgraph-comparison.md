@@ -21,15 +21,23 @@ the benchmark scores both systems with the same scorer.
 
 | | Custom core (`DagScheduler`) | LangGraph flow |
 |---|---|---|
-| Top-1 / top-3 root-cause accuracy, 15 nightly scenarios | not run yet (needs a Groq key and the stack) | not run yet |
-| Evidence precision | not run yet | not run yet |
-| Median time per diagnosis, live | not run yet | not run yet |
-| Median cost per diagnosis, live | not run yet | not run yet |
+| Top-1 / top-3 root-cause accuracy, first 10 of the 15 nightly scenarios (interim) | 30% / 60% | 30% / 60% |
+| Evidence precision (interim) | 98.9% | 93.7% |
+| Median (p95) time per diagnosis, live (interim) | 84.9 s (388.8 s) | 152.0 s (271.4 s) |
+| Tokens and cost per diagnosis, live (interim) | 24,251 tokens, $0.0065 | 24,390 tokens, $0.0064 |
 | Same run on the offline test cases (status, step results, findings, tokens) | reference | identical in all 6 cases |
 | Orchestration time per run, instant fake agents, median of 200 | 5.1 ms (1 step), 6.6 ms (2 steps) | 18.3 ms (1 step), 21.3 ms (2 steps) |
 | Import time of the orchestrator module | 0.18 s | 0.73 s |
 | Lines of orchestration code (no blank lines, comments or docstrings) | 394 (`scheduler.py` 372, `retry.py` 22) | 208 (`langgraph_flow.py`) |
 | Extra dependencies | none | 18 packages in the lock file, about 46 MB installed |
+
+The live rows are interim: 10 of the 15 nightly scenarios, one repeat, measured on 2026-12-18
+on Groq's free tier with `INCIDENTPILOT_MAX_EVIDENCE=20` (see below). The free tier also caps
+tokens per day, so the last 5 scenarios still have to run. One of the 20 diagnoses failed: the
+custom core on `latency-gateway-1500ms-w20-noisy` used 64k tokens and stopped at the run's
+60k token budget, which is also its p95 time. Both systems ran under the same budget. With one
+repeat and ten scenarios, a gap of one scenario is ten points, so the accuracy tie says only
+that neither system is clearly ahead.
 
 Both share `budget_tracker.py` and `context.py`, so they are not counted on either side. The
 208 lines also leave out what the scheduler does and the flow does not (see below), so the real
@@ -51,11 +59,17 @@ With `GROQ_API_KEY` in `.env` and the stack up (`make up`, API started with
 make bench ARGS="--subset nightly --repeats 1 --systems multi-agent,langgraph --name langgraph-vs-custom"
 ```
 
+On Groq's free tier, set `INCIDENTPILOT_MAX_EVIDENCE=20` for both the API and the bench (IP-29).
+The free tier refuses any request over 8,000 tokens, and with the default of 60 evidence items
+an agent's request reached 13,800, so steps failed with HTTP 413. The free tier also allows
+about 6 to 8 of these scenarios a day. Add `--limit N` to stop early, and run the same command
+again later: the bench skips the scenarios its journal already has.
+
 The `langgraph` system runs in the bench process itself with the product's settings, tool
 servers and temperature 0; `multi-agent` goes through the API as before. Each scenario's fault
 is injected once and both systems diagnose the same alert while it is active, so they see the
 same telemetry. Copy the accuracy, evidence precision, median time and median cost rows from
-`results/langgraph-vs-custom.md` into the table above.
+`benchmark/results/langgraph-vs-custom.md` into the table above.
 
 ## What LangGraph gave for free
 

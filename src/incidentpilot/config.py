@@ -133,6 +133,12 @@ class Settings(BaseSettings):
     guard_max_chars: int = Field(
         default=1500, ge=100, description="Longest tool text a model is shown, in characters."
     )
+    max_evidence: int = Field(
+        default=60,
+        ge=1,
+        description="Most evidence items an investigator shows the model in one step. Lower it"
+        " to fit a small tokens-per-minute limit: Groq refuses any request larger than that.",
+    )
     prompt_guard_enabled: bool = Field(
         default=False,
         description="Also screen tool output with Llama Prompt Guard 2 on Groq"
