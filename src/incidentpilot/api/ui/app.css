@@ -53,3 +53,20 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); pad
 .timeline { padding-left: 1.5rem; font-size: .9rem; }
 .timeline li { margin: .15rem 0; }
 .timeline time { color: var(--muted); font-family: ui-monospace, monospace; margin-right: .5rem; }
+
+
+details { margin: .65rem 0; overflow-wrap: anywhere; }
+summary { cursor: pointer; color: var(--run); }
+.evidence { padding: .45rem .65rem; background: var(--bg); border-radius: .45rem; }
+.evidence summary { font: .85rem ui-monospace, monospace; }
+.evidence pre { padding: 0; }
+#findings > li { margin: 1rem 0; overflow-wrap: anywhere; }
+.root { font-size: 1.08rem; overflow-wrap: anywhere; }
+@media (max-width: 38rem) {
+  header, main { padding: .75rem; }
+  header form { flex-wrap: wrap; min-width: 0; }
+  header input { min-width: 0; width: 100%; }
+  #decide label { width: 100%; }
+  ol { padding-left: 1.3rem; }
+  dl { grid-template-columns: max-content minmax(0, 1fr); }
+}
