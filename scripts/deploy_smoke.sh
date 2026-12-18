@@ -2,7 +2,8 @@
 # Checks a running one-VM deploy (`make deploy-up`, docs/deploy.md) without calling the LLM:
 # the API answers, the worker stays up, git can read the mounted checkout, Alertmanager can
 # reach the API's webhook with the shared secret, Postgres indexes the runbooks, a span from the
-# app reaches Jaeger under its run's trace id, and no port is open beyond 127.0.0.1.
+# app reaches Jaeger under its run's trace id, a run event written by the worker can be read by
+# the API, the run page is served, and no port is open beyond 127.0.0.1.
 set -euo pipefail
 
 COMPOSE=(docker compose -f compose.yaml -f compose.deploy.yaml)
@@ -72,6 +73,45 @@ for _ in $(seq 1 15); do
 done
 [ -n "$found" ] || { echo "trace $trace not in Jaeger"; exit 1; }
 ok "trace $trace"
+
+check "a run event from the worker can be read by the API"
+run=$("${COMPOSE[@]}" exec -T worker python -c '
+import asyncio
+from datetime import UTC, datetime
+from uuid import uuid4
+from incidentpilot.bootstrap import event_log
+from incidentpilot.config import Settings
+from incidentpilot.domain.events import StepStarted
+from redis.asyncio import Redis
+async def main() -> None:
+    settings = Settings()
+    redis = Redis.from_url(settings.redis_url.get_secret_value())
+    run_id = uuid4()
+    now = datetime.now(UTC)
+    await event_log(redis, settings).publish(
+        StepStarted(run_id=run_id, at=now, step_id="deploy-smoke", attempt=1))
+    await redis.aclose()
+    print(run_id)
+asyncio.run(main())' | tail -n 1)
+seen=$("${COMPOSE[@]}" exec -T api python -c '
+import asyncio, sys
+from uuid import UUID
+from incidentpilot.bootstrap import event_log
+from incidentpilot.config import Settings
+from redis.asyncio import Redis
+async def main() -> None:
+    settings = Settings()
+    redis = Redis.from_url(settings.redis_url.get_secret_value())
+    found = await event_log(redis, settings).read(UUID(sys.argv[1]), wait_s=5)
+    await redis.aclose()
+    print(" ".join(logged.event.kind for logged in found))
+asyncio.run(main())' "$run" | tail -n 1)
+[ "$seen" = step_started ] || { echo "API read '$seen' for run $run"; exit 1; }
+ok "run $run"
+
+check "run page served with its content security policy"
+csp=$(curl -fsS -D - -o /dev/null "$API/ui" | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ss]ecurity-[Pp]olicy: //p')
+case "$csp" in *"default-src 'none'"*) ok ;; *) echo "got '$csp'"; exit 1 ;; esac
 
 check "no port published beyond 127.0.0.1"
 open=$("${COMPOSE[@]}" ps --format '{{.Name}} {{.Ports}}' | grep -E '0\.0\.0\.0:|\[::\]:' || true)

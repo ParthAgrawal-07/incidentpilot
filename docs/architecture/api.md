@@ -120,3 +120,12 @@ flowchart TD
 
 `GET /v1/runs/{id}` includes `fix`: the proposal, the sandbox result and the decision, once a
 fix step has succeeded.
+
+## Following a run live (IP-22)
+
+`GET /v1/runs/{id}/events` streams the run's events as server-sent events: every event so far,
+then new ones as workers write them, with a keep-alive comment every 15 seconds and an `end`
+event once the run has ended. A run waiting for a decision on its fix stays open until the
+decision. Send `Last-Event-ID` to resume. It answers 404 for an unknown run and 503 when the
+server keeps no events. `/ui?run=<id>` is the page that reads it. Diagrams:
+[live-events.md](live-events.md), design: [ADR-0024](../adr/0024-live-run-events-and-run-page.md).

@@ -1,4 +1,4 @@
-"""Contract tests every StateStore, RunQueue and LLMClient adapter must pass.
+"""Contract tests every StateStore, RunQueue, RunEventLog and LLMClient adapter must pass.
 
 Each contract is a mixin. A test module subclasses it as ``Test<Adapter>`` and provides the
 fixtures: unit tests run the contracts on the in-memory adapters, integration tests on
@@ -11,13 +11,15 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
 from incidentpilot.domain.budget import Budget, Usage
+from incidentpilot.domain.events import StepStarted
 from incidentpilot.domain.findings import Evidence, Finding, RootCauseCategory
 from incidentpilot.domain.llm import LLMError
+from incidentpilot.domain.ports.event_log import RunEventLog
 from incidentpilot.domain.ports.idempotency import IdempotencyStore
 from incidentpilot.domain.ports.llm_client import LLMClient
 from incidentpilot.domain.ports.run_queue import Claim, RunQueue
@@ -255,6 +257,66 @@ class IdempotencyStoreContract:
         await idem.forget("k", "mine")
         assert await idem.remember("k", "x", TTL) is None
         await idem.forget("missing", "x")
+
+
+def started(run_id: UUID, n: int) -> StepStarted:
+    return StepStarted(
+        run_id=run_id, at=datetime(2026, 12, 21, 9, n, tzinfo=UTC), step_id=f"s{n}", attempt=1
+    )
+
+
+class RunEventLogContract:
+    """Fixture needed: ``log`` (an empty RunEventLog keeping at most 5 events per run)."""
+
+    async def test_reads_a_run_in_order_and_only_that_run(self, log: RunEventLog) -> None:
+        run, other = uuid4(), uuid4()
+        for n in range(3):
+            await log.publish(started(run, n))
+        await log.publish(started(other, 9))
+        read = await log.read(run)
+        assert [e.event for e in read] == [started(run, n) for n in range(3)]
+        assert len({e.id for e in read}) == 3
+        assert await log.read(uuid4()) == []
+
+    async def test_reads_after_an_id(self, log: RunEventLog) -> None:
+        run = uuid4()
+        for n in range(3):
+            await log.publish(started(run, n))
+        first = await log.read(run)
+        rest = await log.read(run, first[0].id)
+        assert [e.event for e in rest] == [started(run, 1), started(run, 2)]
+        assert await log.read(run, first[-1].id) == []
+
+    async def test_an_unknown_id_reads_from_the_start(self, log: RunEventLog) -> None:
+        run = uuid4()
+        await log.publish(started(run, 0))
+        assert [e.event for e in await log.read(run, "not-an-id")] == [started(run, 0)]
+
+    async def test_waits_for_the_next_event(self, log: RunEventLog) -> None:
+        run = uuid4()
+        await log.publish(started(run, 0))
+        (first,) = await log.read(run)
+
+        async def later() -> None:
+            await asyncio.sleep(0.05)
+            await log.publish(started(run, 1))
+
+        task = asyncio.create_task(later())
+        read = await log.read(run, first.id, wait_s=5)
+        await task
+        assert [e.event for e in read] == [started(run, 1)]
+
+    async def test_a_wait_with_no_news_returns_nothing(self, log: RunEventLog) -> None:
+        run = uuid4()
+        assert await log.read(run, wait_s=0.05) == []
+
+    async def test_keeps_only_the_latest_events_of_a_long_run(self, log: RunEventLog) -> None:
+        run = uuid4()
+        for n in range(20):
+            await log.publish(started(run, n))
+        read = await log.read(run)
+        assert 5 <= len(read) < 20
+        assert read[-1].event == started(run, 19)
 
 
 class LLMClientContract:

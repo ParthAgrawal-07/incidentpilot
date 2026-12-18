@@ -94,6 +94,12 @@ class Settings(BaseSettings):
     idempotency_ttl_s: float = Field(
         default=24 * 3600, gt=0, description="How long an Idempotency-Key or alert is remembered."
     )
+    event_log_max_events: int = Field(
+        default=2000, ge=10, description="Events kept per run for GET /v1/runs/{id}/events."
+    )
+    event_log_ttl_s: float = Field(
+        default=7 * 24 * 3600, gt=0, description="How long a run's events are kept (Redis)."
+    )
     worker_concurrency: int = Field(default=4, ge=1, description="Steps run at once per run.")
     fix_enabled: bool = Field(
         default=False,

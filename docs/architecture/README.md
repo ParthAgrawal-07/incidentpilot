@@ -23,6 +23,7 @@ to later stories.
 | [Retrieval](retrieval.md) | class, sequence | hybrid search, reciprocal rank fusion, incident memory (IP-18) |
 | [HTTP API](api.md) | class, sequence, flow | routes, idempotent run creation, webhook auth (IP-14) |
 | [Tracing](tracing.md) | component, flow | one OpenTelemetry trace per run, span tree, Jaeger (IP-21) |
+| [Live run events](live-events.md) | class, sequence | shared event log, server-sent events, the run page (IP-22) |
 | [Diagnose an alert](sequence-diagnose-alert.md) | sequence | alert in to report out |
 | [Run a benchmark scenario](sequence-benchmark-run.md) | sequence, class | fault catalog, runner and its ports (IP-5) |
 | [Demo deployment](deployment-demo.md) | deployment | demo services (IP-3) and observability stack (IP-4) |

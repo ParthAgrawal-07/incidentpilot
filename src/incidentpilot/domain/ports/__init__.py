@@ -6,6 +6,7 @@ Adapters implement these protocols; only bootstrap.py chooses which adapter to u
 from incidentpilot.domain.ports.change_request import ChangeRequestPort
 from incidentpilot.domain.ports.clock import Clock
 from incidentpilot.domain.ports.codebase import CodebasePort
+from incidentpilot.domain.ports.event_log import LoggedEvent, RunEventLog
 from incidentpilot.domain.ports.event_sink import EventSink
 from incidentpilot.domain.ports.idempotency import IdempotencyStore
 from incidentpilot.domain.ports.incident_memory import IncidentMemory
@@ -26,6 +27,8 @@ __all__ = [
     "IncidentMemory",
     "IncidentRepository",
     "LLMClient",
+    "LoggedEvent",
+    "RunEventLog",
     "RunQueue",
     "SandboxPort",
     "StateStore",

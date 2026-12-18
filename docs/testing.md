@@ -39,7 +39,7 @@ flowchart TB
 | Benchmark | Root-cause accuracy, evidence precision, time, tokens and cost of the multi-agent system and the single-agent baseline on 54 scenarios, 3 repeats each (IP-19, ADR-0021) | `benchmark/bench.py`, scored by `benchmark/scoring.py` | `make up`, then `make bench` | by hand before a release; the scoring and runner are unit-tested every PR |
 | Integration | Our adapters work with real Postgres (with pgvector), Redis and real processes | `tests/integration`, `@pytest.mark.integration` | `make test-integration` | every PR |
 | System | The deployed stack works end to end across containers | `tests/system` | `make up && make test-system` | every PR (full-stack job) |
-| Deploy smoke | The one-VM deploy starts and is wired right: API, worker, git checkout, webhook secret, Alertmanager route, runbook index, a run span in Jaeger, ports on 127.0.0.1 only (ADR-0020, ADR-0023); no LLM calls | `scripts/deploy_smoke.sh`, plus `tests/unit/test_deploy_config.py` for the config | `make deploy-up && make deploy-smoke` | every PR (deploy job) |
+| Deploy smoke | The one-VM deploy starts and is wired right: API, worker, git checkout, webhook secret, Alertmanager route, runbook index, a run span in Jaeger, a run event from worker to API, the run page's CSP, ports on 127.0.0.1 only (ADR-0020, ADR-0023, ADR-0024); no LLM calls | `scripts/deploy_smoke.sh`, plus `tests/unit/test_deploy_config.py` for the config | `make deploy-up && make deploy-smoke` | every PR (deploy job) |
 | ARM64 build | The app and demo images build and start on ARM64, the CPU of AWS Graviton instances (docs/deploy.md) | `.github/workflows/ci.yml` (deploy-arm64 job, under QEMU) | `docker buildx build --platform linux/arm64 .` | every PR (deploy-arm64 job) |
 | GUI | Dashboards and web UIs render, with live data and no errors | `tests/gui` | `make up && make gui-install && make test-gui` | every PR (full-stack job) |
 | Load | Expected traffic meets the latency and error budget | `tests/perf/test_load.py` | `make up && make test-load` | weekly, by hand, perf-related PRs |
@@ -134,7 +134,10 @@ problem details for every error, and the webhook's secret, bearer, signature, de
 ignored alerts. `test_api_runtime.py` starts the app in local mode and follows one alert to a
 finished run with a grounded root cause. The `IdempotencyStore` contract runs against the
 in-memory store and, in `tests/integration`, real Redis. `make e2e` repeats the path on the
-running stack with the real model.
+running stack with the real model. `test_run_events.py` covers the live event stream (replay,
+`Last-Event-ID`, keep-alive, a run waiting for its decision, the `end` event), its route, the
+`fix_decided` event and the run page's headers; the `RunEventLog` contract runs against the
+in-memory log and, in `tests/integration`, real Redis streams.
 
 ## Integration tests
 Real dependencies in Docker via Testcontainers, plus real uvicorn processes talking HTTP

@@ -74,6 +74,8 @@ class FixView(BaseModel):
 class StepView(BaseModel):
     id: str
     action: str
+    service: str | None = Field(default=None, description="The service the step looks at.")
+    depends_on: list[str] = Field(default_factory=list, description="Steps it waits for.")
     status: StepStatus
     attempts: int
     error: str | None = None
@@ -110,6 +112,8 @@ class RunView(BaseModel):
                 StepView(
                     id=step_id,
                     action=run.graph.step(step_id).action,
+                    service=_service(run.graph.step(step_id).inputs.get("service")),
+                    depends_on=sorted(run.graph.step(step_id).depends_on),
                     status=state.status,
                     attempts=state.attempts,
                     error=state.error,
@@ -118,6 +122,10 @@ class RunView(BaseModel):
             ],
             fix=FixView.of(run),
         )
+
+
+def _service(value: object) -> str | None:
+    return value if isinstance(value, str) else None
 
 
 class StepSummary(BaseModel):

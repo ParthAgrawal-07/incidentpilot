@@ -13,6 +13,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from incidentpilot.domain.budget import Usage
+from incidentpilot.domain.fix import Decision
 from incidentpilot.domain.run import RunStatus
 
 
@@ -110,6 +111,15 @@ class ApprovalRequested(_Event):
     step_id: str
 
 
+class FixDecided(_Event):
+    """A person approved or rejected the run's fix, which ended the run (IP-16)."""
+
+    kind: Literal["fix_decided"] = "fix_decided"
+    step_id: str
+    decision: Decision
+    status: RunStatus
+
+
 class RunFinished(_Event):
     kind: Literal["run_finished"] = "run_finished"
     status: RunStatus
@@ -129,6 +139,7 @@ RunEvent = Annotated[
     | StepsAdded
     | ClaimRejected
     | ApprovalRequested
+    | FixDecided
     | RunFinished,
     Field(discriminator="kind"),
 ]

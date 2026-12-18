@@ -1,15 +1,17 @@
-"""In-memory StateStore, RunQueue and IdempotencyStore pass the Postgres and Redis contracts."""
+"""In-memory StateStore, RunQueue, IdempotencyStore and RunEventLog pass the shared contracts."""
 
 import pytest
 
 from incidentpilot.adapters.memory import (
     InMemoryIdempotencyStore,
+    InMemoryRunEventLog,
     InMemoryRunQueue,
     InMemoryStateStore,
 )
 from tests.support.contracts import (
     Advance,
     IdempotencyStoreContract,
+    RunEventLogContract,
     RunQueueContract,
     StateStoreContract,
 )
@@ -54,3 +56,9 @@ class TestInMemoryIdempotencyStore(IdempotencyStoreContract):
             clock.advance(seconds)
 
         return move
+
+
+class TestInMemoryRunEventLog(RunEventLogContract):
+    @pytest.fixture
+    def log(self) -> InMemoryRunEventLog:
+        return InMemoryRunEventLog(max_events=5)
