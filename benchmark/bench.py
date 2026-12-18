@@ -262,8 +262,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--systems",
         default=f"{MULTI_AGENT},{SINGLE_AGENT},alert-only",
-        help="comma-separated systems to score: multi-agent, single-agent, langgraph "
-        "or alert-only (default: multi-agent,single-agent,alert-only)",
+        help="comma-separated systems to score: multi-agent, single-agent, langgraph, "
+        "alert-only, or the component ladder llm-only, core, core-no-critic, "
+        "core-keyword-search, core-memory (default: multi-agent,single-agent,alert-only)",
     )
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument(
