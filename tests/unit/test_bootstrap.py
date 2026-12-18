@@ -251,6 +251,16 @@ def test_every_agent_shows_the_configured_number_of_evidence_items() -> None:
         assert handlers[kind].deps.max_evidence == 20, kind  # type: ignore[attr-defined]
 
 
+def test_every_agent_gets_the_configured_evidence_size_limit() -> None:
+    assert Settings(_env_file=None).max_evidence_chars == 24000
+    settings = Settings(_env_file=None, max_evidence_chars=16000)
+    handlers = investigator_handlers(
+        FakeTools(), FakeLLM(), InMemoryEventSink(), FixedClock(NOW), settings
+    )
+    for kind in ("logs_agent", "metrics_agent", "code_agent", "critic"):
+        assert handlers[kind].deps.max_evidence_chars == 16000, kind  # type: ignore[attr-defined]
+
+
 async def test_every_agent_screens_with_the_classifier_it_is_given() -> None:
     handlers = investigator_handlers(
         FakeTools(), FakeLLM(), InMemoryEventSink(), FixedClock(NOW), None, Scores(0.99)

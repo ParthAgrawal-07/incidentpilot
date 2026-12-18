@@ -266,6 +266,7 @@ def investigator_handlers(
         clock=clock,
         guard=tool_guard(resolved, classifier),
         max_evidence=resolved.max_evidence,
+        max_evidence_chars=resolved.max_evidence_chars,
     )
     fix: FixAgent | None = None
     if settings is not None and settings.fix_enabled:

@@ -25,6 +25,10 @@ from incidentpilot.domain.guardrails import (
 from incidentpilot.domain.ports.injection_classifier import InjectionClassifier
 from incidentpilot.domain.tools import ToolItem, ToolResult
 
+EXCERPT_TOOLS = frozenset({"show_diff", "search_runbooks", "search_logs", "query_metrics"})
+"""Tools whose items carry an excerpt in ``data["text"]``: diff hunks, runbook sections, log
+context and metric trends. The excerpt joins the summary, so the full chain screens it."""
+
 
 @dataclass(frozen=True)
 class GuardReport:
@@ -74,7 +78,7 @@ class ToolResultGuard:
         # Screen the combined excerpt as model input, never expose raw data fields.
         text = item.summary
         excerpt = item.data.get("text")
-        if tool in {"show_diff", "search_runbooks"} and isinstance(excerpt, str) and excerpt:
+        if tool in EXCERPT_TOOLS and isinstance(excerpt, str) and excerpt:
             text += "\n" + excerpt
         summary = tally.add(await screen(self._model, text))
         data = {key: await self._value(value, tally) for key, value in item.data.items()}

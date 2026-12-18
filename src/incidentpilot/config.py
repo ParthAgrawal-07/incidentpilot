@@ -143,6 +143,12 @@ class Settings(BaseSettings):
         description="Most evidence items an investigator shows the model in one step. Lower it"
         " to fit a small tokens-per-minute limit: Groq refuses any request larger than that.",
     )
+    max_evidence_chars: int = Field(
+        default=24000,
+        ge=1000,
+        description="Most characters of evidence, excerpts included, an investigator shows the"
+        " model in one step. About 4 characters make a token.",
+    )
     prompt_guard_enabled: bool = Field(
         default=False,
         description="Also screen tool output with Llama Prompt Guard 2 on Groq"

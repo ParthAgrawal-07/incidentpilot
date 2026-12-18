@@ -22,6 +22,10 @@ def log_queries(service: str) -> tuple[tuple[str, int], ...]:
     )
 
 
+CONTEXT_LINES = 3
+"""Lines logged just before each of the newest matches, shown with it (IP-33)."""
+
+
 class LogsAgent(InvestigatorAgent):
     kind: ClassVar[StepKind] = StepKind.LOGS
     tools: ClassVar[frozenset[str]] = frozenset({"search_logs"})
@@ -35,6 +39,7 @@ class LogsAgent(InvestigatorAgent):
                     "start": task.start.isoformat(),
                     "end": task.end.isoformat(),
                     "limit": limit,
+                    "context": CONTEXT_LINES,
                 }
                 for logql, limit in log_queries(task.service)
             ],

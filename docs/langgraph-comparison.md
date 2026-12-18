@@ -73,9 +73,13 @@ second so neither system learns from earlier scenarios; export both for the benc
 make bench ARGS="--subset nightly --repeats 1 --systems multi-agent,langgraph --name langgraph-vs-custom"
 ```
 
-On Groq's free tier, set `INCIDENTPILOT_MAX_EVIDENCE=20` for both the API and the bench (IP-29).
+On Groq's free tier, set `INCIDENTPILOT_MAX_EVIDENCE=20` and `INCIDENTPILOT_MAX_EVIDENCE_CHARS=16000`
+for both the API and the bench (IP-29, IP-33).
 The free tier refuses any request over 8,000 tokens, and with the default of 60 evidence items
-an agent's request reached 13,800, so steps failed with HTTP 413. The free tier also allows
+an agent's request reached 13,800, so steps failed with HTTP 413. Twenty items kept requests
+under the limit before log context and metric trends made items longer; 16,000 characters of
+evidence (about 4,000 tokens, plus 2,048 for the reply) is an estimate, not yet measured
+live, so check the first scenario for 413s. The free tier also allows
 about 6 to 8 of these scenarios a day. Add `--limit N` to stop early, and run the same command
 again later: the bench skips the scenarios its journal already has.
 

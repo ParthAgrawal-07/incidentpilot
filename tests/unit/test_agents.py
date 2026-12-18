@@ -277,6 +277,22 @@ async def test_evidence_shown_to_the_model_is_capped() -> None:
     assert out.output["evidence"] == 10
 
 
+async def test_long_excerpts_use_up_the_evidence_size_limit_first() -> None:
+    long = "x" * 600
+    many = result("search_logs", *(item(f"log:{i}", long) for i in range(10)))
+    llm = FakeLLM({LLMTask.SUMMARIZE: [report()]})
+    agent = LogsAgent(deps(FakeTools({"search_logs": many}), llm, max_evidence_chars=2000))
+
+    out = await agent(ctx())
+
+    user = llm.requests[0].messages[1].content
+    shown = out.output["shown_evidence"]
+    assert isinstance(shown, int)
+    assert 1 <= shown < 10
+    assert f'"log:{shown - 1}"' in user
+    assert f'"log:{shown}"' not in user
+
+
 async def test_the_model_call_is_charged_to_the_run_budget() -> None:
     price = ModelPrice(input_per_mtok=Decimal(1), output_per_mtok=Decimal(2))
     llm = FakeLLM({LLMTask.SUMMARIZE: [report()]}, price=price)
@@ -449,6 +465,7 @@ async def test_metrics_agent_asks_the_golden_signals_for_the_window() -> None:
     assert first["start"] == (STARTS - timedelta(minutes=15)).isoformat()
     assert first["end"] == (STARTS + timedelta(minutes=10)).isoformat()
     assert [args["promql"] for _, args in tools.calls] == list(metric_queries("payments"))
+    assert {args["around"] for _, args in tools.calls} == {STARTS.isoformat()}  # the trend
 
 
 def test_label_values_are_escaped_in_queries() -> None:
@@ -465,6 +482,7 @@ async def test_logs_agent_asks_for_error_levels_then_error_words() -> None:
         ('{service="payments", level=~"error|warning|critical"}', 50),
         ('{service="payments"} |~ "(?i)(error|exception|timeout|refused)"', 30),
     ]
+    assert {args["context"] for _, args in tools.calls} == {3}  # lines logged just before
 
 
 def commits(*shas_and_times: tuple[str, datetime]) -> ToolResult:

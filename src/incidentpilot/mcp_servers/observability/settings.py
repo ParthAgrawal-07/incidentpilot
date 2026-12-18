@@ -18,6 +18,15 @@ class ObservabilityLimits(BaseModel):
     max_alerts: int = Field(default=50, ge=1, description="Alerts per list_alerts call.")
     max_range_hours: float = Field(default=24.0, gt=0, description="Longest query time range.")
     min_step_s: float = Field(default=1.0, gt=0, description="Smallest PromQL step.")
+    max_context_lines: int = Field(
+        default=5, ge=1, description="Most lines of context before a matched log line."
+    )
+    max_context_items: int = Field(
+        default=5, ge=1, description="Matched lines (newest first) that get context per call."
+    )
+    context_window_s: float = Field(
+        default=60.0, gt=0, description="How far back context lines are looked for."
+    )
 
 
 class ObservabilitySettings(BaseSettings):

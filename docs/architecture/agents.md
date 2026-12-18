@@ -99,8 +99,8 @@ sequenceDiagram
 
 | Agent | Tools | Queries |
 | --- | --- | --- |
-| metrics | `query_metrics` | 5xx ratio, p95 latency, resident memory, `up` |
-| logs | `search_logs` | lines at error, warning or critical level (50); lines with error, exception, timeout or refused (30) |
+| metrics | `query_metrics` | 5xx ratio, p95 latency, resident memory, `up`, each with its trend around the alert's start |
+| logs | `search_logs` | lines at error, warning or critical level (50); lines with error, exception, timeout or refused (30); the newest matches with the 3 lines logged just before them |
 | code | `recent_commits`, `show_diff`, `search_runbooks` | commits in the 7 days before the alert; diffs of the 3 newest before it; runbooks for the alert, service and question |
 
 The window is 15 minutes before the alert to 10 minutes after it, or to now if that is sooner.

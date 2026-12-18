@@ -39,6 +39,7 @@ class MetricsAgent(InvestigatorAgent):
                     "start": task.start.isoformat(),
                     "end": task.end.isoformat(),
                     "step_s": 15,
+                    "around": task.alert.starts_at.isoformat(),
                 }
                 for promql in metric_queries(task.service)
             ],

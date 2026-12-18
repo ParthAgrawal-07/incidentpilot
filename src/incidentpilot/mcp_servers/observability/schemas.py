@@ -26,6 +26,10 @@ class MetricSeries(CitedItem):
     min: float | None
     max: float | None
     mean: float | None
+    text: str | None = Field(
+        default=None,
+        description="With around: the value before that time, at it and the peak after it.",
+    )
 
 
 class MetricsResult(CitedResult):
@@ -39,6 +43,10 @@ class LogLine(CitedItem):
     labels: dict[str, str]
     line: str
     level: str | None = None
+    text: str | None = Field(
+        default=None,
+        description="With context: this line and the ones its service logged just before it.",
+    )
 
 
 class LogsResult(CitedResult):

@@ -117,8 +117,8 @@ sequenceDiagram
 
 | Tool | Item | Citation id from | Cap (default) |
 | --- | --- | --- | --- |
-| `query_metrics(promql, start, end, step_s=15)` | one series: labels, points, last, min, max, mean | query, labels, range, step | 20 series, 60 points each, step at least 1 s |
-| `search_logs(logql, start, end, limit=50)` | one line: labels, text, level | stream labels, nanosecond time, text | 100 lines, 500 characters each |
+| `query_metrics(promql, start, end, step_s=15, around=None)` | one series: labels, points, last, min, max, mean; with `around`, a `text` trend: value before it, at it and the peak after it | query, labels, range, step | 20 series, 60 points each, step at least 1 s |
+| `search_logs(logql, start, end, limit=50, context=0)` | one line: labels, text, level; with `context`, a `text` excerpt: the lines its service logged just before it | stream labels, nanosecond time, text | 100 lines, 500 characters each; context for the newest 5 matches, at most 5 lines from the 60 s before each |
 | `list_alerts()` | one firing alert: name, service, severity, labels, annotations | fingerprint, start time | 50 alerts |
 
 | `recent_commits(service, since)` | one commit: sha, author, subject, changed files | `commit:<full sha>` | 20 commits, `since` at most 90 days back |
