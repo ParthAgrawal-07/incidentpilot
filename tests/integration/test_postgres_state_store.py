@@ -3,22 +3,27 @@
 import asyncio
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, insert, select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from incidentpilot.adapters.memory import InMemoryRunQueue
 from incidentpilot.adapters.postgres import PostgresStateStore, async_url, create_engine, migrate
 from incidentpilot.adapters.postgres.engine import downgrade
-from incidentpilot.adapters.postgres.tables import runs
+from incidentpilot.adapters.postgres.tables import runs, step_results
+from incidentpilot.domain.findings import Evidence
 from incidentpilot.domain.ports.state_store import StaleClaimError
-from incidentpilot.domain.run import RunStatus, StepResult, StepState, StepStatus
+from incidentpilot.domain.run import Run, RunStatus, StepResult, StepState, StepStatus
 from tests.integration.conftest import Services, table_names
 from tests.support.contracts import StateStoreContract
 from tests.support.orchestration import new_run, step
+
+NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
 
 
 class TestPostgresStateStore(StateStoreContract):
@@ -159,7 +164,7 @@ async def test_outbox_checkpoint_and_expired_writer(engine: AsyncEngine) -> None
         async with engine.connect() as conn:
             doc = await conn.scalar(select(runs.c.document).where(runs.c.id == run.id))
             assert doc
-            assert "output" not in doc["steps"]["a"]
+            assert "steps" not in doc  # the header only; each step has its own row (IP-36)
         assert await store.load_run(run.id) == run
         await queue.release(first)
         second = await queue.claim(30, 0)
@@ -171,3 +176,103 @@ async def test_outbox_checkpoint_and_expired_writer(engine: AsyncEngine) -> None
         with pytest.raises(StaleClaimError):
             await store.put_step_result(run.idempotency_key("a"), result)
     assert await store.load_run(run.id) == run.move_to(RunStatus.SUCCEEDED)
+
+
+# ---- incremental checkpoints in rows (IP-36) -------------------------------------------------
+
+
+class Writes:
+    """Counts the INSERT, UPDATE and DELETE statements an engine sends, by table."""
+
+    def __init__(self, engine: AsyncEngine) -> None:
+        self.tables: list[str] = []
+        event.listen(engine.sync_engine, "before_cursor_execute", self._seen)
+
+    def _seen(self, _c: Any, _cur: Any, statement: str, _p: Any, _ctx: Any, _m: bool) -> None:
+        words = statement.split()
+        if words and words[0].upper() in {"INSERT", "UPDATE", "DELETE"}:
+            table = words[2] if words[0].upper() in {"INSERT", "DELETE"} else words[1]
+            self.tables.append(table)
+
+    def reset(self) -> None:
+        self.tables.clear()
+
+
+def evidence_for(step_id: str, n: int) -> tuple[Evidence, ...]:
+    return tuple(
+        Evidence(id=f"log:{step_id}:{i}", source="loki", query="q", summary="s", observed_at=NOW)
+        for i in range(n)
+    )
+
+
+async def test_a_checkpoint_writes_only_what_changed(engine: AsyncEngine) -> None:
+    store = PostgresStateStore(engine)
+    run = new_run(step("a"), step("b", "a"), step("c", "b")).move_to(RunStatus.RUNNING)
+    done = StepState(status=StepStatus.SUCCEEDED, attempts=1, evidence=evidence_for("a", 3))
+    run = run.with_step("a", done)
+    await store.save_run(run)
+    writes = Writes(engine)
+
+    await store.save_run(run)
+    assert writes.tables == []
+
+    writes.reset()
+    run = run.with_step("b", StepState(status=StepStatus.RUNNING, attempts=1))
+    await store.save_run(run)
+    assert writes.tables == ["run_steps", "run_findings", "run_evidence"]  # step b only
+    assert await store.load_run(run.id) == run
+
+    writes.reset()
+    await store.save_run(run.move_to(RunStatus.SUCCEEDED))
+    assert writes.tables == ["runs"]  # the header only
+
+
+async def test_a_run_loaded_by_another_store_is_not_rewritten(engine: AsyncEngine) -> None:
+    run = new_run(step("a"), step("b")).with_step(
+        "a", StepState(status=StepStatus.SUCCEEDED, evidence=evidence_for("a", 5))
+    )
+    await PostgresStateStore(engine).save_run(run)
+    resumed = PostgresStateStore(engine)
+    loaded = await resumed.load_run(run.id)
+    assert loaded == run
+    writes = Writes(engine)
+    await resumed.save_run(loaded.with_step("b", StepState(status=StepStatus.RUNNING)))
+    assert "run_evidence" in writes.tables  # step b's (empty) items are replaced...
+    assert writes.tables.count("run_steps") == 1  # ...but step a, with its evidence, is not
+
+
+async def test_the_migration_moves_old_runs_into_rows_and_back(engine: AsyncEngine) -> None:
+    await downgrade(engine, "0003")
+    plain = new_run(step("a"), step("b", "a")).with_step(
+        "a",
+        StepState(status=StepStatus.SUCCEEDED, output={"x": 1}, evidence=evidence_for("a", 2)),
+    )
+    referenced = new_run(step("a")).move_to(RunStatus.RUNNING)
+    result = StepResult(output={"payload": "y"}, evidence=evidence_for("a", 1))
+    referenced = referenced.with_step(
+        "a", StepState(status=StepStatus.SUCCEEDED, output=result.output, evidence=result.evidence)
+    )
+    old_doc = referenced.model_dump(mode="json")  # the IP-30 checkpoint layout
+    for field in ("output", "findings", "evidence"):
+        del old_doc["steps"]["a"][field]
+    old_doc["result_refs"] = ["a"]
+    async with engine.begin() as connection:
+        for run, document in ((plain, plain.model_dump(mode="json")), (referenced, old_doc)):
+            await connection.execute(
+                insert(runs).values(id=run.id, status=run.status.value, document=document)
+            )
+        await connection.execute(
+            insert(step_results).values(
+                key=referenced.idempotency_key("a"), result=result.model_dump(mode="json")
+            )
+        )
+
+    await migrate(engine)
+    store = PostgresStateStore(engine)
+    assert await store.load_run(plain.id) == plain
+    assert await store.load_run(referenced.id) == referenced
+
+    await downgrade(engine, "0003")
+    async with engine.connect() as connection:
+        restored = await connection.scalar(select(runs.c.document).where(runs.c.id == plain.id))
+    assert Run.model_validate(restored) == plain

@@ -7,7 +7,10 @@ from sqlalchemy import (
     Column,
     Computed,
     DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
     Index,
+    Integer,
     MetaData,
     String,
     Table,
@@ -40,7 +43,8 @@ ischema_names["vector"] = Vector
 
 metadata = MetaData()
 
-# One row per run: the whole Run model as JSON, plus columns to find runs without parsing it.
+# One row per run: the run's header as JSON (everything but its graph and step states, which
+# live in run_steps, IP-36), plus columns to find runs without parsing it.
 runs = Table(
     "runs",
     metadata,
@@ -57,6 +61,39 @@ runs = Table(
 )
 
 Index("ix_runs_dispatch", runs.c.created_at, postgresql_where=runs.c.dispatch_pending)
+
+# One row per step of a run: its place in the graph, its definition and its state (without
+# findings and evidence). A checkpoint rewrites only the steps that changed (ADR-0030).
+run_steps = Table(
+    "run_steps",
+    metadata,
+    Column("run_id", Uuid, ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True),
+    Column("step_id", String(200), primary_key=True),
+    Column("position", Integer, nullable=False),
+    Column("definition", JSONB, nullable=False),
+    Column("state", JSONB, nullable=False),
+)
+
+
+def _step_items(name: str) -> Table:
+    """A step's findings or evidence, one row each, in order."""
+    return Table(
+        name,
+        metadata,
+        Column("run_id", Uuid, primary_key=True),
+        Column("step_id", String(200), primary_key=True),
+        Column("position", Integer, primary_key=True),
+        Column("item", JSONB, nullable=False),
+        ForeignKeyConstraint(
+            ["run_id", "step_id"],
+            ["run_steps.run_id", "run_steps.step_id"],
+            ondelete="CASCADE",
+        ),
+    )
+
+
+run_findings = _step_items("run_findings")
+run_evidence = _step_items("run_evidence")
 
 # Finished step results by idempotency key ("{run id}:{step id}"). Written once, never updated.
 step_results = Table(
