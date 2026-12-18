@@ -16,7 +16,7 @@ from collections.abc import Awaitable, Callable
 from incidentpilot.domain.memory import past_incident
 from incidentpilot.domain.ports.incident_memory import IncidentMemory
 from incidentpilot.domain.ports.run_queue import Claim, RunQueue
-from incidentpilot.domain.ports.state_store import StateStore
+from incidentpilot.domain.ports.state_store import DurableStateStore, StaleClaimError, StateStore
 from incidentpilot.domain.run import Run, RunStatus
 from incidentpilot.orchestrator.context import UnknownActionError
 from incidentpilot.orchestrator.scheduler import DagScheduler
@@ -70,14 +70,28 @@ class Worker:
 
     async def submit(self, run: Run) -> None:
         """Checkpoint a new run, then queue it. Saving first means a queued id always loads."""
-        await self.store.save_run(run)
-        await self.queue.enqueue(run.id)
+        if isinstance(self.store, DurableStateStore):
+            await self.store.save_for_dispatch(run)
+            await self.store.dispatch(self.queue, run.id)
+        else:
+            await self.store.save_run(run)
+            await self.queue.enqueue(run.id)
 
     async def run_once(self) -> Run | None:
         """Claim one run and execute it. Returns the run as it ended, or None if none ran."""
         claim = await self.queue.claim(self.lease_ttl_s, self.wait_s)
         if claim is None:
             return None
+        if isinstance(self.store, DurableStateStore):
+            try:
+                async with self.store.claim_scope(claim, self.queue, self.lease_ttl_s):
+                    return await self._claimed(claim)
+            except StaleClaimError:
+                logger.warning("stale checkpoint owner for %s", claim.run_id)
+                return None
+        return await self._claimed(claim)
+
+    async def _claimed(self, claim: Claim) -> Run | None:
         run = await self.store.load_run(claim.run_id)
         if run is None:
             logger.warning("run %s was queued but never saved; dropping it", claim.run_id)
@@ -85,7 +99,7 @@ class Worker:
             return None
         try:
             finished = await self._execute(run, claim)
-        except LeaseLostError:
+        except (LeaseLostError, StaleClaimError):
             logger.warning("lost the lease on run %s; another worker will resume it", run.id)
             return None
         except asyncio.CancelledError:
@@ -137,6 +151,8 @@ class Worker:
         while not stop.is_set():
             try:
                 if self.monotonic() >= next_recovery:
+                    if isinstance(self.store, DurableStateStore):
+                        await self.store.dispatch(self.queue)
                     recovered = await self.queue.recover()
                     if recovered:
                         logger.info("put %d abandoned run(s) back on the queue", len(recovered))

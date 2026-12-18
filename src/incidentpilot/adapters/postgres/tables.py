@@ -3,6 +3,7 @@
 from typing import Any
 
 from sqlalchemy import (
+    Boolean,
     Column,
     Computed,
     DateTime,
@@ -47,11 +48,15 @@ runs = Table(
     Column("incident_id", Uuid, nullable=True),
     Column("status", String(32), nullable=False),
     Column("document", JSONB, nullable=False),
+    Column("owner", String(64)),
+    Column("dispatch_pending", Boolean, nullable=False, server_default="false"),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Index("ix_runs_status", "status"),
     Index("ix_runs_incident_id", "incident_id"),
 )
+
+Index("ix_runs_dispatch", runs.c.created_at, postgresql_where=runs.c.dispatch_pending)
 
 # Finished step results by idempotency key ("{run id}:{step id}"). Written once, never updated.
 step_results = Table(
