@@ -23,7 +23,7 @@ classDiagram
         +RunEvent event
     }
     class RedisRunEventLog {
-        XADD MAXLEN ~, PEXPIRE
+        XADD MAXLEN, PEXPIRE
         XREAD BLOCK
     }
     class InMemoryRunEventLog

@@ -1,6 +1,6 @@
 """RunEventLog on Redis streams: workers append, any API process reads (IP-22, ADR-0024).
 
-One stream per run, ``incidentpilot:events:<run id>``, capped at about ``max_events`` entries
+One stream per run, ``incidentpilot:events:<run id>``, capped at ``max_events`` entries
 and expiring ``ttl_s`` after its last event. Entry ids are Redis stream ids.
 """
 
@@ -39,7 +39,9 @@ class RedisRunEventLog:
                 key,
                 {"event": event.model_dump_json()},
                 maxlen=self._max_events,
-                approximate=True,
+                # Exact: an approximate trim only drops whole stream nodes (100 entries by
+                # default), so a short run would never be trimmed at all.
+                approximate=False,
             )
             pipe.pexpire(key, self._ttl_ms)
             await pipe.execute()

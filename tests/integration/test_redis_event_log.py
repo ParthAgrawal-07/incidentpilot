@@ -12,7 +12,6 @@ from tests.support.contracts import RunEventLogContract, started
 class TestRedisRunEventLog(RunEventLogContract):
     @pytest.fixture
     def log(self, redis: Redis) -> RedisRunEventLog:
-        # XADD's approximate trim keeps whole nodes, so a cap of 5 keeps more than 5.
         return RedisRunEventLog(redis, max_events=5)
 
 
