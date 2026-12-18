@@ -130,21 +130,30 @@ class ToolCalls:
 
     async def batch(self, tool: str, requests: list[dict[str, JsonValue]]) -> None:
         """At most four concurrent calls, merging results in request order."""
+        self._check_allowed(tool)
         for start in range(0, len(requests), 4):
             batch = requests[start : start + 4]
             slots = [ToolCalls(self._agent, self._ctx, self._allowed) for _ in batch]
-            async with asyncio.TaskGroup() as group:
-                for slot, args in zip(slots, batch, strict=True):
-                    group.create_task(slot.call(tool, args))
+            try:
+                async with asyncio.TaskGroup() as group:
+                    for slot, args in zip(slots, batch, strict=True):
+                        group.create_task(slot.call(tool, args))
+            except ExceptionGroup as failed:
+                # The scheduler decides on retries by the error's type, so raise the error
+                # itself, as a sequential call would, not the group that wraps it.
+                raise failed.exceptions[0] from None
             for slot in slots:
                 self.results.extend(slot.results)
                 self.errors.extend(slot.errors)
 
-    async def call(self, tool: str, arguments: Mapping[str, JsonValue]) -> ToolResult | None:
-        """Call one tool. Returns None (and records the error) if the call failed."""
+    def _check_allowed(self, tool: str) -> None:
         if tool not in self._allowed:
             msg = f"{type(self._agent).__name__} may not call {tool!r}"
             raise ToolNotAllowedError(msg)
+
+    async def call(self, tool: str, arguments: Mapping[str, JsonValue]) -> ToolResult | None:
+        """Call one tool. Returns None (and records the error) if the call failed."""
+        self._check_allowed(tool)
         try:
             result = await self._agent.deps.tools.call(tool, arguments)
         except ToolCallError as exc:

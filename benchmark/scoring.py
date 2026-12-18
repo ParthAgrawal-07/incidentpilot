@@ -62,6 +62,9 @@ class Score(BaseModel):
     service_top3: bool
     top1: bool
     top3: bool
+    abstained: bool
+    """Finished but named no root cause (an "insufficient evidence" report). Counted apart
+    from failures; on these scenarios every one has a known cause, so it is also wrong."""
     evidence_precision: float | None
 
 
@@ -100,6 +103,7 @@ def score(diagnosis: Diagnosis, truth: RootCause) -> Score:
         service_top3=any(truth.accepts(service) for service in services[:3]),
         top1=bool(ranked) and matches(ranked[0], truth),
         top3=any(matches(c, truth) for c in ranked[:3]),
+        abstained=diagnosis.status == "ok" and not ranked,
         evidence_precision=precision,
     )
 
@@ -133,6 +137,7 @@ class RepeatMetrics(BaseModel):
     service_top3_accuracy: float
     top1_accuracy: float
     top3_accuracy: float
+    abstention_rate: float
     evidence_precision: float | None
     median_s: float | None
     p95_s: float | None
@@ -151,6 +156,7 @@ class SystemSummary(BaseModel):
     service_top3_accuracy: Spread
     top1_accuracy: Spread
     top3_accuracy: Spread
+    abstention_rate: Spread
     evidence_precision: Spread
     median_s: Spread
     p95_s: Spread
@@ -193,6 +199,7 @@ def repeat_metrics(repeat: int, scores: Sequence[Score]) -> RepeatMetrics:
         service_top3_accuracy=sum(s.service_top3 for s in scores) / total if total else 0.0,
         top1_accuracy=sum(s.top1 for s in scores) / total if total else 0.0,
         top3_accuracy=sum(s.top3 for s in scores) / total if total else 0.0,
+        abstention_rate=sum(s.abstained for s in scores) / total if total else 0.0,
         evidence_precision=_mean(s.evidence_precision for s in done),
         median_s=statistics.median(times) if times else None,
         p95_s=percentile(times, 95),
@@ -217,6 +224,7 @@ def summarise(scores: Iterable[Score]) -> list[SystemSummary]:
                 service_top3_accuracy=spread(r.service_top3_accuracy for r in rows),
                 top1_accuracy=spread(r.top1_accuracy for r in rows),
                 top3_accuracy=spread(r.top3_accuracy for r in rows),
+                abstention_rate=spread(r.abstention_rate for r in rows),
                 evidence_precision=spread(r.evidence_precision for r in rows),
                 median_s=spread(r.median_s for r in rows),
                 p95_s=spread(r.p95_s for r in rows),
@@ -232,6 +240,7 @@ ROWS: tuple[tuple[str, str, str, float], ...] = (
     ("Top-3 service accuracy (%)", "service_top3_accuracy", "{:.1f}", 100.0),
     ("Top-1 root-cause accuracy (%)", "top1_accuracy", "{:.1f}", 100.0),
     ("Top-3 root-cause accuracy (%)", "top3_accuracy", "{:.1f}", 100.0),
+    ("No root cause named (%)", "abstention_rate", "{:.1f}", 100.0),
     ("Citation validity (%)", "evidence_precision", "{:.1f}", 100.0),
     ("Median time to diagnosis (s)", "median_s", "{:.1f}", 1.0),
     ("p95 time to diagnosis (s)", "p95_s", "{:.1f}", 1.0),

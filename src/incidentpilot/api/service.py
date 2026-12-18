@@ -15,10 +15,12 @@ from incidentpilot.domain.budget import Budget
 from incidentpilot.domain.catalog import ServiceCatalog
 from incidentpilot.domain.events import FixDecided
 from incidentpilot.domain.fix import Decision
+from incidentpilot.domain.memory import past_incident
 from incidentpilot.domain.models import Alert, Severity
 from incidentpilot.domain.ports.clock import Clock
 from incidentpilot.domain.ports.event_log import RunEventLog
 from incidentpilot.domain.ports.idempotency import IdempotencyStore
+from incidentpilot.domain.ports.incident_memory import IncidentMemory
 from incidentpilot.domain.ports.run_queue import RunQueue
 from incidentpilot.domain.ports.state_store import DurableStateStore, StateStore
 from incidentpilot.domain.run import Run
@@ -64,6 +66,7 @@ class RunService:
         key_ttl_s: float = 24 * 3600,
         fixes: FixReview | None = None,
         events: RunEventLog | None = None,
+        memory: IncidentMemory | None = None,
     ) -> None:
         self.planner = planner
         self.catalog = catalog
@@ -76,6 +79,8 @@ class RunService:
         self.fixes = fixes
         self.events = events
         """Where workers' run events are kept, for ``GET /v1/runs/{id}/events`` (IP-22)."""
+        self.memory = memory
+        """Where a decided run is remembered; an approved fix marks it human-confirmed."""
 
     async def start(self, alert: Alert, key: str, budget: Budget | None = None) -> Started:
         """Plan, save and queue a run for the alert, unless ``key`` already started one.
@@ -155,7 +160,19 @@ class RunService:
             )
             span.set_attribute("incidentpilot.run.status", decided.status.value)
         await self._publish_decision(decided, decision)
+        await self._remember(decided)
         return decided
+
+    async def _remember(self, run: Run) -> None:
+        """Runs that waited for a decision end here, not in a worker, so remember them here.
+        A failure is logged, never raised: the decision is already saved."""
+        incident = past_incident(run) if self.memory is not None else None
+        if incident is None or self.memory is None:
+            return
+        try:
+            await self.memory.remember(incident)
+        except Exception:
+            logger.warning("could not remember run %s in incident memory", run.id, exc_info=True)
 
     async def _publish_decision(self, run: Run, decision: Decision) -> None:
         if self.events is None or run.approval is None:

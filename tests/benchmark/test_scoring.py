@@ -110,6 +110,30 @@ def test_summary_counts_failures_as_wrong_and_times_only_finished_runs() -> None
     assert single.top3_accuracy.mean == 1.0
 
 
+def test_a_finished_diagnosis_naming_no_cause_abstains() -> None:
+    abstained = score(diag(), TRUTH)
+    assert abstained.abstained
+    assert not abstained.top1
+    assert not abstained.top3
+
+
+def test_a_failed_diagnosis_or_one_naming_a_cause_does_not_abstain() -> None:
+    assert not score(diag(status="failed"), TRUTH).abstained
+    assert not score(diag(cand("gateway")), TRUTH).abstained
+
+
+def test_the_abstention_rate_is_over_every_scenario() -> None:
+    scores = [
+        score(diag(scenario_id="a"), TRUTH),
+        score(diag(cand("orders"), scenario_id="b"), TRUTH),
+        score(diag(scenario_id="c", status="failed"), TRUTH),
+        score(diag(cand("orders"), scenario_id="d"), TRUTH),
+    ]
+    (summary,) = summarise(scores)
+    assert summary.abstention_rate.mean == pytest.approx(1 / 4)
+    assert "| No root cause named (%) | 25.0 |" in markdown_table([summary])
+
+
 def test_markdown_table_has_a_row_per_metric_and_a_column_per_system() -> None:
     scores = [
         score(diag(cand("orders"), seconds=12), TRUTH),

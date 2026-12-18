@@ -45,6 +45,7 @@ classDiagram
     class HybridRunbookSearch
     class Planner
     class Worker
+    class RunService
 
     Embedder <|.. HashingEmbedder
     DocumentIndex <|.. InMemoryIndex
@@ -58,6 +59,7 @@ classDiagram
     HybridRunbookSearch o-- HybridRetriever
     Planner --> IncidentMemory : similar
     Worker --> IncidentMemory : remember
+    RunService --> IncidentMemory : remember decided runs
 ```
 
 ## One search

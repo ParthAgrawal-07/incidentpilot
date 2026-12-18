@@ -28,6 +28,7 @@ from incidentpilot.api.approvals import (
 )
 from incidentpilot.api.problems import PROBLEM_JSON
 from incidentpilot.domain.catalog import ServiceCatalog, ServiceInfo
+from incidentpilot.domain.findings import RootCauseCategory
 from incidentpilot.domain.fix import (
     FIX_ACTION,
     ChangeRequestKind,
@@ -36,6 +37,9 @@ from incidentpilot.domain.fix import (
     SandboxResult,
 )
 from incidentpilot.domain.graph import Step, TaskGraph
+from incidentpilot.domain.models import Alert, Severity
+from incidentpilot.domain.ports.incident_memory import IncidentMemory
+from incidentpilot.domain.review import RootCauseReport
 from incidentpilot.domain.run import Run, RunStatus, StepState, StepStatus
 from tests.support.fixes import (
     BROKEN,
@@ -46,6 +50,7 @@ from tests.support.fixes import (
     FakeCodebase,
     workspace,
 )
+from tests.unit.test_incident_memory import SpyMemory
 
 NOW = datetime(2026, 12, 16, 19, 0, tzinfo=UTC)
 TOKEN = SecretStr("approval-test-token-0123456789")
@@ -60,14 +65,33 @@ class Clock:
         return NOW
 
 
-def waiting_run(*, failed_step: bool = False) -> Run:
+ALERT = Alert(
+    name="HighLatency",
+    service="payments",
+    severity=Severity.WARNING,
+    summary="payments is slow",
+    starts_at=NOW,
+)
+REPORT = RootCauseReport(
+    root_cause="a sleep in the payments handler",
+    service="payments",
+    category=RootCauseCategory.CODE_CHANGE,
+    confidence=0.9,
+)
+
+
+def waiting_run(*, failed_step: bool = False, diagnosed: bool = False) -> Run:
+    """A run whose tested fix waits for a decision; ``diagnosed`` adds an alert and a report,
+    so the decided run can become a past incident."""
+    alert: dict[str, Any] = {"alert": ALERT.model_dump(mode="json")} if diagnosed else {}
     graph = TaskGraph.of(
-        Step(id="logs", action="logs"),
+        Step(id="logs", action="logs", inputs=alert),
         Step(id="metrics", action="metrics"),
         Step(id="critic-fix", action=FIX_ACTION, depends_on=frozenset({"logs"})),
     )
     run = Run.create(graph, created_at=NOW).move_to(RunStatus.RUNNING)
-    run = run.with_step("logs", StepState(status=StepStatus.SUCCEEDED, attempts=1))
+    report: dict[str, Any] = {"report": REPORT.to_json()} if diagnosed else {}
+    run = run.with_step("logs", StepState(status=StepStatus.SUCCEEDED, attempts=1, output=report))
     metrics = StepStatus.FAILED if failed_step else StepStatus.SUCCEEDED
     run = run.with_step("metrics", StepState(status=metrics, attempts=1))
     fix = StepState(
@@ -88,7 +112,7 @@ def waiting_run(*, failed_step: bool = False) -> Run:
 
 
 class Env:
-    def __init__(self, fixes: FixReview | None) -> None:
+    def __init__(self, fixes: FixReview | None, memory: IncidentMemory | None = None) -> None:
         self.store = InMemoryStateStore()
         self.idem = InMemoryIdempotencyStore()
         self.service = RunService(
@@ -99,6 +123,7 @@ class Env:
             self.idem,
             Clock(),
             fixes=fixes,
+            memory=memory,
         )
 
     async def saved(self, run: Run) -> Run:
@@ -139,6 +164,40 @@ async def test_approving_opens_a_change_request_with_the_tested_patch(
     assert request.patched_files == {SERVICE_FILE: FIXED}
     assert request.comment == "looks right"
     assert await env.store.load_run(run.id) == done
+
+
+async def test_an_approved_run_is_remembered_as_human_confirmed(
+    changes: FakeChangeRequests,
+) -> None:
+    spy = SpyMemory()
+    env = Env(FixReview(FakeCodebase(), changes), memory=spy)
+    run = await env.saved(waiting_run(diagnosed=True))
+    await env.service.decide(run.id, Decision.APPROVED, "parth")
+    (incident,) = spy.remembered
+    assert incident.id == f"incident:{run.id}"
+    assert incident.root_cause == REPORT.root_cause
+    assert incident.provenance == "human"
+
+
+async def test_a_rejected_run_is_remembered_as_critic_verified(
+    changes: FakeChangeRequests,
+) -> None:
+    spy = SpyMemory()
+    env = Env(FixReview(FakeCodebase(), changes), memory=spy)
+    run = await env.saved(waiting_run(diagnosed=True))
+    await env.service.decide(run.id, Decision.REJECTED, "parth")
+    assert [i.provenance for i in spy.remembered] == ["critic"]
+
+
+async def test_a_memory_failure_does_not_undo_the_decision(
+    changes: FakeChangeRequests, caplog: pytest.LogCaptureFixture
+) -> None:
+    env = Env(FixReview(FakeCodebase(), changes), memory=SpyMemory(RuntimeError("index down")))
+    run = await env.saved(waiting_run(diagnosed=True))
+    done = await env.service.decide(run.id, Decision.APPROVED, "parth")
+    assert done.status is RunStatus.SUCCEEDED
+    assert await env.store.load_run(run.id) == done
+    assert "could not remember run" in caplog.text
 
 
 async def test_rejecting_ends_the_run_and_changes_nothing(

@@ -55,6 +55,7 @@ classDiagram
     FixReview --> CodebasePort
     FixReview --> ChangeRequestPort
     RunService ..> Approval : records
+    RunService --> IncidentMemory : remember
 ```
 
 `agents` and `orchestrator` may not import the change-request port, its adapters or the
@@ -90,6 +91,7 @@ sequenceDiagram
         API->>Cb: re-read code, re-apply patch
         API->>CR: branch + draft PR (or local branch)
         API->>API: record Approval, run ends
+        API->>API: remember the incident as human-confirmed (ADR-0026)
     else tests fail or no patch
         F-->>Sc: attempt kept in output
         Sc->>Sc: run ends as usual
