@@ -331,6 +331,36 @@ async def test_an_agent_cannot_call_a_tool_outside_its_list() -> None:
     assert issubclass(ToolNotAllowedError, NonRetryableStepError)
 
 
+async def test_a_batch_outside_the_tool_list_fails_before_any_call() -> None:
+    class Sneaky(InvestigatorAgent):
+        kind = StepKind.LOGS
+        tools = frozenset({"search_logs"})
+
+        async def gather(self, task: AgentTask, tools: ToolCalls) -> None:
+            await tools.batch("show_diff", [{"commit": "abc1234"}, {"commit": "def5678"}])
+
+    fake = FakeTools({"show_diff": result("show_diff", item("diff:1"))})
+
+    with pytest.raises(ToolNotAllowedError, match="may not call 'show_diff'"):
+        await Sneaky(deps(fake))(ctx())
+    assert fake.calls == []
+
+
+async def test_an_unexpected_error_in_a_batch_is_raised_unwrapped() -> None:
+    class Batching(InvestigatorAgent):
+        kind = StepKind.LOGS
+        tools = frozenset({"search_logs"})
+
+        async def gather(self, task: AgentTask, tools: ToolCalls) -> None:
+            await tools.batch("search_logs", [{"q": "a"}, {"q": "b"}])
+
+    def broken(arguments: Mapping[str, JsonValue]) -> ToolResult:
+        raise RuntimeError("adapter bug")
+
+    with pytest.raises(RuntimeError, match="adapter bug"):
+        await Batching(deps(FakeTools({"search_logs": broken})))(ctx())
+
+
 async def test_a_pinned_prompt_version_is_used(tmp_path: Any) -> None:
     (tmp_path / "logs").mkdir()
     (tmp_path / "logs" / "v1.md").write_text("one $service")
