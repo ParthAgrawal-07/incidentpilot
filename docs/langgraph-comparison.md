@@ -21,8 +21,9 @@ the benchmark scores both systems with the same scorer.
 
 | | Custom core (`DagScheduler`) | LangGraph flow |
 |---|---|---|
-| Top-1 / top-3 root-cause accuracy, first 10 of the 15 nightly scenarios (interim) | 30% / 60% | 30% / 60% |
-| Evidence precision (interim) | 98.9% | 93.7% |
+| Top-1 / top-3 service accuracy, 10 scenarios (interim, pre-fix code) | 70% / 100% | 60% / 100% |
+| Top-1 / top-3 root-cause accuracy (interim, pre-fix code) | 30% / 60% | 30% / 60% |
+| Evidence precision, old definition (interim, pre-fix code) | 98.9% | 93.7% |
 | Median (p95) time per diagnosis, live (interim) | 84.9 s (388.8 s) | 152.0 s (271.4 s) |
 | Tokens and cost per diagnosis, live (interim) | 24,251 tokens, $0.0065 | 24,390 tokens, $0.0064 |
 | Same run on the offline test cases (status, step results, findings, tokens) | reference | identical in all 6 cases |
@@ -31,13 +32,25 @@ the benchmark scores both systems with the same scorer.
 | Lines of orchestration code (no blank lines, comments or docstrings) | 394 (`scheduler.py` 372, `retry.py` 22) | 208 (`langgraph_flow.py`) |
 | Extra dependencies | none | 18 packages in the lock file, about 46 MB installed |
 
-The live rows are interim: 10 of the 15 nightly scenarios, one repeat, measured on 2026-12-18
-on Groq's free tier with `INCIDENTPILOT_MAX_EVIDENCE=20` (see below). The free tier also caps
-tokens per day, so the last 5 scenarios still have to run. One of the 20 diagnoses failed: the
-custom core on `latency-gateway-1500ms-w20-noisy` used 64k tokens and stopped at the run's
-60k token budget, which is also its p95 time. Both systems ran under the same budget. With one
-repeat and ten scenarios, a gap of one scenario is ten points, so the accuracy tie says only
-that neither system is clearly ahead.
+The live rows are interim and describe the code before the review fixes (PR #66): ten
+scenarios, one repeat, measured on 2026-12-18 on Groq's free tier with
+`INCIDENTPILOT_MAX_EVIDENCE=20` (see below). Read them with four limits:
+
+- **Old code.** PR #66 since changed the critic (causal roles, prompt v3), the evidence shown
+  to agents and the ranking, so the current product may score differently. The precision row
+  uses the old definition (citations backed by evidence the critic kept); the bench now
+  reports citation validity instead.
+- **Old subset.** PR #66 also replaced five nightly scenarios with cross-service cascades.
+  Seven of these ten are still in `subsets/nightly.txt`; none of the cascades has been run.
+- **Incident memory was on.** The API remembered each diagnosed scenario and could show it to
+  the planner in later ones, while the LangGraph diagnoser starts every diagnosis with an empty
+  memory. That can only have helped the custom core. Runs from now on switch memory off.
+- **Small sample.** With one repeat and ten scenarios, one scenario is ten points, so the
+  accuracy tie says only that neither system is clearly ahead.
+
+One of the 20 diagnoses failed: the custom core on `latency-gateway-1500ms-w20-noisy` used 64k
+tokens and stopped at the run's 60k token budget, which is also its p95 time. Both systems
+ran under the same budget. Neither system returned a report without a root cause.
 
 Both share `budget_tracker.py` and `context.py`, so they are not counted on either side. The
 208 lines also leave out what the scheduler does and the flow does not (see below), so the real
@@ -53,7 +66,8 @@ live time column. Measured with `PYTHONPATH=. uv run python` on the fakes in tha
 ### Filling in the live rows
 
 With `GROQ_API_KEY` in `.env` and the stack up (`make up`, API started with
-`INCIDENTPILOT_LLM_TEMPERATURE=0`):
+`INCIDENTPILOT_LLM_TEMPERATURE=0` and `INCIDENTPILOT_INCIDENT_MEMORY_ENABLED=false`, the
+second so neither system learns from earlier scenarios; export both for the bench too):
 
 ```bash
 make bench ARGS="--subset nightly --repeats 1 --systems multi-agent,langgraph --name langgraph-vs-custom"
@@ -68,8 +82,9 @@ again later: the bench skips the scenarios its journal already has.
 The `langgraph` system runs in the bench process itself with the product's settings, tool
 servers and temperature 0; `multi-agent` goes through the API as before. Each scenario's fault
 is injected once and both systems diagnose the same alert while it is active, so they see the
-same telemetry. Copy the accuracy, evidence precision, median time and median cost rows from
-`benchmark/results/langgraph-vs-custom.md` into the table above.
+same telemetry. Copy the service and root-cause accuracy, citation validity, "no root cause
+named", time and cost rows from `benchmark/results/langgraph-vs-custom.md` into the table
+above, and drop the "interim" and "pre-fix code" notes.
 
 ## What LangGraph gave for free
 
