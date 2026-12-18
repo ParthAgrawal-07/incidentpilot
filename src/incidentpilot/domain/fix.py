@@ -157,6 +157,7 @@ class ChangeRequestInput:
     comment: str | None
     base_files: Mapping[str, str]
     patched_files: Mapping[str, str]
+    tested_digest: str | None = None
 
     @property
     def branch(self) -> str:

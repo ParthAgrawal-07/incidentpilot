@@ -54,6 +54,7 @@ jobs:
           cache: npm
           cache-dependency-path: tools/mermaid-check/package-lock.json
       - run: make docs-check
+      - run: node --test tests/gui/run_refresh.test.mjs
 
   integration:
     name: integration tests
@@ -68,6 +69,7 @@ jobs:
       - run: uv sync --locked
       - run: make test-integration
         env:
+          REQUIRE_SANDBOX_LIMITS: "1"
           GROQ_API_KEY: ci-canary-not-a-real-key
 
   demo:

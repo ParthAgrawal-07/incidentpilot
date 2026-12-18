@@ -137,6 +137,7 @@ async def _open_change_request(
     request = ChangeRequestInput(
         run_id=run.id,
         proposal=proposal,
+        tested_digest=workspace.digest(proposal.diff),
         approver=approver,
         comment=comment,
         base_files={path: workspace.files[path] for path in changed if path in workspace.files},

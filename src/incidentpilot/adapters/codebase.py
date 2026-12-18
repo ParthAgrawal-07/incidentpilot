@@ -50,9 +50,9 @@ class RepoCodebase:
         self.layout = layout or RepoLayout()
 
     async def workspace(self, service: str) -> Workspace | None:
-        return await asyncio.to_thread(self._workspace, service)
+        return await asyncio.to_thread(self.read_workspace, service)
 
-    def _workspace(self, service: str) -> Workspace | None:
+    def read_workspace(self, service: str) -> Workspace | None:
         if not _SERVICE.match(service):
             return None
         layout = self.layout

@@ -121,6 +121,28 @@ def demux(raw: bytes) -> str:
     return out.decode(errors="replace")
 
 
+REQUIRED_LIMITS = ("MemoryLimit", "SwapLimit", "PidsLimit", "CpuCfsQuota", "CpuCfsPeriod")
+
+
+def missing_limits(info: Mapping[str, object]) -> list[str]:
+    """An Engine can accept a spec while ignoring unsupported cgroup limits."""
+    return [key for key in REQUIRED_LIMITS if info.get(key) is not True]
+
+
+async def _check_limits(docker: httpx.AsyncClient) -> None:
+    try:
+        result = await docker.get("/info")
+        result.raise_for_status()
+        info = result.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        msg = f"cannot reach the Docker daemon or read resource limits: {type(exc).__name__}"
+        raise SandboxUnavailableError(msg) from exc
+    missing = missing_limits(info if isinstance(info, dict) else {})
+    if missing:
+        msg = "Docker cannot enforce required sandbox limits: " + ", ".join(missing)
+        raise SandboxUnavailableError(msg)
+
+
 class DockerSandbox:
     """SandboxPort on a Docker daemon. Pass ``transport`` to talk to something else (tests)."""
 
@@ -142,6 +164,7 @@ class DockerSandbox:
         async with httpx.AsyncClient(
             transport=self._transport, base_url="http://docker", timeout=30.0
         ) as docker:
+            await _check_limits(docker)
             container = await self._create(docker, name, spec)
             try:
                 return await self._run(docker, container, job)
