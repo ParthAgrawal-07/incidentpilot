@@ -396,3 +396,19 @@ def test_the_page_has_no_inline_code_and_writes_text_only() -> None:
     assert "style=" not in html
     for unsafe in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
         assert unsafe not in script
+
+
+def test_every_element_the_script_looks_up_is_on_the_page() -> None:
+    html = (UI_DIR / "index.html").read_text()
+    script = (UI_DIR / "app.js").read_text()
+    ids = set(re.findall(r'\bid="([^"]+)"', html))
+    used = set(re.findall(r'\$\("([^"]+)"\)', script))
+    assert used
+    assert used <= ids, used - ids
+
+
+def test_the_page_leads_with_the_incident_and_has_a_skip_link() -> None:
+    html = (UI_DIR / "index.html").read_text()
+    order = [html.index(f'id="{section}"') for section in ("headline", "decision", "evidence")]
+    assert order == sorted(order)
+    assert '<a class="skip" href="#headline">' in html

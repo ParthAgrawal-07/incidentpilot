@@ -83,3 +83,30 @@ sequenceDiagram
     api->>log: XADD fix_decided
     api-->>page: fix_decided, then event: end
     Note over page,api: After a dropped connection the browser reconnects<br/>with Last-Event-ID and gets only what it missed.
+
+## What the run page shows (IP-35)
+
+The page is built around the responder's next decision, in this order:
+
+1. **The incident and the verdict.** The alert, then the root cause with a badge saying
+   whether the critic verified it, is still preliminary, or that there is not enough evidence
+   to name one; its confidence as a meter; the ranking's reasons for putting it first
+   (ADR-0028); and links to the evidence behind it.
+2. **The proposed fix**, when there is one: the diff, the sandbox output, approve and reject.
+3. **What happened**: the observations in time order, with the code change, the first symptom
+   and the alert marked.
+4. **Evidence**: every observation any finding cites, once, with its query and the claims
+   that cite it. A citation anywhere on the page is a link to its entry; following it, by mouse
+   or keyboard, opens the entry and moves focus to it.
+5. **Alternative hypotheses** with the critic's role and the ranking's reasons, and the claims
+   the critic rejected with why.
+6. **The run**: status, trace id, tokens, cost and time against the run's budget as meters,
+   the plan, the full Markdown report and the live event log.
+
+What the page draws is computed by pure functions in `app.js` (`headline`, `evidenceIndex`,
+`incidentTimeline`, `alternatives`, `budgetMeters`); the drawing code only puts their output
+into the page, as text. Each successful load is kept in `sessionStorage`: if the network drops,
+the page keeps what it shows and says it is offline, and a reload without the network draws
+the last saved copy. The page loads nothing from other origins, so once loaded it needs only
+the API. `tests/gui/run_page.test.mjs` checks the pure functions and
+`tests/gui/run_page_dom.test.mjs` checks the drawn page, citations and focus in jsdom.

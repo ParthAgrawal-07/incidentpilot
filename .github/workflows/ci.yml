@@ -54,7 +54,9 @@ jobs:
           cache: npm
           cache-dependency-path: tools/mermaid-check/package-lock.json
       - run: make docs-check
-      - run: node --test tests/gui/run_refresh.test.mjs
+      - run: >-
+          node --test tests/gui/run_refresh.test.mjs tests/gui/run_page.test.mjs
+          tests/gui/run_page_dom.test.mjs
 
   integration:
     name: integration tests
