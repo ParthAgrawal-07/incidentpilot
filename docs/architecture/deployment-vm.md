@@ -10,7 +10,8 @@ flowchart LR
     you([You, over an SSH tunnel])
     groq[[Groq LLM API]]
     visitor([Anyone with a run id])
-    vercel[[Vercel: launch page and run page]]
+    vercel[[Vercel: launch, account and run pages]]
+    cognito[[Amazon Cognito: passwords, email codes]]
 
     subgraph vm[Linux VM: compose.yaml + compose.deploy.yaml]
         subgraph demo[Demo services]
@@ -37,8 +38,9 @@ flowchart LR
     end
 
     visitor --> vercel
-    vercel -- "run reads, capped demo, HTTPS" --> proxy
+    vercel -- "run reads, capped demo, accounts, HTTPS" --> proxy
     proxy -- "listed routes only" --> api
+    api -. "sign-up, sign-in (optional)" .-> cognito
     you --> graf
     you --> api
     you --> jaeger

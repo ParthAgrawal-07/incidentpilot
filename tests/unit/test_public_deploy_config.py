@@ -11,12 +11,13 @@ from uuid import uuid4
 import pytest
 import yaml
 
-from incidentpilot.api.app import DEMO_VISITOR, UI_FILES, UI_HEADERS
+from incidentpilot.api.app import DEMO_VISITOR, UI_FILES, UI_HEADERS, create_app
 from incidentpilot.api.demo import PRESETS
 
 ROOT = Path(__file__).parents[2]
 CADDYFILE = (ROOT / "Caddyfile").read_text()
 RUN = f"/v1/runs/{uuid4()}"
+AUTH = ("signup", "confirm", "resend", "login", "logout", "forgot", "reset")
 
 
 def _vercel() -> dict[str, Any]:
@@ -62,14 +63,29 @@ def test_proxy_hides_everything_else(path: str) -> None:
     assert not _run_paths().search(path)
 
 
-def test_proxy_only_lets_reads_and_the_demo_through() -> None:
+def _routes(method: str) -> set[str]:
+    """Every fixed path the proxy lets through with this method."""
     matchers = re.findall(r"^\t@\w+ \{(.*?)\n\t\}", CADDYFILE, re.DOTALL | re.MULTILINE)
-    posts = [m for m in matchers if re.search(r"^\s*method POST$", m, re.MULTILINE)]
-    gets = [m for m in matchers if re.search(r"^\s*method GET$", m, re.MULTILINE)]
-    assert len(matchers) == len(gets) + len(posts) == CADDYFILE.count("reverse_proxy")
-    assert [m.split("path ")[1].strip() for m in posts] == ["/v1/demo/runs"]
-    assert "max_size 1KB" in CADDYFILE
-    assert f"header_up {DEMO_VISITOR} " in CADDYFILE
+    assert len(matchers) == CADDYFILE.count("reverse_proxy")
+    held = [m for m in matchers if re.search(rf"^\s*method {method}$", m, re.MULTILINE)]
+    return {
+        path
+        for m in held
+        for line in re.findall(r"^\s*path (.+)$", m, re.M)
+        for path in line.split()
+    }
+
+
+def test_the_proxy_lets_through_the_listed_routes_and_nothing_else() -> None:
+    methods = set(re.findall(r"^\s*method (.+)$", CADDYFILE, re.MULTILINE))
+    assert methods == {"GET", "POST"}
+    assert _routes("GET") == {"/v1/demo", "/v1/account", "/v1/account/runs", "/healthz"}
+    auth = {f"/v1/auth/{name}" for name in AUTH}
+    assert _routes("POST") == {"/v1/demo/runs", "/v1/account/delete"} | auth
+    known = set(create_app().openapi()["paths"])
+    assert _routes("GET") | _routes("POST") <= known
+    assert CADDYFILE.count("max_size") == 2
+    assert CADDYFILE.count(f"header_up {DEMO_VISITOR} ") == 2
     assert "respond 404" in CADDYFILE
 
 
@@ -100,7 +116,26 @@ def test_the_launch_page_offers_exactly_the_demo_presets() -> None:
         assert example["verdict"]
 
 
-def test_vercel_forwards_only_run_reads_and_the_demo_over_https() -> None:
+def test_vercel_forwards_only_the_public_routes_over_https() -> None:
     external = [r for r in _vercel()["rewrites"] if "://" in r["destination"]]
-    assert {r["source"] for r in external} == {"/v1/runs/:path*", "/v1/demo", "/v1/demo/runs"}
+    assert {r["source"] for r in external} == {
+        "/v1/runs/:path*",
+        "/v1/demo",
+        "/v1/demo/runs",
+        "/v1/account",
+        "/v1/account/:path*",
+        "/v1/auth/:path*",
+    }
     assert all(r["destination"].startswith("https://") for r in external)
+
+
+def test_every_picture_and_page_the_site_links_to_exists() -> None:
+    pages = {"/", "/signin", "/history"}
+    for name in ("index", "signin", "history"):
+        html = (ROOT / f"web/{name}.html").read_text(encoding="utf-8")
+        ids = set(re.findall(r'id="([^"]+)"', (ROOT / "web/index.html").read_text("utf-8")))
+        for link in re.findall(r'(?:src|srcset|href)="(/[^"]*|#[^"]+)"', html):
+            path, _, anchor = link.partition("#")
+            assert path in pages | {""} or (ROOT / "web" / path.lstrip("/")).is_file(), link
+            if path in ("", "/") and anchor:
+                assert anchor in ids, link

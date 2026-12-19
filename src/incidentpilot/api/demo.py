@@ -129,6 +129,9 @@ class KeyRefusedError(Exception):
 
 KeyCheck = Callable[[SecretStr], Awaitable[bool]]
 
+RunStarted = Callable[[UUID, UUID, str], Awaitable[None]]
+"""Told the owner's account id, the run id and the preset id."""
+
 
 @dataclass(frozen=True)
 class DemoTimings:
@@ -156,6 +159,7 @@ class DemoService:
         visitor_limit: int = 3,
         own_key_limit: int = 10,
         key_check: KeyCheck | None = None,
+        on_started: RunStarted | None = None,
         max_run_s: float = 600.0,
         timings: DemoTimings | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
@@ -166,6 +170,7 @@ class DemoService:
         self._visitor_limit = visitor_limit
         self._own_key_limit = own_key_limit
         self._key_check = key_check if runs.own_keys is not None else None
+        self._on_started = on_started
         self._max_run_s = max_run_s
         self._timings = timings or DemoTimings()
         self._sleep = sleep
@@ -184,9 +189,14 @@ class DemoService:
         )
 
     async def start(
-        self, preset_id: str, visitor: str, model_key: SecretStr | None = None
+        self,
+        preset_id: str,
+        visitor: str,
+        model_key: SecretStr | None = None,
+        owner: UUID | None = None,
     ) -> DemoStatus:
-        """Start a demo, on the visitor's own Groq key if they gave one.
+        """Start a demo, on the visitor's own Groq key if they gave one. The run goes into the
+        history of ``owner``, the account of a signed-in visitor.
 
         Raises UnknownPresetError, DemoBusyError, DemoLimitError or KeyRefusedError.
         """
@@ -218,7 +228,7 @@ class DemoService:
         self._error = None
         self._current = DemoRun(preset=preset.id, stage=DemoStage.WARMING_UP)
         self._task = asyncio.create_task(
-            self._play(preset, token, taken, model_key), name="live-demo"
+            self._play(preset, token, taken, model_key, owner), name="live-demo"
         )
         return self.status()
 
@@ -249,7 +259,12 @@ class DemoService:
             await self._runs.idempotency.forget(key, token)
 
     async def _play(
-        self, preset: DemoPreset, token: str, taken: list[str], model_key: SecretStr | None
+        self,
+        preset: DemoPreset,
+        token: str,
+        taken: list[str],
+        model_key: SecretStr | None,
+        owner: UUID | None,
     ) -> None:
         started = False
         try:
@@ -267,6 +282,7 @@ class DemoService:
                     )
                 ).run
                 started = True
+                await self._tell(owner, run.id, preset)
                 self._stage(preset, DemoStage.INVESTIGATING, run.id)
                 await self._follow(run.id)
         except Exception:
@@ -291,6 +307,14 @@ class DemoService:
         finally:
             self._current = None
             await self._release([LOCK_KEY], token)
+
+    async def _tell(self, owner: UUID | None, run_id: UUID, preset: DemoPreset) -> None:
+        if owner is None or self._on_started is None:
+            return
+        try:
+            await self._on_started(owner, run_id, preset.id)
+        except Exception:
+            logger.exception("run %s could not be added to its owner's history", run_id)
 
     async def _follow(self, run_id: UUID) -> None:
         for _ in range(int(self._max_run_s / self._timings.poll_s) + 1):

@@ -64,11 +64,51 @@ function drawDag(steps) {
       if (step.depends_on && step.depends_on.length) {
         box.append(el("div", "after", `after ${step.depends_on.join(", ")}`));
       }
-      if (step.error) box.append(el("div", "error", step.error));
+      if (step.error) box.append(el("div", step.status === "cancelled" ? "after" : "error", step.error));
       level.append(box);
     }
     dag.append(level);
   }
+}
+
+// ---------- log lines and metric summaries, in words; the evidence keeps the original text ----------
+
+function logLine(text) {
+  // "orders: {json}" as Loki returned it. Long lines are cut, so fall back to picking fields out.
+  const start = text.indexOf("{");
+  const first = text.slice(start).split("\n")[0];
+  let fields;
+  try {
+    fields = JSON.parse(first);
+  } catch {
+    const pick = (name) => first.match(new RegExp(`"${name}": ?"((?:[^"\\\\]|\\\\.)*)`))?.[1];
+    fields = { service: pick("service"), message: pick("message"), detail: pick("detail"),
+      route: pick("route"), query: pick("query") };
+  }
+  if (!fields || !fields.message) return null;
+  const error = typeof fields.error === "string" ? fields.error.trim().split("\n").pop() : "";
+  const extra = [fields.detail, error, !fields.detail && fields.route, fields.query,
+    fields.status && `status ${fields.status}`,
+    (fields.ms || fields.duration_ms) && `${Math.round(fields.ms || fields.duration_ms)} ms`];
+  const rest = extra.filter(Boolean).join(", ");
+  return `${fields.service ? `${fields.service}: ` : ""}${fields.message}${rest ? ` (${rest})` : ""}`;
+}
+
+function metricLine(text) {
+  const n = (name) => text.match(new RegExp(`\\b${name} (-?[\\d.]+(?:e[+-]?\\d+)?)`))?.[1];
+  const [least, most, mean] = [n("min"), n("max"), n("mean")];
+  if (least === undefined || most === undefined) return null;
+  const show = (value) => Number(Number(value).toPrecision(3)).toLocaleString("en");
+  const last = n("last");
+  return `${last === undefined ? "Measured" : `${show(last)} at the end,`} between ${show(least)} and ${show(most)}` +
+    (mean === undefined ? "" : `, ${show(mean)} on average`);
+}
+
+function readable(source, summary) {
+  const text = String(summary || "");
+  if (source === "loki") return logLine(text) || text;
+  if (source === "prometheus") return metricLine(text) || text;
+  return text;
 }
 
 // ---------- the incident view: pure functions from the API's JSON to what the page shows ----------
@@ -188,7 +228,8 @@ function citationLinks(keys, index) {
   for (const key of keys) {
     const item = index.get(key);
     if (!item) continue;
-    const link = el("a", "cite-link", item.id || SOURCES[item.source] || item.source);
+    const link = el("a", "cite-link", `Evidence ${item.anchor.slice(3)}`);
+    link.title = item.id || SOURCES[item.source] || item.source;
     link.href = `#${item.anchor}`;
     link.dataset.anchor = item.anchor;
     links.push(link);
@@ -240,10 +281,14 @@ function drawEvidence(index) {
     const panel = el("details", "evidence");
     panel.id = item.anchor;
     panel.open = open.has(item.anchor);
-    const summary = el("summary", null,
-      [item.id, SOURCES[item.source] || item.source, item.observed_at].filter(Boolean).join(" · "));
+    const summary = el("summary");
+    const when = el("time", null, new Date(item.observed_at).toLocaleTimeString());
+    when.dateTime = item.observed_at;
+    summary.append(el("span", "source", SOURCES[item.source] || item.source),
+      el("span", "what", readable(item.source, item.summary)), when);
     summary.tabIndex = 0;
     panel.append(summary, el("pre", null, item.summary), el("div", "cite", `Query: ${item.query}`));
+    if (item.id) panel.append(el("div", "cite", `Id: ${item.id}`));
     panel.append(el("div", "cite", `Cited by: ${item.cited_by.join("; ")}`));
     entry.append(panel);
     list.append(entry);
@@ -260,7 +305,7 @@ function drawStory(report, index) {
     item.append(time);
     if (entry.mark) item.append(el("strong", "mark", entry.mark));
     item.append(el("span", "source", SOURCES[entry.source] || entry.source));
-    item.append(el("span", "what", entry.summary));
+    item.append(el("span", "what", readable(entry.source, entry.summary)));
     for (const link of citationLinks(entry.key ? [entry.key] : [], index)) item.append(link);
     list.append(item);
   }
@@ -488,7 +533,7 @@ function follow(runId, demo) {
   $("run").hidden = false;
   refresh();
   const source = new EventSource(`${base}/events`);
-  source.onopen = () => { $("live").textContent = "following"; };
+  source.onopen = () => { $("live").textContent = "Live"; };
   source.onerror = () => {
     if (source.readyState === EventSource.CLOSED) $("live").textContent = "stopped";
     else $("live").textContent = "reconnecting";

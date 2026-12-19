@@ -6,6 +6,7 @@ services:
     environment:
       # The live demo on the launch page (ADR-0036). Alertmanager's own alerts then start no runs.
       INCIDENTPILOT_DEMO_ENABLED: "true"
+      # Accounts (ADR-0038) are on when .env has INCIDENTPILOT_COGNITO_CLIENT_ID.
 
   proxy:
     image: caddy:2.10-alpine

@@ -166,16 +166,17 @@ async def test_an_invalid_body_lists_the_fields(client: httpx.AsyncClient) -> No
 async def test_a_request_still_being_planned_answers_409(
     env: Env, client: httpx.AsyncClient
 ) -> None:
-    release = asyncio.Event()
+    planning, release = asyncio.Event(), asyncio.Event()
 
     async def slow(alert: Any, catalog: Any, budget: Budget | None = None) -> Any:
+        planning.set()
         await release.wait()
         raise AssertionError  # never reached in this test
 
     env.service.planner.plan = slow  # type: ignore[method-assign]
     headers = key()
     first = asyncio.create_task(client.post("/v1/runs", json={"alert": ALERT}, headers=headers))
-    await asyncio.sleep(0.01)
+    await planning.wait()
 
     second = await client.post("/v1/runs", json={"alert": ALERT}, headers=headers)
 

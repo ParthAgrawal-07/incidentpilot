@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in to IncidentPilot</title>
+  <meta name="description" content="Sign in or create an account to keep your investigations.">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/figtree.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/font.css">
+  <link rel="stylesheet" href="/site.css">
+  <script src="/account.js" defer></script>
+  <script src="/signin.js" defer></script>
+</head>
+<body class="page">
+  <div class="bar">
+    <header class="top wrap">
+      <a class="brand" href="/">IncidentPilot</a>
+      <nav aria-label="Main">
+        <a href="/#demo">Live demo</a>
+        <a href="/#features">Features</a>
+        <a href="/#examples">Examples</a>
+        <a href="/#self-host">Self-host</a>
+      </nav>
+      <div class="who" id="who"><a href="/signin">Sign in</a><a class="button" href="/signin#signup">Create account</a></div>
+    </header>
+  </div>
+  <main class="gate">
+    <div class="box"><div class="inner">
+      <h1 id="title">Sign in</h1>
+      <p id="hint" class="hint"></p>
+      <form id="form" class="form" novalidate>
+        <label id="email-row">Email<input id="email" name="email" type="email" autocomplete="username" required></label>
+        <label id="code-row" hidden>Code from the email<input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
+        <label id="password-row"><span id="password-name">Password</span><input id="password" name="password" type="password" autocomplete="current-password"><small id="password-help" hidden>At least 10 characters.</small></label>
+        <p id="say" class="say" role="alert"></p>
+        <button id="submit" type="submit">Sign in</button>
+      </form>
+      <div class="swap" id="swap"></div>
+    </div></div>
+    <aside class="side">
+      <p>Your account keeps every demo you start, with the report it wrote.</p>
+      <img class="shot" src="/shots/history.webp" width="1600" height="847" alt="">
+    </aside>
+  </main>
+</body>
+</html>
