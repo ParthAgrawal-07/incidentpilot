@@ -5,25 +5,18 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any
 from uuid import uuid4
 
 import pytest
 import yaml
 
-from incidentpilot.api.app import DEMO_VISITOR, UI_FILES, UI_HEADERS, create_app
+from incidentpilot.api.app import DEMO_VISITOR, create_app
 from incidentpilot.api.demo import PRESETS
 
 ROOT = Path(__file__).parents[2]
 CADDYFILE = (ROOT / "Caddyfile").read_text()
 RUN = f"/v1/runs/{uuid4()}"
 AUTH = ("signup", "confirm", "resend", "login", "logout", "forgot", "reset")
-
-
-def _vercel() -> dict[str, Any]:
-    config = json.loads((ROOT / "vercel.json").read_text())
-    assert isinstance(config, dict)
-    return config
 
 
 def _run_paths() -> re.Pattern[str]:
@@ -89,24 +82,21 @@ def test_the_proxy_lets_through_the_listed_routes_and_nothing_else() -> None:
     assert "respond 404" in CADDYFILE
 
 
-def test_vercel_serves_the_run_page_with_the_api_headers() -> None:
-    config = _vercel()
-    assert config["buildCommand"] == "sh web/build.sh"
-    build = (ROOT / "web/build.sh").read_text()
-    for name in ("index.html", *UI_FILES):
-        assert f'"$ui/{name}"' in build
-    headers = {item["key"]: item["value"] for item in config["headers"][0]["headers"]}
-    for name in ("X-Content-Type-Options", "Referrer-Policy"):
-        assert headers[name] == UI_HEADERS[name]
-    policy = UI_HEADERS["Content-Security-Policy"] + "; font-src 'self'"
-    assert headers["Content-Security-Policy"] == policy
+def test_the_site_forwards_the_routes_the_proxy_serves() -> None:
+    config = (ROOT / "web/next.config.ts").read_text(encoding="utf-8")
+    forwarded = re.findall(r'^  "(/v1/[^"]+)",$', config, re.MULTILINE)
+    assert forwarded
+    served = (_routes("GET") | _routes("POST") | {RUN, f"{RUN}/events"}) - {"/healthz"}
+    patterns = [route.replace("/:path*", "/.+") for route in forwarded]
+    for path in served:
+        assert any(re.fullmatch(p, path) for p in patterns), path
 
 
-def test_the_launch_page_offers_exactly_the_demo_presets() -> None:
-    page = (ROOT / "web/index.html").read_text(encoding="utf-8")
-    offered = re.findall(r'name="preset" value="([^"]+)" data-service="([^"]+)"', page)
+def test_the_site_offers_exactly_the_demo_presets() -> None:
+    page = (ROOT / "web/src/lib/demo.ts").read_text(encoding="utf-8")
+    offered = re.findall(r'id: "([^"]+)",\s+service: "([^"]+)"', page)
     assert offered == [(preset.id, preset.service) for preset in PRESETS.values()]
-    examples = ROOT / "web/examples"
+    examples = ROOT / "web/src/data/examples"
     assert set(json.loads((examples / "answers.json").read_text())) == set(PRESETS)
     for example in json.loads((examples / "index.json").read_text(encoding="utf-8")):
         saved = json.loads((examples / f"{example['id']}.json").read_text(encoding="utf-8"))
@@ -114,28 +104,3 @@ def test_the_launch_page_offers_exactly_the_demo_presets() -> None:
         cause = saved["report"]["root_cause"]
         assert example["finding"] == (cause and cause["claim"])
         assert example["verdict"]
-
-
-def test_vercel_forwards_only_the_public_routes_over_https() -> None:
-    external = [r for r in _vercel()["rewrites"] if "://" in r["destination"]]
-    assert {r["source"] for r in external} == {
-        "/v1/runs/:path*",
-        "/v1/demo",
-        "/v1/demo/runs",
-        "/v1/account",
-        "/v1/account/:path*",
-        "/v1/auth/:path*",
-    }
-    assert all(r["destination"].startswith("https://") for r in external)
-
-
-def test_every_picture_and_page_the_site_links_to_exists() -> None:
-    pages = {"/", "/signin", "/history"}
-    for name in ("index", "signin", "history"):
-        html = (ROOT / f"web/{name}.html").read_text(encoding="utf-8")
-        ids = set(re.findall(r'id="([^"]+)"', (ROOT / "web/index.html").read_text("utf-8")))
-        for link in re.findall(r'(?:src|srcset|href)="(/[^"]*|#[^"]+)"', html):
-            path, _, anchor = link.partition("#")
-            assert path in pages | {""} or (ROOT / "web" / path.lstrip("/")).is_file(), link
-            if path in ("", "/") and anchor:
-                assert anchor in ids, link

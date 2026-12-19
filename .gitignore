@@ -233,5 +233,9 @@ reports/
 mutants/
 test-results/
 
-# Built by Vercel from src/incidentpilot/api/ui (vercel.json)
-/public/
+
+# The site (web/)
+/web/.next/
+/web/next-env.d.ts
+*.tsbuildinfo
+!/web/src/lib/

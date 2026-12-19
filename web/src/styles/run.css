@@ -1,0 +1,105 @@
+/* One investigation. The same look as the API's own run page (src/incidentpilot/api/ui/app.css),
+   which people who host IncidentPilot themselves use without this site. */
+.run {
+  --bg: var(--canvas); --panel: var(--surface); --text: var(--ink); --muted: var(--soft);
+  --ok: #7fd6ad; --bad: #ff9a85; --wait: #f0c463; --run: #d5dad8; --answer: #1d2021;
+  width: min(64rem, 100% - 2rem);
+  margin: 0 auto;
+  padding: 1rem 0 3rem;
+  display: flex;
+  flex-direction: column;
+
+  /* While it works, the progress comes right after the incident; afterwards, last. */
+  &.working > section { order: 2; }
+  &.working > #incident { order: 0; }
+  &.working > #progress { order: 1; }
+
+  section { background: var(--panel); border-radius: 14px;
+    padding: 1.2rem 1.7rem 1.7rem; margin-top: 1rem; }
+  h2 { font-size: 1.25rem; font-weight: 750; letter-spacing: -.01em; margin: .3rem 0 .6rem; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; margin: 0; }
+  dt { color: var(--muted); }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  input, button { font: inherit; padding: .35rem .5rem; border-radius: 6px;
+    border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  button { cursor: pointer; }
+  .badge { padding: .1rem .5rem; border-radius: 999px; border: 1px solid currentColor;
+    font-size: .85rem; }
+  .succeeded { color: var(--ok); }
+  .failed, .partial { color: var(--bad); }
+  .waiting_approval, .skipped, .cancelled { color: var(--wait); }
+  .running { color: var(--run); }
+  .pending { color: var(--muted); }
+  .dag { display: flex; flex-wrap: wrap; gap: 1rem; }
+  .level { display: flex; flex-direction: column; gap: .5rem; flex: 1 1 10.5rem; max-width: 18rem; }
+  .step { border: 1px solid var(--line); border-left: 4px solid currentColor; border-radius: 6px;
+    padding: .4rem .6rem; background: var(--bg); }
+  .step .name { font-weight: 600; color: var(--text); }
+  .step .meta, .step .after { color: var(--muted); font-size: .85rem; }
+  .step .error { color: var(--bad); font-size: .85rem; overflow-wrap: anywhere; }
+  .claim { margin: .1rem 0; }
+  .cite { color: var(--muted); font-size: .85rem; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); padding: .5rem;
+    border-radius: 6px; max-height: 28rem; overflow: auto; }
+  .timeline { padding-left: 1.5rem; font-size: .9rem; }
+  .timeline li { margin: .15rem 0; }
+  .timeline time { color: var(--muted); font-family: ui-monospace, monospace; margin-right: .5rem; }
+  details { margin: .65rem 0; overflow-wrap: anywhere; }
+  summary { cursor: pointer; color: var(--run); }
+  .evidence { padding: .7rem 1rem; background: var(--bg); border-radius: 10px; margin: .5rem 0; }
+  .evidence summary { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr) auto; gap: .2rem 1rem;
+    align-items: baseline; color: var(--text); }
+  .evidence summary .source, .evidence summary time { color: var(--muted); font-size: .92rem; }
+  .evidence summary .what { font-weight: 550; overflow-wrap: anywhere; }
+  .evidence summary:hover .what { text-decoration: underline; }
+  .evidence pre { background: var(--panel); padding: .8rem 1rem; font-size: .85rem; }
+
+  .incident-line { font-weight: 600; margin: .25rem 0; overflow-wrap: anywhere; }
+  .live-state { color: var(--muted); font-size: .85rem; margin: 0 0 .5rem; }
+  .headline { border-left: 0; padding: .25rem 0 .5rem; }
+  .answer { background: var(--answer); color: #fff; }
+  .answer p { margin: 0; max-width: 46rem; }
+  .headline h3 { font-size: clamp(1.4rem, 3.4vw, 2.1rem); line-height: 1.25; letter-spacing: -.02em;
+    font-weight: 750; margin: .6rem 0; overflow-wrap: anywhere; }
+  .headline:has(.verified) h3 { display: inline; background: var(--mark); color: var(--on-mark);
+    padding: .05em .2em; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+  .verdict { margin-bottom: .8rem; }
+  section > h3 { margin: 1.2rem 0 .5rem; }
+  section > p + ol { margin-top: .8rem; }
+  .headline .meta { color: var(--muted); margin: .2rem 0; }
+  .verified { color: var(--ok); }
+  .preliminary { color: var(--wait); }
+  .none { color: var(--bad); }
+  .confidence { display: flex; gap: .5rem; align-items: center; margin: .4rem 0; }
+  .why { margin: .4rem 0; padding-left: 1.2rem; list-style: disc; color: var(--muted); font-size: .9rem; }
+  .citations { display: flex; flex-wrap: wrap; gap: .35rem; margin: .4rem 0; }
+  .cite-link { font-size: .92rem; padding: .15rem .6rem; border-radius: 6px;
+    border: 1px solid var(--line); color: var(--run); text-decoration: none; overflow-wrap: anywhere; }
+  .cite-link:hover { border-color: var(--run); }
+  .guidance { border-left: 3px solid var(--wait); padding-left: .6rem; }
+  .story li { margin: .3rem 0; display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; }
+  .story time { color: var(--muted); min-width: 6.5rem; font-variant-numeric: tabular-nums; }
+  .story .mark { color: var(--run); }
+  .story .source { color: var(--muted); font-size: .85rem; }
+  /* Long log lines are cut here; the evidence they link to has the whole text. */
+  .story .what { overflow-wrap: anywhere; flex: 1 1 20rem; display: -webkit-box; overflow: hidden;
+    -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .evidence-list { padding-left: 0; list-style: none; }
+  .evidence[open] { outline: 1px solid var(--line); }
+  .evidence:target { outline: 3px solid var(--mark); }
+  .evidence:target summary { background: var(--mark); color: var(--on-mark); }
+  .alternatives > li, .rejected > li { margin: .6rem 0; overflow-wrap: anywhere; }
+  .alternatives .meta, .rejected .meta, .signals { color: var(--muted); font-size: .85rem; }
+  .empty { color: var(--muted); }
+  .budget { display: grid; gap: .3rem; margin: .75rem 0; }
+  .meter-row { display: flex; gap: .6rem; align-items: center; }
+  .meter-label { min-width: 4rem; color: var(--muted); }
+  .meter-row meter { flex: 1 1 0; min-width: 0; width: 0; max-width: 12rem; }
+  .meter-text { white-space: nowrap; }
+  @media (max-width: 38rem) {
+      .timeline { padding-left: 1.3rem; }
+    .evidence summary { grid-template-columns: minmax(0, 1fr) auto; }
+    .evidence summary .what { grid-column: 1 / -1; order: 3; }
+    dl { grid-template-columns: max-content minmax(0, 1fr); }
+  }
+}

@@ -56,8 +56,28 @@ jobs:
       - run: make docs-check
       - run: >-
           node --test tests/gui/run_refresh.test.mjs tests/gui/run_page.test.mjs
-          tests/gui/run_page_dom.test.mjs tests/gui/launch_page.test.mjs
-          tests/gui/account_pages.test.mjs
+          tests/gui/run_page_dom.test.mjs
+
+  web:
+    # The public site (web/, ADR-0040).
+    name: site - types, tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run type-check
+      - run: npm test
+      - run: npm run build
+      - run: npm audit --omit=dev
 
   integration:
     name: integration tests

@@ -1,0 +1,155 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+
+import { OwnKey } from "@/components/demo/OwnKey";
+import { ServiceMap } from "@/components/demo/ServiceMap";
+import { callApi } from "@/lib/api";
+import { demoView, GROQ_KEY, PRESETS, refusal, runUrl, STAGES } from "@/lib/demo";
+import type { DemoStatus } from "@/lib/types";
+
+const BUSY_POLL_MS = 2500;
+const IDLE_POLL_MS = 15000;
+const OFFLINE =
+  "The live demo is offline right now. The recorded investigations below still work.";
+
+export function LiveDemo() {
+  const router = useRouter();
+  const [status, setStatus] = useState<DemoStatus | null>(null);
+  const [offline, setOffline] = useState(false);
+  const [preset, setPreset] = useState<string>(PRESETS[0].id);
+  const [mine, setMine] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [message, setMessage] = useState("");
+  const [keyOpen, setKeyOpen] = useState(false);
+  const [key, setKey] = useState("");
+  const started = useRef(false);
+  const starts = useRef(0);
+  const busy = Boolean(status?.current);
+
+  const show = useCallback(
+    (next: DemoStatus) => {
+      setOffline(false);
+      setStatus(next);
+      if (next.current) setPreset(next.current.preset);
+      else started.current = false;
+      setMine(started.current);
+      if (started.current && next.current?.run_id) {
+        started.current = false;
+        router.push(runUrl(next.current.run_id, next.current.preset));
+      }
+    },
+    [router],
+  );
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+    async function poll() {
+      clearTimeout(timer);
+      const before = starts.current;
+      const answer = await callApi<DemoStatus>("/v1/demo");
+      if (stopped) return;
+      // An answer from before this visitor's own start would say that no demo is running.
+      if (answer.data && before === starts.current) show(answer.data);
+      else if (!answer.data) setOffline(true);
+      if (!document.hidden) {
+        timer = setTimeout(poll, busy ? BUSY_POLL_MS : IDLE_POLL_MS);
+      }
+    }
+    const wake = () => {
+      if (!document.hidden) void poll();
+    };
+    timer = setTimeout(poll, busy ? BUSY_POLL_MS : 0);
+    document.addEventListener("visibilitychange", wake);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", wake);
+    };
+  }, [show, busy]);
+
+  async function start(event: FormEvent) {
+    event.preventDefault();
+    const running = status?.current;
+    if (running?.run_id) {
+      router.push(runUrl(running.run_id, running.preset));
+      return;
+    }
+    const ownKey = keyOpen ? key.trim() : "";
+    if (ownKey && !GROQ_KEY.test(ownKey)) {
+      setMessage("That does not look like a Groq key. It starts with gsk_.");
+      return;
+    }
+    setSending(true);
+    setMessage("");
+    const body = ownKey ? { preset, groq_api_key: ownKey } : { preset };
+    const answer = await callApi<DemoStatus>("/v1/demo/runs", body);
+    setSending(false);
+    if (answer.data) {
+      setKey(""); // never kept on the page longer than needed
+      started.current = true;
+      starts.current += 1;
+      show(answer.data);
+    } else if (answer.status === 409) {
+      setMessage("Someone else just started a demo. You can watch it in a moment.");
+      const now = await callApi<DemoStatus>("/v1/demo");
+      if (now.data) show(now.data);
+    } else {
+      setMessage(refusal(answer.status, ownKey !== ""));
+      if (answer.status === 429 && !ownKey && status?.own_key) setKeyOpen(true);
+    }
+  }
+
+  const view = demoView(status ?? { current: null, own_key: false, error: null }, mine);
+  const at = STAGES.findIndex((stage) => stage.id === view.stage);
+  const service = PRESETS.find((option) => option.id === preset)?.service ?? "";
+  return (
+    <form id="demo" className="demo" onSubmit={start} aria-labelledby="demo-title">
+      <fieldset disabled={view.stage !== null}>
+        <legend id="demo-title">What should go wrong?</legend>
+        {PRESETS.map((option) => (
+          <label key={option.id} className="choice">
+            <input
+              type="radio"
+              name="preset"
+              value={option.id}
+              checked={preset === option.id}
+              onChange={() => setPreset(option.id)}
+            />
+            <span>
+              <b>{option.title}</b>
+              {option.symptom}
+            </span>
+          </label>
+        ))}
+        {status?.own_key && (
+          <OwnKey open={keyOpen} value={key} onOpen={setKeyOpen} onChange={setKey} />
+        )}
+      </fieldset>
+      <div className="live">
+        <ServiceMap picked={service} stage={view.stage} />
+        {view.stage && (
+          <ol className="steps">
+            {STAGES.map((stage, i) => (
+              <li
+                key={stage.id}
+                className={i < at ? "done" : i === at ? "now" : undefined}
+                aria-current={i === at ? "step" : undefined}
+              >
+                {stage.label}
+              </li>
+            ))}
+          </ol>
+        )}
+        <div className="go">
+          <button type="submit" disabled={sending || offline || view.disabled}>
+            {view.button}
+          </button>
+          <p role="status">{offline ? OFFLINE : (!view.stage && message) || view.note}</p>
+        </div>
+      </div>
+    </form>
+  );
+}
