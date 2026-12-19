@@ -8,6 +8,10 @@ can draw on earlier ones. ``llm-only`` is one model call with the alert and no t
 
 ``core`` measures the same thing as ``multi-agent`` (which goes through the API) without the
 API process; compare the rungs with ``core``, not with ``multi-agent``.
+
+``core`` is always v1: it runs with no v2 optimization, whatever the environment says.
+``core-v2`` is the same pipeline with every optimization this build knows (IP-24, ADR-0031);
+``make bench-compare`` scores the two side by side.
 """
 
 from __future__ import annotations
@@ -24,10 +28,13 @@ from benchmark.runner import ScenarioResult
 from benchmark.scoring import Diagnosis
 from incidentpilot.agents.single_agent import BaselineResult
 from incidentpilot.api.schemas import Report
+from incidentpilot.config import ALL_OPTIMIZATIONS, Optimization
 from incidentpilot.domain.models import Alert
 from incidentpilot.domain.ports.incident_memory import IncidentMemory
 
 LLM_ONLY = "llm-only"
+CORE = "core"
+CORE_V2 = "core-v2"
 
 
 @dataclass(frozen=True)
@@ -41,10 +48,13 @@ class CoreVariant:
     """Remember each diagnosed scenario and show similar ones to the planner."""
     runbook_search: Literal["hybrid", "keyword"] = "hybrid"
     """hybrid retrieval (IP-18) or the earlier keyword-only runbook search."""
+    optimizations: frozenset[Optimization] = frozenset()
+    """v2 optimizations turned on (ADR-0031). Empty is v1."""
 
 
 CORE_VARIANTS: tuple[CoreVariant, ...] = (
-    CoreVariant("core"),
+    CoreVariant(CORE),
+    CoreVariant(CORE_V2, optimizations=ALL_OPTIMIZATIONS),
     CoreVariant("core-no-critic", review=False),
     CoreVariant("core-keyword-search", runbook_search="keyword"),
     CoreVariant("core-memory", memory=True),
@@ -72,7 +82,7 @@ async def live_core(alert: Alert, variant: CoreVariant, memory: IncidentMemory |
     from incidentpilot.orchestrator.scheduler import DagScheduler
     from incidentpilot.orchestrator.tracing import TracedLLMClient
 
-    settings = Settings(llm_temperature=0.0)
+    settings = Settings(llm_temperature=0.0, optimizations=variant.optimizations)
     clock = SystemClock()
     events = LoggingEventSink()
     env = {"INCIDENTPILOT_REPO_RUNBOOK_SEARCH": variant.runbook_search}

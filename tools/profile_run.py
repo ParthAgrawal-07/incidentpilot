@@ -1,0 +1,317 @@
+"""Offline runs of the full pipeline for profiling and for measuring prompt size (IP-24).
+
+The planner, the logs, metrics and code agents, the critic, the guardrails and the
+``DagScheduler`` all run for real. Only the model and the tools are scripted: the model answers
+each task at once (or after ``--latency`` seconds) and cites the evidence it was shown, and the
+tools return evidence shaped like the demo stack's: 80 log lines from a handful of templates,
+metric series, commits, diffs and runbooks. No network, no key, no Docker.
+
+    uv run python -m tools.profile_run --runs 30          # what `make profile` records
+    uv run python -m tools.profile_run --runs 5 --json    # per-run numbers as JSON
+
+Prompt tokens are estimated as characters / 4 (the same rule as ``max_evidence_chars``), so
+they compare settings with each other; they are not Groq's own counts. A live run spends most
+of its time waiting for Groq, which this script leaves out on purpose: the profile shows the
+CPU time the pipeline itself spends (docs/perf/README.md).
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import re
+import statistics
+import time
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, JsonValue
+
+from incidentpilot.adapters.catalog import load_service_catalog
+from incidentpilot.adapters.events import LoggingEventSink
+from incidentpilot.adapters.fake_llm import FakeLLM
+from incidentpilot.adapters.memory import InMemoryStateStore
+from incidentpilot.agents.planner import Planner
+from incidentpilot.agents.prompts import PromptRegistry
+from incidentpilot.agents.quoting import unquote
+from incidentpilot.bootstrap import default_budget, investigator_handlers
+from incidentpilot.config import Settings
+from incidentpilot.domain.llm import LLMRequest, LLMResponse, LLMTask, TokenUsage
+from incidentpilot.domain.models import Alert, Severity
+from incidentpilot.domain.run import Run
+from incidentpilot.domain.tools import ToolCallError, ToolItem, ToolResult, ToolSpec
+from incidentpilot.orchestrator.scheduler import DagScheduler
+
+STARTS = datetime(2027, 1, 25, 9, 0, tzinfo=UTC)
+ALERT = Alert(
+    name="HighErrorRate",
+    service="payments",
+    severity=Severity.CRITICAL,
+    summary="payments 5xx above 5% for 2 minutes",
+    starts_at=STARTS,
+)
+PLAN = {
+    "rationale": "Payments fails; orders calls it. Check logs, metrics and recent changes.",
+    "steps": [
+        {"id": "logs-payments", "kind": "logs", "service": "payments"},
+        {"id": "metrics-payments", "kind": "metrics", "service": "payments"},
+        {"id": "code-payments", "kind": "code", "service": "payments"},
+        {"id": "logs-orders", "kind": "logs", "service": "orders"},
+        {"id": "metrics-orders", "kind": "metrics", "service": "orders"},
+    ],
+}
+LOG_TEMPLATES = (
+    "ERROR charge {n} failed: fee_fraction={f} must be below 1 (order_id={o})",
+    "ERROR POST /charge 500 in {ms}ms request_id={r}",
+    "WARNING retrying charge {n} after {ms}ms backoff (attempt {a})",
+    "ERROR upstream payments returned 500 for order {o} request_id={r}",
+    "WARNING slow query on orders table: {ms}ms rows={n}",
+    "ERROR exception in handler: ValueError('fee_fraction must be below 1') trace_id={r}",
+)
+CHARS_PER_TOKEN = 4
+
+
+def _log_line(i: int, service: str) -> str:
+    template = LOG_TEMPLATES[(i * 7 + len(service)) % len(LOG_TEMPLATES)]
+    return template.format(
+        n=1000 + i * 13,
+        f=f"1.{i % 9}",
+        o=f"ord-{48000 + i * 31}",
+        ms=120 + (i * 37) % 1900,
+        r=f"{(i * 2654435761) % 16**12:012x}",
+        a=1 + i % 3,
+    )
+
+
+def _logs(arguments: Mapping[str, JsonValue]) -> ToolResult:
+    query = str(arguments.get("logql", ""))
+    service = re.search(r'service="([^"]+)"', query)
+    name = service.group(1) if service else "payments"
+    limit = int(str(arguments.get("limit", 50)))
+    offset = 0 if "level" in query else 500
+    items = tuple(
+        ToolItem(
+            citation_id=f"log:{name}:{offset + i:05d}",
+            observed_at=STARTS - timedelta(seconds=5 * (limit - i)),
+            summary=_log_line(offset + i, name),
+            data={"level": "error", "service": name},
+        )
+        for i in range(limit)
+    )
+    return ToolResult(tool="search_logs", source="loki", query=query, items=items, truncated=True)
+
+
+def _metrics(arguments: Mapping[str, JsonValue]) -> ToolResult:
+    query = str(arguments.get("promql", arguments.get("query", "")))
+    items = tuple(
+        ToolItem(
+            citation_id=f"metric:{abs(hash(query)) % 10**8:08d}:{i}",
+            observed_at=STARTS,
+            summary=f"{query[:60]} rose from {0.4 + i / 10:.2f} to {5.5 + i:.2f} at the alert",
+        )
+        for i in range(3)
+    )
+    return ToolResult(tool="query_metrics", source="prometheus", query=query or "q", items=items)
+
+
+def _commits(arguments: Mapping[str, JsonValue]) -> ToolResult:
+    service = str(arguments.get("service", "payments"))
+    items = tuple(
+        ToolItem(
+            citation_id=f"commit:{service}:{i}",
+            observed_at=STARTS - timedelta(hours=2 + i),
+            summary=f"commit {i}abc: change fee handling in {service} ({i + 1} files)",
+            data={"sha": f"{i}abc{service}"},
+        )
+        for i in range(5)
+    )
+    return ToolResult(tool="recent_commits", source="git", query=service, items=items)
+
+
+def _diff(arguments: Mapping[str, JsonValue]) -> ToolResult:
+    sha = str(arguments.get("commit", "x"))
+    item = ToolItem(
+        citation_id=f"diff:{sha}",
+        observed_at=STARTS - timedelta(hours=2),
+        summary=f"{sha}: -    if fee_fraction < 1:\n+    if fee_fraction <= 1.5:",
+    )
+    return ToolResult(tool="show_diff", source="git", query=sha, items=(item,))
+
+
+def _runbooks(arguments: Mapping[str, JsonValue]) -> ToolResult:
+    query = str(arguments.get("query", "q"))
+    items = tuple(
+        ToolItem(
+            citation_id=f"runbook:{name}",
+            observed_at=STARTS,
+            summary=f"Runbook {name}: check recent deploys, roll back a bad fee change.",
+        )
+        for name in ("payments-errors", "bad-deploy", "upstream-timeouts")
+    )
+    return ToolResult(tool="search_runbooks", source="runbooks", query=query, items=items)
+
+
+ANSWERS = {
+    "search_logs": _logs,
+    "query_metrics": _metrics,
+    "recent_commits": _commits,
+    "show_diff": _diff,
+    "search_runbooks": _runbooks,
+}
+
+
+class ScriptedTools:
+    """A ToolPort answering from the functions above."""
+
+    async def list_tools(self) -> tuple[ToolSpec, ...]:
+        return tuple(ToolSpec(name=name) for name in ANSWERS)
+
+    async def call(self, tool: str, arguments: Mapping[str, JsonValue]) -> ToolResult:
+        answer = ANSWERS.get(tool)
+        if answer is None:
+            raise ToolCallError(tool, "not scripted")
+        return answer(arguments)
+
+
+def _data(request: LLMRequest[Any]) -> Any:
+    try:
+        return json.loads(unquote(request.messages[-1].content))
+    except ValueError:
+        return {}
+
+
+def respond(request: LLMRequest[Any]) -> dict[str, Any]:
+    """What a cooperative model would answer: cite the first evidence it was shown."""
+    if request.task is LLMTask.PLAN:
+        return PLAN
+    data = _data(request)
+    if request.task is LLMTask.CRITIQUE:
+        claims = data.get("claims", []) if isinstance(data, dict) else []
+        return {
+            "verdicts": [
+                {
+                    "claim_id": c["claim_id"],
+                    "verdict": "supported",
+                    "reason": "The cited lines show the failure.",
+                    "citations": [e["id"] for e in c.get("evidence", [])[:1]],
+                }
+                for c in claims
+            ]
+        }
+    shown = data.get("evidence", []) if isinstance(data, dict) else []
+    ids = [e["id"] for e in shown if isinstance(e, dict) and "id" in e]
+    templates = data.get("log_templates", []) if isinstance(data, dict) else []
+    ids += [i for t in templates if isinstance(t, dict) for i in t.get("examples", [])]
+    claims = [
+        {
+            "claim": "Charges fail validation: fee_fraction must be below 1.",
+            "citations": ids[:2],
+            "confidence": 0.9,
+            "category": "code_change",
+        }
+    ]
+    return {"summary": "Charges fail fee validation.", "claims": claims if ids else []}
+
+
+@dataclass
+class MeasuredLLM:
+    """FakeLLM with token counts estimated from prompt size and an optional delay."""
+
+    latency_s: float = 0.0
+    fake: FakeLLM = field(default_factory=lambda: FakeLLM(responder=respond))
+    calls: int = 0
+    prompt_chars: int = 0
+
+    async def complete[T: BaseModel](self, request: LLMRequest[T]) -> LLMResponse[T]:
+        if self.latency_s:
+            await asyncio.sleep(self.latency_s)
+        chars = sum(len(m.content) for m in request.messages)
+        self.calls += 1
+        self.prompt_chars += chars
+        # set and read with no await in between, so concurrent steps keep their own counts
+        self.fake.usage = TokenUsage(prompt_tokens=chars // CHARS_PER_TOKEN, completion_tokens=150)
+        return await self.fake.complete(request)
+
+
+class RunNumbers(BaseModel):
+    seconds: float
+    llm_calls: int
+    prompt_chars: int
+    prompt_tokens_est: int
+    status: str
+    findings: int
+
+
+async def one_run(settings: Settings, latency_s: float) -> RunNumbers:
+    llm = MeasuredLLM(latency_s=latency_s)
+    events = LoggingEventSink()
+    clock = _Clock()
+    started = time.perf_counter()
+    budget = default_budget(settings)
+    planner = Planner(llm, PromptRegistry(), max_steps=settings.plan_max_steps)
+    plan = await planner.plan(ALERT, load_service_catalog(settings.catalog_path), budget)
+    scheduler = DagScheduler(
+        investigator_handlers(ScriptedTools(), llm, events, clock, settings),
+        InMemoryStateStore(),
+        events,
+        clock,
+        concurrency=settings.worker_concurrency,
+    )
+    run: Run = await scheduler.execute(plan.start_run(clock.now(), budget))
+    return RunNumbers(
+        seconds=round(time.perf_counter() - started, 4),
+        llm_calls=llm.calls,
+        prompt_chars=llm.prompt_chars,
+        prompt_tokens_est=llm.prompt_chars // CHARS_PER_TOKEN,
+        status=run.status.value,
+        findings=len(run.findings()),
+    )
+
+
+class _Clock:
+    def now(self) -> datetime:
+        return STARTS + timedelta(minutes=2)
+
+
+def summary(runs: Sequence[RunNumbers]) -> dict[str, Any]:
+    return {
+        "runs": len(runs),
+        "median_s": statistics.median(r.seconds for r in runs),
+        "llm_calls": statistics.median(r.llm_calls for r in runs),
+        "prompt_tokens_est": statistics.median(r.prompt_tokens_est for r in runs),
+        "statuses": sorted({r.status for r in runs}),
+        "findings": statistics.median(r.findings for r in runs),
+    }
+
+
+async def _main(args: argparse.Namespace) -> list[RunNumbers]:
+    overrides: dict[str, Any] = {"catalog_path": Path(args.catalog)}
+    if args.optimizations is not None:
+        overrides["optimizations"] = args.optimizations
+    settings = Settings(**overrides)
+    return [await one_run(settings, args.latency) for _ in range(args.runs)]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--runs", type=int, default=30)
+    parser.add_argument("--latency", type=float, default=0.0, help="seconds per model call")
+    parser.add_argument(
+        "--optimizations", help="comma-separated v2 optimizations (default: the environment's)"
+    )
+    parser.add_argument("--catalog", default="config/services.yaml")
+    parser.add_argument("--json", action="store_true", help="print every run as JSON")
+    args = parser.parse_args(argv)
+    runs = asyncio.run(_main(args))
+    if args.json:
+        print(json.dumps([r.model_dump() for r in runs], indent=2))
+    print(json.dumps(summary(runs), indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

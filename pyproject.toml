@@ -51,6 +51,7 @@ sandbox = [
 ]
 perf = [
     "locust>=2.48.0",
+    "py-spy>=0.4",
 ]
 gui = [
     "pytest-playwright>=0.10.0",

@@ -66,6 +66,7 @@ systems that differ in one part at a time:
 | `core-no-critic` | `core` without the critic's review step. |
 | `core-keyword-search` | `core` with keyword-only runbook search instead of hybrid retrieval. |
 | `core-memory` | `core` with incident memory, kept for the whole bench run. |
+| `core-v2` | `core` with every v2 optimization on (ADR-0031); `make bench-compare` scores it against `core`. |
 
 The `core-*` systems run the product's own code with its settings at temperature 0 and differ
 from `core` in exactly one thing, so compare each with `core` (not with `multi-agent`, which

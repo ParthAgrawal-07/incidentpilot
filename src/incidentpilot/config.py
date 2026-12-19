@@ -3,15 +3,28 @@
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
+from typing import Annotated, Any
 
-from pydantic import Field, SecretStr
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Environment(StrEnum):
     LOCAL = "local"
     CI = "ci"
     PRODUCTION = "production"
+
+
+class Optimization(StrEnum):
+    """A named v2 optimization (IP-24, ADR-0031). Each v2 story adds one member.
+
+    ``Settings.optimizations`` empty is v1: the system behaves exactly as it did before the
+    first optimization. The benchmark's ``core-v2`` system turns every member on.
+    """
+
+
+ALL_OPTIMIZATIONS: frozenset[Optimization] = frozenset(Optimization)
+"""Every optimization this build knows: what ``make bench-compare`` calls v2."""
 
 
 class Settings(BaseSettings):
@@ -105,6 +118,11 @@ class Settings(BaseSettings):
         default=7 * 24 * 3600, gt=0, description="How long a run's events are kept (Redis)."
     )
     worker_concurrency: int = Field(default=4, ge=1, description="Steps run at once per run.")
+    optimizations: Annotated[frozenset[Optimization], NoDecode] = Field(
+        default=frozenset(),
+        description="v2 optimizations to turn on, comma-separated (INCIDENTPILOT_OPTIMIZATIONS)."
+        " Empty, the default, is v1. Names are the members of Optimization (ADR-0031).",
+    )
     fix_enabled: bool = Field(
         default=False,
         description="Propose fixes for code-caused incidents and test them in a Docker sandbox"
@@ -182,3 +200,15 @@ class Settings(BaseSettings):
         le=1.0,
         description="Least reranker score (0 to 1) for a past incident to be shown.",
     )
+
+    @field_validator("optimizations", mode="before")
+    @classmethod
+    def _split_optimizations(cls, value: Any) -> Any:
+        """Accept ``a,b`` from the environment as well as a set or list in code."""
+        if isinstance(value, str):
+            return frozenset(part.strip() for part in value.split(",") if part.strip())
+        return value
+
+    def optimized(self, optimization: Optimization) -> bool:
+        """Whether one v2 optimization is on."""
+        return optimization in self.optimizations
