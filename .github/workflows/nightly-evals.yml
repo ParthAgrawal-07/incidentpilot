@@ -93,7 +93,7 @@ jobs:
         run: uv run python -m benchmark.compare benchmark/results/nightly.json --require-nightly
       - name: Upload results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nightly-bench
           path: |
@@ -143,7 +143,7 @@ jobs:
           PY
       - name: Upload report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nightly-live-junit
           path: reports/junit-live.xml
@@ -184,7 +184,7 @@ jobs:
             "nightly-garak artifact. This job never fails the workflow." >> "$GITHUB_STEP_SUMMARY"
       - name: Upload reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nightly-garak
           path: ~/.local/share/garak/garak_runs/
