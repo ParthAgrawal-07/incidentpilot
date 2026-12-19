@@ -64,7 +64,7 @@ function drawDag(steps) {
       if (step.depends_on && step.depends_on.length) {
         box.append(el("div", "after", `after ${step.depends_on.join(", ")}`));
       }
-      if (step.error) box.append(el("div", "error", step.error));
+      if (step.error) box.append(el("div", step.status === "cancelled" ? "after" : "error", step.error));
       level.append(box);
     }
     dag.append(level);

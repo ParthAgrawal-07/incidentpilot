@@ -261,7 +261,10 @@ async def test_cognito_errors_become_ours(answer: str, error: type[Exception]) -
 
 
 async def test_cognito_hides_whether_an_address_is_known() -> None:
-    await cognito({"SignUp": "UsernameExistsException"}, []).sign_up("a@b.co", SecretStr("p"))
+    for answer in ("UsernameExistsException", "LimitExceededException"):
+        seen = list[tuple[str, Any]]()
+        await cognito({"SignUp": answer}, seen).sign_up("a@b.co", SecretStr("p"))
+        assert [name for name, _ in seen] == ["SignUp", "ResendConfirmationCode"]
     with pytest.raises(WeakPasswordError):
         await cognito({"SignUp": "InvalidPasswordException"}, []).sign_up("a@b.co", SecretStr("p"))
     with pytest.raises(WrongCodeError):

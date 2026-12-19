@@ -39,6 +39,10 @@ _ERRORS: dict[str, type[IdentityError]] = {
 }
 
 
+_EXPECTED = ("UsernameExistsException", "InvalidParameterException")
+"""Answers about an address that is known, or not, which callers must not see."""
+
+
 class CognitoIdentity:
     def __init__(self, http: httpx.AsyncClient, region: str, client_id: str) -> None:
         self._http = http
@@ -59,7 +63,7 @@ class CognitoIdentity:
         if response.is_success:
             return answer
         kind = str(answer.get("__type", "")).rpartition("#")[2]
-        if kind not in _ERRORS:
+        if kind not in _ERRORS and kind not in _EXPECTED:
             logger.warning("cognito %s answered %d %s", operation, response.status_code, kind)
         raise _ERRORS.get(kind, IdentityError)(kind)
 
@@ -72,9 +76,14 @@ class CognitoIdentity:
         }
         try:
             await self._call("SignUp", body)
+        except TooManyAttemptsError:
+            # Seen live: the person was created, but their first code was not sent.
+            await self.resend_code(email)
         except IdentityError as exc:
             if str(exc) != "UsernameExistsException":
                 raise
+            # Someone who never confirmed and tries again needs a code. Confirmed people get none.
+            await self.resend_code(email)
 
     async def confirm(self, email: str, code: str) -> None:
         body = {"ClientId": self._client_id, "Username": email, "ConfirmationCode": code}
