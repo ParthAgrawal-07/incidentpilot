@@ -277,6 +277,10 @@ design: [ADR-0032](docs/adr/0032-early-exit-after-an-early-review.md).
 entry per pattern (its first real line, a count, a time span and a second line to cite), so a
 pattern logged 50 times costs one line of prompt. Design: [ADR-0033](docs/adr/0033-log-template-mining.md).
 
+`cache` (IP-27) answers repeated tool calls (only those pinned to the incident's time window,
+or timeless) and repeated model calls from Redis, or memory in local mode; a cached reply costs
+no tokens. `GET /metrics` exports hits and misses. Design: [ADR-0034](docs/adr/0034-cache-tool-results-and-model-replies.md).
+
 ## Deploy on one VM
 
 `make deploy-up` runs the whole system on one Linux VM with Docker Compose: the demo

@@ -71,3 +71,17 @@ ever matters, for example by combining the regexes into one pass; that is not in
 The scripted tools print 80 log lines per logs step from six patterns, so this is close to the
 best case; real incidents mix more patterns. With early exit only the alerting service's
 findings are reported, which is why there are 3.
+
+## A repeated run with the cache (IP-27)
+
+`uv run python -m tools.profile_run --runs 2 --json --simulate-groq --concurrency 4
+--optimizations cache`: both runs share one in-memory cache and investigate the same closed
+window, measured on 2026-12-19.
+
+| Pass | Model calls | Prompt tokens (est.) | Seconds (simulated Groq) |
+| --- | ---: | ---: | ---: |
+| First | 7 | 14,733 | 53.2 |
+| Repeat | 0 | 0 | 1.7 |
+
+This is the cache's best case. Live, a fresh alert's window ends "now", so tool calls rarely
+repeat; `GET /metrics` shows the real hit rate.

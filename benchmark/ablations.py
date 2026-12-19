@@ -26,6 +26,7 @@ from typing import Any, Literal
 from benchmark.diagnosers import BaselineDiagnoser, alert_of, from_report
 from benchmark.runner import ScenarioResult
 from benchmark.scoring import Diagnosis
+from incidentpilot.adapters.cache import InMemoryCache
 from incidentpilot.agents.single_agent import BaselineResult
 from incidentpilot.api.schemas import Report
 from incidentpilot.config import ALL_OPTIMIZATIONS, Optimization
@@ -61,6 +62,10 @@ CORE_VARIANTS: tuple[CoreVariant, ...] = (
 )
 
 
+BENCH_CACHE = InMemoryCache()
+"""One cache for the whole bench process, so a repeated pass can reuse the first (IP-27)."""
+
+
 async def live_core(alert: Alert, variant: CoreVariant, memory: IncidentMemory | None) -> Report:
     """One diagnosis by the in-process pipeline, with the real Groq client and tool servers."""
     from incidentpilot.adapters.catalog import load_service_catalog
@@ -71,6 +76,7 @@ async def live_core(alert: Alert, variant: CoreVariant, memory: IncidentMemory |
     from incidentpilot.agents.prompts import PromptRegistry
     from incidentpilot.api.report import build_report
     from incidentpilot.bootstrap import (
+        cached_llm,
         default_budget,
         injection_classifier,
         investigator_handlers,
@@ -83,6 +89,7 @@ async def live_core(alert: Alert, variant: CoreVariant, memory: IncidentMemory |
     from incidentpilot.orchestrator.tracing import TracedLLMClient
 
     settings = Settings(llm_temperature=0.0, optimizations=variant.optimizations)
+    cache = BENCH_CACHE if settings.optimized(Optimization.CACHE) else None
     clock = SystemClock()
     events = LoggingEventSink()
     env = {"INCIDENTPILOT_REPO_RUNBOOK_SEARCH": variant.runbook_search}
@@ -92,7 +99,7 @@ async def live_core(alert: Alert, variant: CoreVariant, memory: IncidentMemory |
         injection_classifier(settings) as screen,
     ):
         planner = Planner(
-            TracedLLMClient(llm),
+            TracedLLMClient(cached_llm(llm, settings, cache)),
             PromptRegistry(),
             max_steps=settings.plan_max_steps,
             review=variant.review,
@@ -104,7 +111,7 @@ async def live_core(alert: Alert, variant: CoreVariant, memory: IncidentMemory |
         budget = default_budget(settings)
         plan = await planner.plan(alert, load_service_catalog(settings.catalog_path), budget)
         scheduler = DagScheduler(
-            investigator_handlers(tools, llm, events, clock, settings, screen),
+            investigator_handlers(tools, llm, events, clock, settings, screen, cache),
             InMemoryStateStore(),
             events,
             clock,

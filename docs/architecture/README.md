@@ -70,15 +70,15 @@ flowchart TB
             models[models: Alert, Incident,<br/>IncidentStatus]
             runs[run, graph, budget, findings, llm:<br/>Run, TaskGraph, Budget, Finding,<br/>LLMRequest, LLMResponse]
             services[services: IncidentService]
-            ports{{ports: Clock, IncidentRepository,<br/>StateStore, RunQueue, EventSink,<br/>LLMClient, ToolPort,<br/>IdempotencyStore}}
+            ports{{ports: Clock, IncidentRepository,<br/>StateStore, RunQueue, EventSink,<br/>LLMClient, ToolPort,<br/>IdempotencyStore, Cache}}
         end
     end
 
     subgraph driven[Driven adapters]
-        mem[in-memory: InMemoryIncidentRepository,<br/>InMemoryStateStore, InMemoryRunQueue,<br/>InMemoryEventSink, FakeLLM,<br/>InMemoryIdempotencyStore,<br/>FixedClock, SystemClock]
+        mem[in-memory: InMemoryIncidentRepository,<br/>InMemoryStateStore, InMemoryRunQueue,<br/>InMemoryEventSink, FakeLLM,<br/>InMemoryIdempotencyStore,<br/>InMemoryCache,<br/>FixedClock, SystemClock]
         ev[events: LoggingEventSink,<br/>FanOutEventSink]
         pg[postgres: PostgresStateStore,<br/>Alembic migrations]
-        rq[redis: RedisRunQueue,<br/>RedisIdempotencyStore]
+        rq[redis: RedisRunQueue,<br/>RedisIdempotencyStore, RedisCache]
         groqa[groq: GroqLLMClient, GroqCatalog,<br/>ModelRateLimiter, TokenBucket]
         mcp[MCP tool clients <i>planned</i>]
     end

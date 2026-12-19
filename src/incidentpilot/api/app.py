@@ -39,6 +39,7 @@ from incidentpilot.api.service import (
 from incidentpilot.api.webhook import SIGNATURE_HEADER, authorized, bearer_matches
 from incidentpilot.domain.fix import Decision
 from incidentpilot.domain.run import Run, RunStatus
+from incidentpilot.orchestrator.caching import prometheus_text
 
 IDEMPOTENCY_KEY = "Idempotency-Key"
 MAX_KEY_LENGTH = 255
@@ -108,6 +109,12 @@ def create_app(
     @app.get("/healthz", tags=["health"])
     async def health() -> Health:
         return Health()
+
+    @app.get("/metrics", tags=["health"], response_class=PlainTextResponse)
+    async def metrics(svc: Service) -> PlainTextResponse:
+        """Cache hits and misses in Prometheus' text format (IP-27); zeros while it is off."""
+        counters = await svc.cache.counters() if svc.cache is not None else {}
+        return PlainTextResponse(prometheus_text(counters), media_type="text/plain; version=0.0.4")
 
     @app.post(
         "/v1/runs",

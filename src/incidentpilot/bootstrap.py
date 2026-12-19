@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from incidentpilot.adapters.cache import InMemoryCache
 from incidentpilot.adapters.catalog import load_service_catalog
 from incidentpilot.adapters.change_request import GitHubChangeRequest, LocalGitChangeRequest
 from incidentpilot.adapters.clock import SystemClock
@@ -35,6 +36,7 @@ from incidentpilot.adapters.postgres import (
     create_engine,
     migrate,
 )
+from incidentpilot.adapters.redis_cache import RedisCache
 from incidentpilot.adapters.redis_event_log import RedisRunEventLog
 from incidentpilot.adapters.redis_idempotency import RedisIdempotencyStore
 from incidentpilot.adapters.redis_queue import RedisRunQueue
@@ -51,6 +53,7 @@ from incidentpilot.api.approvals import FixReview
 from incidentpilot.config import Optimization, Settings
 from incidentpilot.domain.budget import Budget
 from incidentpilot.domain.memory import RESOLVED, past_incident
+from incidentpilot.domain.ports.cache import Cache
 from incidentpilot.domain.ports.change_request import ChangeRequestPort
 from incidentpilot.domain.ports.clock import Clock
 from incidentpilot.domain.ports.event_log import RunEventLog
@@ -65,6 +68,7 @@ from incidentpilot.domain.ports.tool_port import ToolPort
 from incidentpilot.domain.services import IncidentService
 from incidentpilot.mcp_servers.repo_runbook import load_runbooks, section_document
 from incidentpilot.orchestrator import DagScheduler, StepHandler, Worker
+from incidentpilot.orchestrator.caching import CachingLLMClient, CachingTools
 from incidentpilot.orchestrator.tracing import TracedLLMClient, TracedTools
 from incidentpilot.retrieval import (
     DocumentIndex,
@@ -251,6 +255,7 @@ def investigator_handlers(
     clock: Clock,
     settings: Settings | None = None,
     classifier: InjectionClassifier | None = None,
+    cache: Cache | None = None,
 ) -> Mapping[str, StepHandler]:
     """The logs, metrics and code agents, the critic and (when enabled) the fix agent.
 
@@ -259,8 +264,8 @@ def investigator_handlers(
     """
     resolved = settings or Settings()
     deps = AgentDeps(
-        tools=TracedTools(tools),
-        llm=TracedLLMClient(llm),
+        tools=TracedTools(cached_tools(tools, resolved, cache)),
+        llm=TracedLLMClient(cached_llm(llm, resolved, cache)),
         prompts=PromptRegistry(),
         events=events,
         clock=clock,
@@ -274,6 +279,30 @@ def investigator_handlers(
         sandbox = DockerSandbox(image=settings.sandbox_image, socket_path=settings.docker_socket)
         fix = FixAgent(deps, RepoCodebase(settings.repo_root), sandbox)
     return agent_registry(deps, fix).handlers()
+
+
+def run_cache(settings: Settings, redis: Redis | None = None) -> Cache | None:
+    """The cache behind the ``cache`` optimization (ADR-0034), or None in v1. In Redis when
+    given one, so the API and every worker share entries and counters; else in this process."""
+    if not settings.optimized(Optimization.CACHE):
+        return None
+    return RedisCache(redis) if redis is not None else InMemoryCache()
+
+
+LLM_CACHE_NAMESPACE = ",".join(sorted(DEFAULT_CATALOG.models))
+"""Every model a route may use: a cached reply is only reused while the models are the same."""
+
+
+def cached_llm(llm: LLMClient, settings: Settings, cache: Cache | None) -> LLMClient:
+    if cache is None:
+        return llm
+    return CachingLLMClient(llm, cache, settings.llm_cache_ttl_s, LLM_CACHE_NAMESPACE)
+
+
+def cached_tools(tools: ToolPort, settings: Settings, cache: Cache | None) -> ToolPort:
+    if cache is None:
+        return tools
+    return CachingTools(tools, cache, settings.tool_cache_ttl_s)
 
 
 def change_requests(settings: Settings, http: httpx.AsyncClient) -> ChangeRequestPort:
@@ -327,10 +356,11 @@ async def api_runtime(
             store, queue = InMemoryStateStore(), InMemoryRunQueue()
             memory = incident_memory(None, resolved)
             idempotency = InMemoryIdempotencyStore()
+            cache = run_cache(resolved)
             port = tools if tools is not None else await stack.enter_async_context(tool_port())
             screen = await stack.enter_async_context(injection_classifier(resolved))
             scheduler = DagScheduler(
-                investigator_handlers(port, model, events, clock, resolved, screen),
+                investigator_handlers(port, model, events, clock, resolved, screen, cache),
                 store,
                 events,
                 clock,
@@ -353,13 +383,14 @@ async def api_runtime(
             idempotency = RedisIdempotencyStore(redis)
             log = event_log(redis, resolved)
             memory = incident_memory(engine, resolved)
+            cache = run_cache(resolved, redis)
         fixes: FixReview | None = None
         if resolved.fix_enabled:
             http = await stack.enter_async_context(httpx.AsyncClient(timeout=30.0))
             fixes = FixReview(RepoCodebase(resolved.repo_root), change_requests(resolved, http))
         yield RunService(
             Planner(
-                TracedLLMClient(model),
+                TracedLLMClient(cached_llm(model, resolved, cache)),
                 PromptRegistry(),
                 max_steps=resolved.plan_max_steps,
                 template_alerts=resolved.template_alerts,
@@ -377,6 +408,7 @@ async def api_runtime(
             fixes=fixes,
             memory=memory,
             events=log,
+            cache=cache,
         )
 
 
@@ -449,8 +481,24 @@ async def _work_with(
         tool_port() as tools,
         injection_classifier(resolved) as screen,
     ):
-        handlers = investigator_handlers(tools, llm, events, clock, resolved, screen)
-        async with worker_runtime(
-            handlers, resolved, events=events, concurrency=resolved.step_concurrency()
-        ) as worker:
-            return await worker.run_forever(stop)
+        redis = (
+            Redis.from_url(resolved.redis_url.get_secret_value())
+            if resolved.optimized(Optimization.CACHE)
+            else None
+        )
+        cache = run_cache(resolved, redis)
+        handlers = investigator_handlers(tools, llm, events, clock, resolved, screen, cache)
+        try:
+            return await _serve(handlers, resolved, events, stop)
+        finally:
+            if redis is not None:
+                await redis.aclose()
+
+
+async def _serve(
+    handlers: Mapping[str, StepHandler], resolved: Settings, events: EventSink, stop: asyncio.Event
+) -> int:
+    async with worker_runtime(
+        handlers, resolved, events=events, concurrency=resolved.step_concurrency()
+    ) as worker:
+        return await worker.run_forever(stop)

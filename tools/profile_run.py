@@ -38,6 +38,7 @@ from typing import Any
 
 from pydantic import BaseModel, JsonValue
 
+from incidentpilot.adapters.cache import InMemoryCache
 from incidentpilot.adapters.catalog import load_service_catalog
 from incidentpilot.adapters.events import LoggingEventSink
 from incidentpilot.adapters.fake_llm import FakeLLM
@@ -47,7 +48,7 @@ from incidentpilot.adapters.rate_limit import TokenBucket
 from incidentpilot.agents.planner import Planner
 from incidentpilot.agents.prompts import PromptRegistry
 from incidentpilot.agents.quoting import unquote
-from incidentpilot.bootstrap import default_budget, investigator_handlers
+from incidentpilot.bootstrap import cached_llm, default_budget, investigator_handlers, run_cache
 from incidentpilot.config import Settings
 from incidentpilot.domain.llm import LLMRequest, LLMResponse, LLMTask, TokenUsage
 from incidentpilot.domain.models import Alert, Severity
@@ -291,7 +292,11 @@ class RunNumbers(BaseModel):
 
 
 async def one_run(
-    settings: Settings, latency_s: float, simulate: bool = False, limits_scale: float = 1.0
+    settings: Settings,
+    latency_s: float,
+    simulate: bool = False,
+    limits_scale: float = 1.0,
+    cache: InMemoryCache | None = None,
 ) -> RunNumbers:
     groq = SimulatedGroq(limits_scale) if simulate else None
     llm = MeasuredLLM(latency_s=latency_s, groq=groq)
@@ -300,14 +305,14 @@ async def one_run(
     started = time.perf_counter()
     budget = default_budget(settings)
     planner = Planner(
-        llm,
+        cached_llm(llm, settings, cache),
         PromptRegistry(),
         max_steps=settings.plan_max_steps,
         early_exit_confidence=settings.early_exit_threshold(),
     )
     plan = await planner.plan(ALERT, load_service_catalog(settings.catalog_path), budget)
     scheduler = DagScheduler(
-        investigator_handlers(ScriptedTools(), llm, events, clock, settings),
+        investigator_handlers(ScriptedTools(), llm, events, clock, settings, cache=cache),
         InMemoryStateStore(),
         events,
         clock,
@@ -349,8 +354,15 @@ async def _main(args: argparse.Namespace) -> list[RunNumbers]:
         overrides["worker_concurrency"] = args.concurrency
         overrides["fanout_concurrency"] = args.concurrency
     settings = Settings(**overrides)
+    cache = run_cache(settings)  # one for every run, so later runs repeat the first (IP-27)
     return [
-        await one_run(settings, args.latency, args.simulate_groq, args.limits_scale)
+        await one_run(
+            settings,
+            args.latency,
+            args.simulate_groq,
+            args.limits_scale,
+            cache if isinstance(cache, InMemoryCache) else None,
+        )
         for _ in range(args.runs)
     ]
 
