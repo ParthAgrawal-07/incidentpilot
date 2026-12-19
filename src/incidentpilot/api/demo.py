@@ -244,15 +244,18 @@ class DemoService:
             if not started:
                 self._error = "The last demo could not start its investigation."
                 await self._release(taken, token)
-        finally:
-            await self._reset(preset, token)
+        except asyncio.CancelledError:  # the server is stopping: no time to cool down
+            await self._reset(preset, token, cooldown_s=0)
+            raise
+        await self._reset(preset, token, cooldown_s=self._timings.cooldown_s)
 
-    async def _reset(self, preset: DemoPreset, token: str) -> None:
+    async def _reset(self, preset: DemoPreset, token: str, *, cooldown_s: float) -> None:
         run_id = self._current.run_id if self._current else None
         try:
             await self._environment.restore()
             self._stage(preset, DemoStage.RESETTING, run_id)
-            await self._sleep(self._timings.cooldown_s)
+            if cooldown_s:
+                await self._sleep(cooldown_s)
         finally:
             self._current = None
             await self._release([LOCK_KEY], token)

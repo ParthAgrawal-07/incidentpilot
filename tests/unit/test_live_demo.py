@@ -195,9 +195,9 @@ async def test_closing_restores_the_shop_and_frees_the_lock() -> None:
     env.gate.clear()
     await env.demo.start("charges-fail", "a")
     await asyncio.sleep(0)
-    env.gate.set()
-    await env.demo.aclose()
+    await env.demo.aclose()  # the gate is still closed: a cooldown would hang here
     assert env.shop.log[-1] == "restored"
+    env.gate.set()
     await env.play(visitor="b")
 
 
