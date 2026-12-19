@@ -16,6 +16,7 @@ from benchmark.ablations import (
 from benchmark.catalog import Catalog
 from benchmark.diagnosers import BaselineDiagnoser, by_name
 from incidentpilot.api.schemas import Report
+from incidentpilot.config import ALL_OPTIMIZATIONS
 from incidentpilot.domain.memory import PastIncident
 from incidentpilot.domain.models import Alert
 from incidentpilot.domain.ports.incident_memory import IncidentMemory
@@ -51,7 +52,8 @@ def variant(name: str) -> CoreVariant:
 def test_each_rung_changes_exactly_one_thing_from_core() -> None:
     core = variant("core")
     assert (core.review, core.memory, core.runbook_search) == (True, False, "hybrid")
-    fields = ("review", "memory", "runbook_search")
+    assert core.optimizations == frozenset()  # core is always v1
+    fields = ("review", "memory", "runbook_search", "optimizations")
     changed = {
         v.name: {f for f in fields if getattr(v, f) != getattr(core, f)}
         for v in CORE_VARIANTS
@@ -61,7 +63,10 @@ def test_each_rung_changes_exactly_one_thing_from_core() -> None:
         "core-no-critic": {"review"},
         "core-keyword-search": {"runbook_search"},
         "core-memory": {"memory"},
+        # v2 differs only in its optimizations, once this build has any (ADR-0031)
+        "core-v2": {"optimizations"} if ALL_OPTIMIZATIONS else set(),
     }
+    assert variant("core-v2").optimizations == ALL_OPTIMIZATIONS
 
 
 def test_a_core_rung_scores_its_report_like_the_other_systems(catalog: Catalog) -> None:

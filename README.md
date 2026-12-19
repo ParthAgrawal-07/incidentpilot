@@ -260,6 +260,14 @@ Findings, the numbers so far and which I would pick in a company:
 [ADR-0025](docs/adr/0025-langgraph-comparison.md). LangGraph is a development dependency only;
 the Docker image does not install it.
 
+## v1 vs v2 (IP-24)
+
+v2 optimizations are named and sit behind one setting, `INCIDENTPILOT_OPTIMIZATIONS`
+(comma-separated; empty is v1). `make bench-compare` scores v1 (`core`) and v2 (`core-v2`, every
+optimization on) on the 15 nightly scenarios and prints the before/after table; `make profile`
+records a py-spy flame graph of offline runs. Numbers and hotspots: [docs/perf](docs/perf/README.md).
+Design: [ADR-0031](docs/adr/0031-v2-optimizations-behind-one-flag.md).
+
 ## Deploy on one VM
 
 `make deploy-up` runs the whole system on one Linux VM with Docker Compose: the demo
