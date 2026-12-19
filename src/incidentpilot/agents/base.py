@@ -69,6 +69,8 @@ class AgentDeps:
     """Most evidence items shown to the model in one step."""
     max_evidence_chars: int = 24000
     """Most characters of evidence (with excerpts) shown to the model in one step."""
+    log_templates: bool = False
+    """Show log lines as mined templates, one entry per pattern (IP-26, ADR-0033)."""
 
 
 @dataclass(frozen=True)
@@ -224,6 +226,24 @@ class InvestigatorAgent(ABC):
         except Exception:
             logger.exception("event sink failed on %s", event.kind)
 
+    def present(
+        self, evidence: list[Evidence], chars: int
+    ) -> tuple[list[dict[str, JsonValue]], list[Evidence]]:
+        """What the model is shown (entries) and what it may cite (evidence), within ``chars``
+        characters and ``max_evidence`` entries. Every item as it is, in tool order."""
+        entries: list[dict[str, JsonValue]] = []
+        shown: list[Evidence] = []
+        for observation in evidence:
+            size = len(observation.model_dump_json())
+            if size > chars:
+                continue
+            entries.append(evidence_entry(observation))
+            shown.append(observation)
+            chars -= size
+            if len(shown) >= self.deps.max_evidence:
+                break
+        return entries, shown
+
     @final
     async def __call__(self, ctx: StepContext) -> StepResult:
         with agent_span(self.kind.value) as span:
@@ -273,16 +293,8 @@ class InvestigatorAgent(ABC):
             raise BudgetExceededError(BudgetLimit.TOKENS, ctx.budget.usage())
         cap = self.deps.max_evidence_chars
         chars = min(cap, remaining * 3) if remaining is not None else cap
-        shown: list[Evidence] = []
-        for observation in evidence.values():
-            size = len(observation.model_dump_json())
-            if size > chars:
-                continue
-            shown.append(observation)
-            chars -= size
-            if len(shown) >= self.deps.max_evidence:
-                break
-        output["shown_evidence"] = len(shown)
+        entries, shown = self.present(list(evidence.values()), chars)
+        output["shown_evidence"] = len(entries)
         if not shown:
             output["summary"] = "No evidence fits the remaining prompt budget."
             return StepResult(output=output, evidence=tuple(evidence.values()))
@@ -290,7 +302,7 @@ class InvestigatorAgent(ABC):
             task=LLMTask.SUMMARIZE,
             messages=(
                 Message(role="system", content=prompt.render(service=task.service)),
-                Message(role="user", content=_describe(task, shown, calls.results)),
+                Message(role="user", content=_describe(task, entries, calls.results)),
             ),
             schema=AgentReport,
             prompt=prompt.ref,
@@ -323,7 +335,20 @@ class InvestigatorAgent(ABC):
         )
 
 
-def _describe(task: AgentTask, shown: list[Evidence], results: list[ToolResult]) -> str:
+def evidence_entry(item: Evidence, summary: str | None = None) -> dict[str, JsonValue]:
+    """How one piece of evidence is shown to the model."""
+    return {
+        "id": item.id,
+        "source": item.source,
+        "query": item.query,
+        "observed_at": item.observed_at.isoformat(),
+        "summary": item.summary if summary is None else summary,
+    }
+
+
+def _describe(
+    task: AgentTask, entries: list[dict[str, JsonValue]], results: list[ToolResult]
+) -> str:
     """The user message: the task, earlier steps' summaries, and the evidence to cite, all
     quoted as untrusted data."""
     return quote_untrusted(
@@ -335,16 +360,7 @@ def _describe(task: AgentTask, shown: list[Evidence], results: list[ToolResult])
                 "window": {"start": task.start.isoformat(), "end": task.end.isoformat()},
                 "earlier_findings": dict(task.upstream),
                 "capped_results": [r.query for r in results if r.truncated],
-                "evidence": [
-                    {
-                        "id": e.id,
-                        "source": e.source,
-                        "query": e.query,
-                        "observed_at": e.observed_at.isoformat(),
-                        "summary": e.summary,
-                    }
-                    for e in shown
-                ],
+                "evidence": entries,
             }
         )
     )

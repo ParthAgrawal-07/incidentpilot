@@ -580,3 +580,71 @@ async def test_hidden_evidence_cannot_ground_claims() -> None:
     out = await agent(ctx())
     assert not out.findings
     assert len(out.evidence) == 2
+
+
+# ---- log templates (IP-26, ADR-0033) ---------------------------------------------------------
+
+REPEATED = result(
+    "search_logs",
+    *(
+        item(f"log:{i}", f"payments: ERROR charge {1000 + i} failed: fee_fraction=1.{i} too high")
+        for i in range(8)
+    ),
+    item("log:once", "payments: WARNING pool at 90%"),
+)
+
+
+async def test_with_templates_a_repeated_line_is_shown_once_and_its_examples_are_citable() -> None:
+    claim = {
+        "claim": "Charges fail fee validation.",
+        "citations": ["log:7"],  # the last line of the pattern, named in the entry
+        "confidence": 0.9,
+        "category": "code_change",
+    }
+    llm = FakeLLM({LLMTask.SUMMARIZE: [report(claim)]})
+    agent = LogsAgent(deps(FakeTools({"search_logs": REPEATED}), llm, log_templates=True))
+
+    out = await agent(ctx())
+
+    user = llm.requests[0].messages[1].content
+    assert "[8 lines like this from" in user
+    assert "pattern: payments: ERROR charge <*> failed: fee_fraction=<*> too high" in user
+    assert "also cite log:7" in user
+    assert '"log:3"' not in user  # the lines in between are counted, not shown
+    assert "payments: WARNING pool at 90%" in user  # a line seen once is shown as it is
+    assert out.output["shown_evidence"] == 2
+    assert out.output["evidence"] == 9  # every line is still kept for the critic and the audit
+    (finding,) = out.findings
+    assert [e.id for e in finding.evidence] == ["log:7"]
+
+
+async def test_without_templates_every_line_is_shown() -> None:
+    llm = FakeLLM({LLMTask.SUMMARIZE: [report()]})
+    agent = LogsAgent(deps(FakeTools({"search_logs": REPEATED}), llm))
+
+    out = await agent(ctx())
+
+    assert out.output["shown_evidence"] == 9
+    assert "lines like this" not in llm.requests[0].messages[1].content
+
+
+async def test_templates_respect_the_size_and_count_limits() -> None:
+    llm = FakeLLM({LLMTask.SUMMARIZE: [report()]})
+    agent = LogsAgent(
+        deps(FakeTools({"search_logs": REPEATED}), llm, log_templates=True, max_evidence=1)
+    )
+    out = await agent(ctx())
+    assert out.output["shown_evidence"] == 1
+
+    tiny = LogsAgent(
+        deps(
+            FakeTools({"search_logs": REPEATED}),
+            FakeLLM({LLMTask.SUMMARIZE: [report()]}),
+            log_templates=True,
+            max_evidence_chars=1000,
+        )
+    )
+    huge = result("search_logs", item("log:big", "x" * 2000), *REPEATED.items)
+    tiny.deps.tools.answers["search_logs"] = huge  # type: ignore[attr-defined]
+    out = await tiny(ctx())
+    assert out.output["shown_evidence"] == 2  # the oversized line is left out, the rest fit

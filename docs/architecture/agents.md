@@ -17,7 +17,10 @@ classDiagram
         +__call__(ctx) StepResult
         #gather(task, calls)*
     }
-    class LogsAgent { +gather(task, calls) }
+    class LogsAgent {
+        +gather(task, calls)
+        +present(evidence, chars) templates when on
+    }
     class MetricsAgent { +gather(task, calls) }
     class CodeAgent { +gather(task, calls) }
     class ToolCalls {
@@ -32,6 +35,7 @@ classDiagram
         +EventSink events
         +Clock clock
         +int max_evidence
+        +bool log_templates
     }
     class AgentTask {
         +str service
