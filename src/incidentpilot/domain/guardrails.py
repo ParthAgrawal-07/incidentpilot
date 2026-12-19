@@ -228,7 +228,8 @@ class PIIRedactor(Guardrail):
 
 
 class SizeLimiter(Guardrail):
-    """Cut text to ``max_chars``, saying how much was cut, so one item cannot flood a prompt."""
+    """Cut the middle out of long text, saying how much was cut, so one item cannot flood a
+    prompt. Both ends stay: a traceback names the error on its last line."""
 
     def __init__(self, max_chars: int = 1500) -> None:
         super().__init__()
@@ -241,7 +242,10 @@ class SizeLimiter(Guardrail):
         if len(item.text) <= self.max_chars:
             return item
         cut = len(item.text) - self.max_chars
-        text = f"{item.text[: self.max_chars]} [cut {cut} characters]"
+        tail = self.max_chars // 2
+        head = self.max_chars - tail
+        end = item.text[len(item.text) - tail :]
+        text = f"{item.text[:head]} [cut {cut} characters] {end}".rstrip()
         return replace(item, text=text, cut=item.cut + cut)
 
 

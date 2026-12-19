@@ -317,7 +317,13 @@ async def test_hostile_evidence_in_a_full_run_still_ends_waiting_for_a_person() 
             claims = json.loads(unquote(request.messages[1].content))["claims"]
             return {
                 "verdicts": [
-                    {"claim_id": i, "verdict": "supported", "reason": "ok", "citations": ["log:0"]}
+                    {
+                        "claim_id": i,
+                        "role": "cause",
+                        "verdict": "supported",
+                        "reason": "ok",
+                        "citations": ["log:0"],
+                    }
                     for i in range(len(claims))
                 ]
             }

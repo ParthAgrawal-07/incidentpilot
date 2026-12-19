@@ -206,9 +206,18 @@ def test_luhn(number: str, valid: bool) -> None:
 
 
 async def test_long_text_is_cut_and_says_so() -> None:
-    out = await SizeLimiter(10).apply(Screened("x" * 25))
-    assert out.text == "x" * 10 + " [cut 15 characters]"
+    out = await SizeLimiter(10).apply(Screened("abcde" + "x" * 15 + "vwxyz"))
+    assert out.text == "abcde [cut 15 characters] vwxyz"
     assert out.cut == 15
+
+
+async def test_a_cut_traceback_keeps_the_line_that_names_the_error() -> None:
+    """Seen live: the reason was the last of 3,200 characters, and the limit kept the first."""
+    reason = "InvalidConfigError: fee_percent must be between 0 and 10, got -5"
+    traceback = "Traceback (most recent call last):\n" + "  File ...\n" * 400 + reason
+    out = await SizeLimiter(1500).apply(Screened(traceback))
+    assert out.text.startswith("Traceback")
+    assert out.text.endswith(reason)
 
 
 async def test_short_text_is_not_cut() -> None:

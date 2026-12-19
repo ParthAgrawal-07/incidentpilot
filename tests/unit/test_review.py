@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from incidentpilot.domain.findings import Evidence, Finding, RootCauseCategory
+from incidentpilot.domain.findings import CausalRole, Evidence, Finding, RootCauseCategory
 from incidentpilot.domain.graph import Step, TaskGraph
 from incidentpilot.domain.ranking import RankingContext
 from incidentpilot.domain.review import (
@@ -351,3 +351,16 @@ def test_the_review_step_and_its_recheck_carry_the_ranking_context() -> None:
 def test_without_a_context_the_review_step_has_none() -> None:
     graph = with_review(TaskGraph.of(Step(id="logs-payments", action="logs")))
     assert RANKING_INPUT not in graph.step("critic").inputs
+
+
+def test_a_claim_without_a_role_is_uncertain_and_never_the_cause() -> None:
+    kept = apply_verdict(finding(), verdict(Verdict.SUPPORTED), {})
+    assert kept is not None
+    assert kept.role is CausalRole.UNCERTAIN
+    assert build_report([kept], []).root_cause is None
+
+
+def test_the_model_is_told_that_every_verdict_needs_a_role() -> None:
+    schema = Critique.model_json_schema()["$defs"]["ClaimVerdict"]
+    assert "role" in schema["required"]
+    assert schema["properties"]["role"]["enum"] == [role.value for role in CausalRole]
