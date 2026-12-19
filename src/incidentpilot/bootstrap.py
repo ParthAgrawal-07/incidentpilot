@@ -333,7 +333,7 @@ async def api_runtime(
                 store,
                 events,
                 clock,
-                concurrency=resolved.worker_concurrency,
+                concurrency=resolved.step_concurrency(),
             )
             worker = Worker(
                 queue, store, scheduler, lease_ttl_s=resolved.lease_ttl_s, memory=memory
@@ -364,6 +364,7 @@ async def api_runtime(
                 template_alerts=resolved.template_alerts,
                 memory=memory,
                 similar_limit=resolved.similar_incidents,
+                early_exit_confidence=resolved.early_exit_threshold(),
             ),
             load_service_catalog(resolved.catalog_path),
             store,
@@ -449,6 +450,6 @@ async def _work_with(
     ):
         handlers = investigator_handlers(tools, llm, events, clock, resolved, screen)
         async with worker_runtime(
-            handlers, resolved, events=events, concurrency=resolved.worker_concurrency
+            handlers, resolved, events=events, concurrency=resolved.step_concurrency()
         ) as worker:
             return await worker.run_forever(stop)

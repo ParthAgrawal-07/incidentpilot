@@ -20,7 +20,8 @@ stateDiagram-v2
 ```
 
 `Run.outcome()` picks the terminal status from the step results: SUCCEEDED when every step
-succeeded, FAILED when none did, PARTIAL otherwise. A failed or skipped agent degrades the
+succeeded or was cancelled as unnecessary (early exit, ADR-0032), FAILED when none succeeded,
+PARTIAL otherwise. A failed or skipped agent degrades the
 report instead of blocking it (NFR-10). When a budget runs out the scheduler ends the run
 PARTIAL (or FAILED if nothing succeeded) and records the limit in `Run.reason`.
 
@@ -41,12 +42,17 @@ stateDiagram-v2
     running --> succeeded
     running --> failed : attempts used up or timed out
     pending --> skipped : a dependency failed or the budget ran out
+    pending --> cancelled : another step's result made it unnecessary
+    running --> cancelled : another step's result made it unnecessary
     succeeded --> [*]
     failed --> [*]
     skipped --> [*]
+    cancelled --> [*]
 ```
 
 A *join* step (the critic) starts once its dependencies have finished, whether they
 succeeded, failed or were skipped. A step's handler may also add steps to the running graph
 (`StepResult.new_steps`); they start pending, and the run's outcome counts them like any other
-step.
+step. It may also name steps it makes unnecessary (`StepResult.cancel`): with the
+`parallel_early_exit` optimization the early critic does this once it confirms a cause, and
+the scheduler cancels those steps, stopping any that are running (ADR-0032).

@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 from incidentpilot.domain.budget import Budget, Usage
 from incidentpilot.domain.findings import Evidence, Finding
 from incidentpilot.domain.fix import Approval
-from incidentpilot.domain.graph import Step, TaskGraph
+from incidentpilot.domain.graph import Step, StepId, TaskGraph
 
 
 class RunStatus(StrEnum):
@@ -59,6 +59,8 @@ class StepStatus(StrEnum):
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     SKIPPED = "skipped"
+    CANCELLED = "cancelled"
+    """Not needed: an earlier step already settled what it would have found (early exit)."""
 
 
 class StepState(BaseModel):
@@ -91,6 +93,9 @@ class StepResult(BaseModel):
     """Steps to add to the run's graph now, e.g. the critic's follow-up investigations."""
     needs_approval: bool = False
     """The run should wait for a person's decision once its steps are done (a tested fix)."""
+    cancel: frozenset[StepId] = frozenset()
+    """Steps this result makes unnecessary; the scheduler cancels any not yet finished
+    (the early critic's exit, ADR-0032)."""
 
 
 class Run(BaseModel):
@@ -197,7 +202,9 @@ class Run(BaseModel):
         """Pending steps that may start, in topological order: their dependencies have all
         succeeded, or (for a ``join`` step) have all finished one way or another."""
         succeeded = self.ids_in(StepStatus.SUCCEEDED)
-        finished = self.ids_in(StepStatus.SUCCEEDED, StepStatus.FAILED, StepStatus.SKIPPED)
+        finished = self.ids_in(
+            StepStatus.SUCCEEDED, StepStatus.FAILED, StepStatus.SKIPPED, StepStatus.CANCELLED
+        )
         started = self.graph.ids - self.ids_in(StepStatus.PENDING)
         return self.graph.ready(completed=succeeded, started=started, finished=finished)
 
@@ -258,11 +265,13 @@ class Run(BaseModel):
     def outcome(self) -> RunStatus:
         """The terminal status the step results call for.
 
-        SUCCEEDED when every step succeeded, FAILED when none did, PARTIAL otherwise: a failed
-        or skipped agent degrades the report rather than blocking it (NFR-10).
+        SUCCEEDED when every step succeeded or was cancelled as unnecessary, FAILED when none
+        succeeded, PARTIAL otherwise: a failed or skipped agent degrades the report rather than
+        blocking it (NFR-10).
         """
         succeeded = self.ids_in(StepStatus.SUCCEEDED)
-        if succeeded == self.graph.ids:
+        cancelled = self.ids_in(StepStatus.CANCELLED)
+        if succeeded | cancelled == self.graph.ids and (succeeded or not cancelled):
             return RunStatus.SUCCEEDED
         if not succeeded:
             return RunStatus.FAILED

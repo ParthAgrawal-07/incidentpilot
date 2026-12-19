@@ -11,6 +11,11 @@ The critic runs twice at most, as two join steps of the run's graph:
   round 2 never adds more steps.
 
 The last round writes the final ``RootCauseReport`` into its output under ``report``.
+
+With the ``parallel_early_exit`` optimization a third kind of round can run first: the early
+critic (``critic-early``, ADR-0032) reviews only the alerting service's steps, adds no
+follow-ups, and when it confirms a cause above its threshold writes the report and cancels the
+other steps, final critic included. Otherwise it writes no report and the run goes on.
 """
 
 from __future__ import annotations
@@ -24,6 +29,7 @@ from pydantic import JsonValue, ValidationError
 
 from incidentpilot.agents.base import AgentDeps
 from incidentpilot.agents.quoting import quote_untrusted
+from incidentpilot.domain.early_exit import EarlyExit, confirms, early_exit_of
 from incidentpilot.domain.events import ClaimRejected
 from incidentpilot.domain.findings import Evidence, Finding
 from incidentpilot.domain.fix import FIX_ACTION, fix_step_id, is_fixable
@@ -80,7 +86,49 @@ class CriticAgent:
         store = dict(ctx.upstream_evidence)
         if ctx.step.inputs.get("round", 1) == 2:
             return await self._recheck(ctx, store)
+        early = early_exit_of(ctx.step)
+        if early is not None:
+            return await self._early(ctx, store, early)
         return await self._first(ctx, store)
+
+    async def _early(
+        self, ctx: StepContext, store: dict[str, Evidence], plan: EarlyExit
+    ) -> StepResult:
+        """One review of the alerting service's findings, with no follow-ups. Settled: the
+        report, a fix step if one fits, and the cancellations. Not settled: a summary only."""
+        findings = [f for dep in sorted(ctx.upstream_findings) for f in ctx.upstream_findings[dep]]
+        cited, rejected = await self._check(ctx, findings, store)
+        verdicts = await self._judge(ctx, [(f, f.evidence) for f in cited])
+        verified: list[Finding] = []
+        for finding, verdict in zip(cited, verdicts, strict=True):
+            kept = apply_verdict(finding, verdict, store)
+            if kept is None:
+                rejected.append(_rejected(finding, _why(verdict)))
+            else:
+                verified.append(kept)
+        review = Review(verified=tuple(verified), rejected=tuple(rejected))
+        report = build_report(verified, rejected, _ranking(ctx))
+        settled = confirms(report.confidence, report.verified, plan)
+        output: dict[str, JsonValue] = {
+            "summary": _summary(review, len(findings))
+            + (
+                f" Cause confirmed at {report.confidence:.2f}; the other steps are not needed."
+                if settled
+                else f" No cause at {plan.threshold:.2f} or above yet; the run goes on."
+            ),
+            "prompt": self._prompt_ref(),
+            "review": review.model_dump(mode="json"),
+            "early_exit": settled,
+        }
+        if not settled:
+            return StepResult(output=output, evidence=tuple(store.values()))
+        output["report"] = report.to_json()
+        return StepResult(
+            output=output,
+            evidence=tuple(store.values()),
+            new_steps=self._fix_step(ctx, report),
+            cancel=frozenset(plan.cancel),
+        )
 
     async def _first(self, ctx: StepContext, store: dict[str, Evidence]) -> StepResult:
         findings = [f for dep in sorted(ctx.upstream_findings) for f in ctx.upstream_findings[dep]]

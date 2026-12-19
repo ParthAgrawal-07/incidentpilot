@@ -22,6 +22,7 @@ from incidentpilot.agents.prompts import PromptRegistry
 from incidentpilot.agents.quoting import quote_untrusted
 from incidentpilot.domain.budget import Budget, BudgetExceededError, Usage
 from incidentpilot.domain.catalog import ServiceCatalog
+from incidentpilot.domain.early_exit import with_early_review
 from incidentpilot.domain.graph import TaskGraph
 from incidentpilot.domain.llm import LLMError, LLMRequest, LLMResponse, LLMTask, Message
 from incidentpilot.domain.memory import PastIncident
@@ -105,6 +106,7 @@ class Planner:
         memory: IncidentMemory | None = None,
         similar_limit: int = 3,
         template_alerts: frozenset[str] = frozenset(),
+        early_exit_confidence: float | None = None,
     ) -> None:
         if max_steps < 1:
             msg = f"max_steps must be at least 1, got {max_steps}"
@@ -117,6 +119,8 @@ class Planner:
         self._memory = memory
         self._similar_limit = similar_limit
         self._template_alerts = template_alerts
+        self._early_exit_confidence = early_exit_confidence
+        """With parallel_early_exit on (v2), the early critic's bar (ADR-0032); None is v1."""
 
     async def plan(
         self, alert: Alert, catalog: ServiceCatalog, budget: Budget | None = None
@@ -242,7 +246,10 @@ class Planner:
         review step carries what the ranking needs about this incident (ADR-0028)."""
         if not self._review:
             return graph
-        return with_review(graph, RankingContext.of(alert, catalog))
+        reviewed = with_review(graph, RankingContext.of(alert, catalog))
+        if self._early_exit_confidence is None:
+            return reviewed
+        return with_early_review(reviewed, alert.service, self._early_exit_confidence)
 
 
 def _describe(alert: Alert, catalog: ServiceCatalog, similar: Sequence[PastIncident] = ()) -> str:

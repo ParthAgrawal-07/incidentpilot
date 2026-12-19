@@ -99,6 +99,7 @@ async def live_core(alert: Alert, variant: CoreVariant, memory: IncidentMemory |
             memory=memory,
             similar_limit=settings.similar_incidents,
             template_alerts=settings.template_alerts,
+            early_exit_confidence=settings.early_exit_threshold(),
         )
         budget = default_budget(settings)
         plan = await planner.plan(alert, load_service_catalog(settings.catalog_path), budget)
@@ -107,7 +108,7 @@ async def live_core(alert: Alert, variant: CoreVariant, memory: IncidentMemory |
             InMemoryStateStore(),
             events,
             clock,
-            concurrency=settings.worker_concurrency,
+            concurrency=settings.step_concurrency(),
         )
         finished = await scheduler.execute(plan.start_run(clock.now(), budget))
     incident = past_incident(finished) if memory is not None else None
