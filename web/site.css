@@ -49,6 +49,12 @@ legend { float: left; width: 100%; font-weight: 750; font-size: 1.15rem; margin-
 .choice input:focus-visible { outline: 0; box-shadow: none; }
 fieldset:disabled .choice { cursor: default; }
 fieldset:disabled .choice:not(:has(:checked)) { opacity: .5; background: none; }
+legend ~ .own-key { clear: both; }
+.own-key { margin-top: .8rem; padding: .85rem; border-top: 1px solid var(--line); }
+.own-key summary { cursor: pointer; font-weight: 650; }
+.own-key label { display: block; margin-top: .8rem; font-weight: 650; }
+.own-key input { font: inherit; width: 100%; padding: .6rem .7rem; margin-top: .3rem; color: var(--ink); background: #fff; border: 2px solid #8da8a0; border-radius: 8px; }
+.own-key p { color: var(--soft); font-size: .92rem; line-height: 1.45; margin-top: .6rem; }
 .stage { background: var(--mist); padding: 1.6rem; display: flex; flex-direction: column; gap: 1.2rem; justify-content: space-between; }
 .map { width: 100%; height: auto; }
 .map path { fill: none; stroke: #8da8a0; stroke-width: 3; }

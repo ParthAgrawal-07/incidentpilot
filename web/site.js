@@ -63,6 +63,7 @@ function draw(status) {
     if (input) input.checked = true;
   }
   $("choices").disabled = view.busy;
+  $("own-key").hidden = !status.own_key;
   $("start").disabled = view.disabled;
   $("start").textContent = view.button;
   $("demo-note").textContent = view.note;
@@ -105,19 +106,37 @@ async function start(submit) {
     return;
   }
   const preset = new FormData($("demo")).get("preset");
+  const key = $("own-key").open ? $("groq-key").value.trim() : "";
+  if (key && !/^gsk_[A-Za-z0-9]{20,200}$/.test(key)) {
+    $("demo-note").textContent = "That does not look like a Groq key. It starts with gsk_.";
+    $("groq-key").focus();
+    return;
+  }
   $("start").disabled = true;
   try {
     const response = await fetch("/v1/demo/runs", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ preset }),
+      body: JSON.stringify(key ? { preset, groq_api_key: key } : { preset }),
     });
     if (response.status === 429) {
-      $("demo-note").textContent = "The limit for live demos is reached for today. Open a recorded investigation below.";
+      $("demo-note").textContent = key
+        ? "You have reached today's limit for demos on your own key. Open a recorded investigation below."
+        : "Today's free demos are used up. Use your own Groq key, or open a recorded investigation below.";
+      if (!key && last.own_key) $("own-key").open = true;
+      $("start").disabled = false;
+      return;
+    }
+    if (key && (response.status === 422 || response.status === 503)) {
+      $("demo-note").textContent = response.status === 422
+        ? "Groq did not accept this key. Check it and try again."
+        : "Groq could not check this key. Try again in a moment.";
+      $("start").disabled = false;
       return;
     }
     if (!response.ok && response.status !== 409) throw new Error(`HTTP ${response.status}`);
     mine = response.ok;
+    if (response.ok) $("groq-key").value = ""; // never kept on the page longer than needed
     if (response.ok) {
       last = await response.json();
       draw(last);

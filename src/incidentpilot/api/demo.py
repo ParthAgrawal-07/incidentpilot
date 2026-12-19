@@ -19,7 +19,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from incidentpilot.api.service import RunNotFoundError, RunService
 from incidentpilot.domain.models import Alert, Severity
@@ -107,6 +107,7 @@ class DemoStatus(BaseModel):
     presets: list[DemoPreset]
     current: DemoRun | None
     daily_limit: int
+    own_key: bool = Field(description="Whether a visitor may use their own Groq key.")
     error: str | None = Field(default=None, description="Why the last demo did not start its run.")
 
 
@@ -120,6 +121,13 @@ class DemoBusyError(Exception):
 
 class DemoLimitError(Exception):
     """Today's demos, or this visitor's, are used up."""
+
+
+class KeyRefusedError(Exception):
+    """Groq does not accept the visitor's key, or this server takes none."""
+
+
+KeyCheck = Callable[[SecretStr], Awaitable[bool]]
 
 
 @dataclass(frozen=True)
@@ -146,6 +154,8 @@ class DemoService:
         *,
         daily_limit: int = 20,
         visitor_limit: int = 3,
+        own_key_limit: int = 10,
+        key_check: KeyCheck | None = None,
         max_run_s: float = 600.0,
         timings: DemoTimings | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
@@ -154,6 +164,8 @@ class DemoService:
         self._environment = environment
         self._daily_limit = daily_limit
         self._visitor_limit = visitor_limit
+        self._own_key_limit = own_key_limit
+        self._key_check = key_check if runs.own_keys is not None else None
         self._max_run_s = max_run_s
         self._timings = timings or DemoTimings()
         self._sleep = sleep
@@ -167,11 +179,17 @@ class DemoService:
             presets=list(PRESETS.values()),
             current=self._current,
             daily_limit=self._daily_limit,
+            own_key=self._key_check is not None,
             error=self._error,
         )
 
-    async def start(self, preset_id: str, visitor: str) -> DemoStatus:
-        """Start a demo. Raises UnknownPresetError, DemoBusyError or DemoLimitError."""
+    async def start(
+        self, preset_id: str, visitor: str, model_key: SecretStr | None = None
+    ) -> DemoStatus:
+        """Start a demo, on the visitor's own Groq key if they gave one.
+
+        Raises UnknownPresetError, DemoBusyError, DemoLimitError or KeyRefusedError.
+        """
         preset = PRESETS.get(preset_id)
         if preset is None:
             raise UnknownPresetError(preset_id)
@@ -184,18 +202,24 @@ class DemoService:
         taken: list[str] = []
         try:
             day = self._runs.clock.now().date().isoformat()
-            taken.append(
-                await self._take(
-                    f"demo:{day}:visitor:{self._hash(visitor)}", self._visitor_limit, token
-                )
-            )
-            taken.append(await self._take(f"demo:{day}:all", self._daily_limit, token))
+            person = self._hash(visitor)
+            if model_key is None:
+                key = f"demo:{day}:visitor:{person}"
+                taken.append(await self._take(key, self._visitor_limit, token))
+                taken.append(await self._take(f"demo:{day}:all", self._daily_limit, token))
+            else:
+                # Not given back when the key is refused: this must not be a way to test keys.
+                await self._take(f"demo:{day}:own:{person}", self._own_key_limit, token)
+                if self._key_check is None or not await self._key_check(model_key):
+                    raise KeyRefusedError
         except BaseException:
             await self._release([*taken, LOCK_KEY], token)
             raise
         self._error = None
         self._current = DemoRun(preset=preset.id, stage=DemoStage.WARMING_UP)
-        self._task = asyncio.create_task(self._play(preset, token, taken), name="live-demo")
+        self._task = asyncio.create_task(
+            self._play(preset, token, taken, model_key), name="live-demo"
+        )
         return self.status()
 
     async def aclose(self) -> None:
@@ -224,7 +248,9 @@ class DemoService:
         for key in keys:
             await self._runs.idempotency.forget(key, token)
 
-    async def _play(self, preset: DemoPreset, token: str, taken: list[str]) -> None:
+    async def _play(
+        self, preset: DemoPreset, token: str, taken: list[str], model_key: SecretStr | None
+    ) -> None:
         started = False
         try:
             async with self._environment.traffic():
@@ -235,7 +261,11 @@ class DemoService:
                     preset.service, preset.fault, preset.params, duration_s
                 )
                 await self._sleep(self._timings.break_s)
-                run = (await self._runs.start(self._alert(preset), f"demo:{token}")).run
+                run = (
+                    await self._runs.start(
+                        self._alert(preset), f"demo:{token}", model_key=model_key
+                    )
+                ).run
                 started = True
                 self._stage(preset, DemoStage.INVESTIGATING, run.id)
                 await self._follow(run.id)
@@ -252,6 +282,8 @@ class DemoService:
     async def _reset(self, preset: DemoPreset, token: str, *, cooldown_s: float) -> None:
         run_id = self._current.run_id if self._current else None
         try:
+            if run_id is not None and self._runs.own_keys is not None:
+                await self._runs.own_keys.store.forget(run_id)
             await self._environment.restore()
             self._stage(preset, DemoStage.RESETTING, run_id)
             if cooldown_s:

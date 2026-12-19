@@ -39,6 +39,12 @@
             <label class="choice"><input type="radio" name="preset" value="charges-fail" data-service="payments" checked><span><b>Charges are failing</b>Shoppers reach the checkout, but payments returns errors.</span></label>
             <label class="choice"><input type="radio" name="preset" value="stock-is-slow" data-service="inventory"><span><b>Stock checks are slow</b>Every order still works, but inventory takes far too long.</span></label>
             <label class="choice"><input type="radio" name="preset" value="orders-time-out" data-service="orders"><span><b>Orders are timing out</b>Orders gives up on requests. Is it really orders at fault?</span></label>
+            <details id="own-key" class="own-key">
+              <summary>Use your own Groq key</summary>
+              <label for="groq-key">Groq API key</label>
+              <input id="groq-key" type="password" autocomplete="off" spellcheck="false" placeholder="gsk_…" aria-describedby="key-help">
+              <p id="key-help">With your key, the demo does not count towards our daily limit. Groq may charge you for it. We keep the key encrypted on our server for this one investigation, then delete it. You can <a href="https://console.groq.com/keys" target="_blank" rel="noopener">create a key just for this</a> and remove it afterwards.</p>
+            </details>
           </fieldset>
 
           <div class="stage">

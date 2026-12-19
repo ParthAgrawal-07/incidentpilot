@@ -124,7 +124,8 @@ anyone who has a run's id ([ADR-0035](adr/0035-public-read-only-run-page.md),
 [ADR-0036](adr/0036-public-live-demo.md)). Visitors can only pick one of three fixed failures of the
 demo shop: one at a time, 20 a day, 3 each. Change the limits with
 `INCIDENTPILOT_DEMO_DAILY_LIMIT` and `INCIDENTPILOT_DEMO_VISITOR_LIMIT`; a daily limit of 0 stops
-the demo. With the demo on, Alertmanager's own alerts start no runs. Starting runs from your own
+the demo. Groq's free tier has room for about 5 a day. Visitors can also enter their own Groq key
+([ADR-0037](adr/0037-visitors-own-groq-key.md)), which does not use yours. With the demo on, Alertmanager's own alerts start no runs. Starting runs from your own
 alerts, approvals, the webhook, Grafana and the databases stay private.
 
 1. Give the instance an Elastic IP and open ports 80 and 443 to everyone in its security group.

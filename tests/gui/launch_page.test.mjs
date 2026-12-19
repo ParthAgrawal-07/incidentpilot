@@ -9,7 +9,7 @@ const require = createRequire(new URL("../../tools/mermaid-check/package.json", 
 const { JSDOM } = require("jsdom");
 const web = (name) => readFileSync(new URL(`../../web/${name}`, import.meta.url), "utf8");
 const EXAMPLES = [{ id: "charges-fail", title: "T", alert: "A", finding: "<b>claim</b>", verdict: "V", facts: "F" }];
-const FREE = { presets: [], current: null, daily_limit: 20, error: null };
+const FREE = { presets: [], current: null, daily_limit: 5, own_key: true, error: null };
 const at = (stage, run_id = null) => ({ ...FREE, current: { preset: "stock-is-slow", stage, run_id } });
 
 async function page(status, post = { status: 202, body: at("warming_up") }) {
@@ -57,12 +57,46 @@ test("the limit and an offline server both point to the recordings", async () =>
   const full = await page(FREE, { status: 429, body: {} });
   full.$("demo").dispatchEvent(new full.window.Event("submit", { cancelable: true }));
   await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.match(full.$("demo-note").textContent, /limit .* recorded investigation/s);
+  assert.match(full.$("demo-note").textContent, /used up.*own Groq key.*recorded investigation/s);
   full.window.close();
   const offline = await page(null);
   assert.equal(offline.$("start").disabled, true);
   assert.match(offline.$("demo-note").textContent, /offline .* recorded investigations/s);
   offline.window.close();
+});
+
+test("a visitor's own key is checked, sent once and cleared", async () => {
+  const { window, sent, $ } = await page(FREE);
+  const submit = async () => {
+    $("demo").dispatchEvent(new window.Event("submit", { cancelable: true }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  };
+  $("own-key").open = true;
+  $("groq-key").value = "not-a-key";
+  await submit();
+  assert.deepEqual(sent, []);
+  assert.match($("demo-note").textContent, /does not look like/);
+  const key = "gsk_" + "a".repeat(30);
+  $("groq-key").value = ` ${key} `;
+  await submit();
+  assert.deepEqual(sent, [{ preset: "charges-fail", groq_api_key: key }]);
+  assert.equal($("groq-key").value, "");
+  assert.equal(window.localStorage.length + window.sessionStorage.length, 0);
+  window.close();
+});
+
+test("a refused key says so, and the box is hidden where keys are not taken", async () => {
+  const { window, $ } = await page(FREE, { status: 422, body: {} });
+  $("own-key").open = true;
+  $("groq-key").value = "gsk_" + "a".repeat(30);
+  $("demo").dispatchEvent(new window.Event("submit", { cancelable: true }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.match($("demo-note").textContent, /did not accept this key/);
+  assert.equal($("start").disabled, false);
+  window.close();
+  const off = await page({ ...FREE, own_key: false });
+  assert.equal(off.$("own-key").hidden, true);
+  off.window.close();
 });
 
 test("recorded findings are shown as text, never as HTML", async () => {

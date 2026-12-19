@@ -28,9 +28,11 @@ from incidentpilot.api.demo import (
     DemoLimitError,
     DemoService,
     DemoStage,
+    KeyCheck,
     UnknownPresetError,
 )
 from incidentpilot.api.schemas import AlertmanagerPayload
+from incidentpilot.api.service import OwnKeys
 from incidentpilot.domain.catalog import ServiceCatalog, ServiceInfo
 from incidentpilot.domain.run import RunStatus
 
@@ -73,7 +75,13 @@ class Shop:
 
 class Env:
     def __init__(
-        self, shop: Shop | None = None, *, daily_limit: int = 20, visitor_limit: int = 3
+        self,
+        shop: Shop | None = None,
+        *,
+        daily_limit: int = 20,
+        visitor_limit: int = 3,
+        own_keys: OwnKeys | None = None,
+        key_check: KeyCheck | None = None,
     ) -> None:
         names = ("gateway", "orders", "inventory", "payments")
         self.clock = Clock()
@@ -89,6 +97,7 @@ class Env:
             InMemoryIdempotencyStore(),
             self.clock,
             alerts_start_runs=False,
+            own_keys=own_keys,
         )
         self.gate = asyncio.Event()
         self.gate.set()
@@ -97,6 +106,8 @@ class Env:
             self.shop,
             daily_limit=daily_limit,
             visitor_limit=visitor_limit,
+            own_key_limit=2,
+            key_check=key_check,
             sleep=self._sleep,
         )
 

@@ -241,6 +241,12 @@ class Settings(BaseSettings):
     demo_visitor_limit: int = Field(
         default=3, ge=0, description="Live demos per visitor address and UTC day."
     )
+    demo_own_key_limit: int = Field(
+        default=10,
+        ge=0,
+        description="Live demos per visitor address and UTC day on the visitor's own Groq key;"
+        " these do not count towards the daily limit.",
+    )
     demo_service_url: str = Field(
         default="http://{service}:8000", description="Where the demo services listen."
     )

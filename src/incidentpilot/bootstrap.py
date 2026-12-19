@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 import httpx
 from fastapi import FastAPI
+from pydantic import SecretStr
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -21,6 +22,7 @@ from incidentpilot.adapters.demo_environment import HttpDemoEnvironment
 from incidentpilot.adapters.events import FanOutEventSink, LoggingEventSink
 from incidentpilot.adapters.fixed_temperature import FixedTemperatureLLM
 from incidentpilot.adapters.groq import DEFAULT_CATALOG, GroqLLMClient
+from incidentpilot.adapters.groq.key_check import GroqKeyCheck
 from incidentpilot.adapters.groq.prompt_guard import GroqPromptGuard
 from incidentpilot.adapters.incident_memory import RetrievalIncidentMemory
 from incidentpilot.adapters.mcp import McpToolPort, stdio_server
@@ -41,6 +43,7 @@ from incidentpilot.adapters.redis_cache import RedisCache
 from incidentpilot.adapters.redis_event_log import RedisRunEventLog
 from incidentpilot.adapters.redis_idempotency import RedisIdempotencyStore
 from incidentpilot.adapters.redis_queue import RedisRunQueue
+from incidentpilot.adapters.redis_run_keys import RedisRunKeyStore
 from incidentpilot.adapters.sandbox import DockerSandbox
 from incidentpilot.adapters.tracing import tracing
 from incidentpilot.agents.base import AgentDeps
@@ -52,6 +55,7 @@ from incidentpilot.agents.registry import agent_registry
 from incidentpilot.api import RunService, create_app
 from incidentpilot.api.approvals import FixReview
 from incidentpilot.api.demo import DemoService
+from incidentpilot.api.service import OwnKeys
 from incidentpilot.config import Optimization, Settings
 from incidentpilot.domain.budget import Budget
 from incidentpilot.domain.memory import RESOLVED, past_incident
@@ -71,6 +75,7 @@ from incidentpilot.domain.services import IncidentService
 from incidentpilot.mcp_servers.repo_runbook import load_runbooks, section_document
 from incidentpilot.orchestrator import DagScheduler, StepHandler, Worker
 from incidentpilot.orchestrator.caching import CachingLLMClient, CachingTools
+from incidentpilot.orchestrator.own_key import OwnKeyHandlers
 from incidentpilot.orchestrator.tracing import TracedLLMClient, TracedTools
 from incidentpilot.retrieval import (
     DocumentIndex,
@@ -189,17 +194,27 @@ async def llm_client(settings: Settings | None = None) -> AsyncIterator[LLMClien
     if resolved.groq_api_key is None:
         msg = "GROQ_API_KEY is not set; add it to your local .env"
         raise RuntimeError(msg)
-    catalog = DEFAULT_CATALOG.with_overrides(
-        requests_per_minute=resolved.llm_requests_per_minute,
-        tokens_per_minute=resolved.llm_tokens_per_minute,
-    )
     async with httpx.AsyncClient(timeout=resolved.llm_timeout_s) as http:
-        client: LLMClient = GroqLLMClient(
-            http, resolved.groq_api_key, catalog=catalog, base_url=resolved.groq_base_url
-        )
-        if resolved.llm_temperature is not None:
-            client = FixedTemperatureLLM(client, resolved.llm_temperature)
-        yield client
+        yield groq_client(http, resolved.groq_api_key, resolved)
+
+
+def groq_client(http: httpx.AsyncClient, key: SecretStr, settings: Settings) -> LLMClient:
+    """A client for one key, with its own client-side rate limits."""
+    catalog = DEFAULT_CATALOG.with_overrides(
+        requests_per_minute=settings.llm_requests_per_minute,
+        tokens_per_minute=settings.llm_tokens_per_minute,
+    )
+    client: LLMClient = GroqLLMClient(http, key, catalog=catalog, base_url=settings.groq_base_url)
+    if settings.llm_temperature is not None:
+        client = FixedTemperatureLLM(client, settings.llm_temperature)
+    return client
+
+
+def run_keys(settings: Settings, redis: Redis) -> RedisRunKeyStore | None:
+    """Where visitors' own keys are kept (ADR-0037), encrypted with the shared webhook secret."""
+    if settings.webhook_secret is None or not settings.webhook_secret.get_secret_value():
+        return None
+    return RedisRunKeyStore(redis, settings.webhook_secret)
 
 
 def default_budget(settings: Settings) -> Budget:
@@ -352,6 +367,7 @@ async def api_runtime(
         idempotency: IdempotencyStore
         memory: IncidentMemory | None
         log: RunEventLog
+        keys: RedisRunKeyStore | None = None
         if resolved.database_url is None:
             log = InMemoryRunEventLog(max_events=resolved.event_log_max_events)
             events = FanOutEventSink([LoggingEventSink(), log])
@@ -383,23 +399,34 @@ async def api_runtime(
             await migrate(engine)
             store, queue = PostgresStateStore(engine), RedisRunQueue(redis)
             idempotency = RedisIdempotencyStore(redis)
+            keys = run_keys(resolved, redis) if resolved.demo_enabled else None
             log = event_log(redis, resolved)
             memory = incident_memory(engine, resolved)
             cache = run_cache(resolved, redis)
-        fixes: FixReview | None = None
-        if resolved.fix_enabled:
-            http = await stack.enter_async_context(httpx.AsyncClient(timeout=30.0))
-            fixes = FixReview(RepoCodebase(resolved.repo_root), change_requests(resolved, http))
-        yield RunService(
-            Planner(
-                TracedLLMClient(cached_llm(model, resolved, cache)),
+
+        def planner(client: LLMClient) -> Planner:
+            return Planner(
+                TracedLLMClient(cached_llm(client, resolved, cache)),
                 PromptRegistry(),
                 max_steps=resolved.plan_max_steps,
                 template_alerts=resolved.template_alerts,
                 memory=memory,
                 similar_limit=resolved.similar_incidents,
                 early_exit_confidence=resolved.early_exit_threshold(),
-            ),
+            )
+
+        own_keys: OwnKeys | None = None
+        if keys is not None:
+            key_http = await stack.enter_async_context(
+                httpx.AsyncClient(timeout=resolved.llm_timeout_s)
+            )
+            own_keys = OwnKeys(keys, lambda key: planner(groq_client(key_http, key, resolved)))
+        fixes: FixReview | None = None
+        if resolved.fix_enabled:
+            http = await stack.enter_async_context(httpx.AsyncClient(timeout=30.0))
+            fixes = FixReview(RepoCodebase(resolved.repo_root), change_requests(resolved, http))
+        yield RunService(
+            planner(model),
             load_service_catalog(resolved.catalog_path),
             store,
             queue,
@@ -412,6 +439,7 @@ async def api_runtime(
             events=log,
             cache=cache,
             alerts_start_runs=not resolved.demo_enabled,
+            own_keys=own_keys,
         )
 
 
@@ -428,6 +456,8 @@ async def demo_runtime(settings: Settings, runs: RunService) -> AsyncIterator[De
             HttpDemoEnvironment(http, settings.demo_service_url, services),
             daily_limit=settings.demo_daily_limit,
             visitor_limit=settings.demo_visitor_limit,
+            own_key_limit=settings.demo_own_key_limit,
+            key_check=GroqKeyCheck(http, settings.groq_base_url),
             max_run_s=settings.run_max_wall_s or 600.0,
         )
         try:
@@ -507,19 +537,24 @@ async def _work_with(
         llm_client(resolved) as llm,
         tool_port() as tools,
         injection_classifier(resolved) as screen,
+        httpx.AsyncClient(timeout=resolved.llm_timeout_s) as http,
     ):
-        redis = (
-            Redis.from_url(resolved.redis_url.get_secret_value())
-            if resolved.optimized(Optimization.CACHE)
-            else None
-        )
+        redis = Redis.from_url(resolved.redis_url.get_secret_value())
         cache = run_cache(resolved, redis)
-        handlers = investigator_handlers(tools, llm, events, clock, resolved, screen, cache)
+
+        def build(client: LLMClient) -> Mapping[str, StepHandler]:
+            return investigator_handlers(tools, client, events, clock, resolved, screen, cache)
+
+        handlers = build(llm)
+        keys = run_keys(resolved, redis)
+        if keys is not None:
+            handlers = OwnKeyHandlers(
+                handlers, keys, lambda key: build(groq_client(http, key, resolved))
+            ).handlers()
         try:
             return await _serve(handlers, resolved, events, stop)
         finally:
-            if redis is not None:
-                await redis.aclose()
+            await redis.aclose()
 
 
 async def _serve(

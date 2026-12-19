@@ -5,8 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import UUID, uuid4
+
+from pydantic import SecretStr
 
 from incidentpilot.agents.planner import Planner
 from incidentpilot.api.approvals import FixReview, decide
@@ -22,6 +25,7 @@ from incidentpilot.domain.ports.clock import Clock
 from incidentpilot.domain.ports.event_log import RunEventLog
 from incidentpilot.domain.ports.idempotency import IdempotencyStore
 from incidentpilot.domain.ports.incident_memory import IncidentMemory
+from incidentpilot.domain.ports.run_keys import RunKeyStore
 from incidentpilot.domain.ports.run_queue import RunQueue
 from incidentpilot.domain.ports.state_store import DurableStateStore, StateStore
 from incidentpilot.domain.run import Run
@@ -42,6 +46,14 @@ class KeyReusedError(Exception):
 
 class RequestInProgressError(Exception):
     """The idempotency key's first request is still being planned."""
+
+
+@dataclass(frozen=True)
+class OwnKeys:
+    """What runs that bring their own model API key need (ADR-0037)."""
+
+    store: RunKeyStore
+    planner: Callable[[SecretStr], Planner]
 
 
 @dataclass(frozen=True)
@@ -70,6 +82,7 @@ class RunService:
         memory: IncidentMemory | None = None,
         cache: Cache | None = None,
         alerts_start_runs: bool = True,
+        own_keys: OwnKeys | None = None,
     ) -> None:
         self.planner = planner
         self.catalog = catalog
@@ -86,15 +99,30 @@ class RunService:
         """Where a decided run is remembered; an approved fix marks it human-confirmed."""
         self.cache = cache
         """The cache optimization's store, whose counters ``GET /metrics`` exports (IP-27)."""
+        self.own_keys = own_keys
         self.alerts_start_runs = alerts_start_runs
         """False on a public demo server: each demo raises its own alert (ADR-0036)."""
 
-    async def start(self, alert: Alert, key: str, budget: Budget | None = None) -> Started:
+    async def start(
+        self,
+        alert: Alert,
+        key: str,
+        budget: Budget | None = None,
+        *,
+        model_key: SecretStr | None = None,
+    ) -> Started:
         """Plan, save and queue a run for the alert, unless ``key`` already started one.
 
         Raises KeyReusedError when the key started a run for a different request, and
-        RequestInProgressError while the key's first request is still being planned.
+        RequestInProgressError while the key's first request is still being planned. With
+        ``model_key`` every model call of the run, planning included, uses that API key.
         """
+        planner = self.planner
+        if model_key is not None:
+            if self.own_keys is None:
+                msg = "this server takes no model keys"
+                raise ValueError(msg)
+            planner = self.own_keys.planner(model_key)
         chosen = budget or self.default_budget
         digest = _digest(alert, chosen)
         run_id = uuid4()
@@ -109,10 +137,12 @@ class RunService:
                 "plan",
                 {"incidentpilot.alert": alert.name, "incidentpilot.service": alert.service},
             ) as span:
-                plan = await self.planner.plan(alert, self.catalog, chosen)
+                plan = await planner.plan(alert, self.catalog, chosen)
                 span.set_attribute("incidentpilot.plan.source", plan.source.value)
                 span.set_attribute("incidentpilot.plan.steps", len(plan.graph.steps))
             run = plan.start_run(self.clock.now(), chosen, run_id=run_id)
+            if model_key is not None and self.own_keys is not None:
+                await self.own_keys.store.put(run.id, model_key)  # before a worker can claim it
             if isinstance(self.store, DurableStateStore):
                 await self.store.save_for_dispatch(run)
                 saved = True

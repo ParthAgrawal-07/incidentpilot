@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from importlib.metadata import PackageNotFoundError, version
@@ -9,6 +10,7 @@ from pathlib import Path
 from typing import Annotated
 from uuid import UUID
 
+import httpx
 from fastapi import Depends, FastAPI, Header, Request, Response, status
 from fastapi.responses import PlainTextResponse, RedirectResponse, StreamingResponse
 from pydantic import SecretStr, ValidationError
@@ -23,6 +25,7 @@ from incidentpilot.api.demo import (
     DemoLimitError,
     DemoService,
     DemoStatus,
+    KeyRefusedError,
     UnknownPresetError,
 )
 from incidentpilot.api.events import run_events
@@ -48,6 +51,8 @@ from incidentpilot.api.webhook import SIGNATURE_HEADER, authorized, bearer_match
 from incidentpilot.domain.fix import Decision
 from incidentpilot.domain.run import Run, RunStatus
 from incidentpilot.orchestrator.caching import prometheus_text
+
+logger = logging.getLogger(__name__)
 
 IDEMPOTENCY_KEY = "Idempotency-Key"
 MAX_KEY_LENGTH = 255
@@ -268,7 +273,7 @@ def create_app(
         "/v1/demo/runs",
         status_code=status.HTTP_202_ACCEPTED,
         tags=["demo"],
-        responses=problem_responses(404, 409, 422, 429),
+        responses=problem_responses(404, 409, 422, 429, 503),
     )
     async def start_demo(
         body: StartDemo,
@@ -277,9 +282,20 @@ def create_app(
     ) -> DemoStatus:
         """Break the demo shop in one of the fixed ways and investigate it. One at a time."""
         try:
-            return await live.start(body.preset, (visitor or "unknown")[:MAX_KEY_LENGTH])
+            return await live.start(
+                body.preset, (visitor or "unknown")[:MAX_KEY_LENGTH], body.groq_api_key
+            )
         except UnknownPresetError as exc:
             raise ProblemError(404, "unknown-preset", "No such demo", None) from exc
+        except KeyRefusedError as exc:
+            raise ProblemError(
+                422, "key-refused", "Groq did not accept this key", "check it and try again"
+            ) from exc
+        except httpx.HTTPError as exc:
+            logger.warning("could not check a visitor's key: %s", type(exc).__name__)
+            raise ProblemError(
+                503, "key-check-failed", "Groq could not check this key", "try again shortly"
+            ) from None
         except DemoBusyError as exc:
             raise ProblemError(
                 409, "demo-busy", "A demo is already running", "watch it, or try again in a minute"
