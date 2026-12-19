@@ -1,0 +1,39 @@
+# Changelog
+
+All notable changes, newest first. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [1.0.0] - unreleased
+
+The first complete release: six one-week sprints, 34 architecture decisions.
+
+### Added
+- **v2 optimizations** behind `INCIDENTPILOT_OPTIMIZATIONS` (IP-24 to IP-27): `make bench-compare`
+  (v1 vs v2 on the 15 nightly scenarios), `make profile` (py-spy flame graph), early exit after an
+  early critic with tuned fan-out (`parallel_early_exit`), Drain-style log template mining
+  (`log_templates`), and caching of window-pinned tool results and model replies (`cache`) with
+  `GET /metrics`.
+- **Launch** (IP-28): README with C4 diagrams and results, feature guide, demo script, this
+  changelog.
+- **Review follow-ups** (IP-29 to IP-37): configurable evidence per step, incremental checkpoints
+  in rows, ranking by causal evidence, log context and metric trends as screened evidence,
+  harder scenarios and a held-out set, a component ladder in the benchmark, a run page built
+  around the responder's decision.
+- **Evals and delivery** (IP-19 to IP-23): a 79-scenario benchmark with single-agent and
+  alert-only baselines, offline PR checks and nightly live evals, one OpenTelemetry trace per
+  run, live run events over SSE with a run page, and a LangGraph comparison.
+- **Review, fix and safety** (IP-15 to IP-18): a separate critic and the root-cause report, a
+  fix agent with a Docker sandbox and human approval, guardrails against prompt injection,
+  hybrid retrieval and incident memory.
+- **Tools and agents** (IP-10 to IP-14): Observability and Repo/Runbook MCP servers, a planner
+  with versioned prompts, logs, metrics and code agents with grounding, the HTTP API and the
+  Alertmanager webhook.
+- **Orchestrator** (IP-6 to IP-9): runs, task graphs and budgets; an async DAG scheduler with
+  retries and timeouts; checkpoints in Postgres and a leased run queue in Redis; the LLM port
+  with a Groq adapter, routing, fallback and rate limits.
+- **Foundation and demo system** (IP-1 to IP-5): hexagonal scaffold, tooling and CI; four demo
+  services with fault injection; Prometheus, Loki, Grafana and Alertmanager; a fault catalog
+  with labelled root causes.
+
+[1.0.0]: https://github.com/ParthAgrawal-07/incidentpilot/releases/tag/v1.0.0
