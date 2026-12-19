@@ -41,7 +41,7 @@ jobs:
       LOAD_DURATION: ${{ inputs.load_duration || '60' }}
       STRESS_MAX_USERS: ${{ inputs.stress_max_users || '200' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true

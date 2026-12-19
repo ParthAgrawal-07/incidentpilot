@@ -32,7 +32,7 @@ jobs:
     outputs:
       ids: ${{ steps.ids.outputs.ids }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
@@ -60,7 +60,7 @@ jobs:
       matrix:
         scenario: ${{ fromJSON(needs.scenarios.outputs.ids) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
