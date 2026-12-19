@@ -18,6 +18,13 @@ from incidentpilot.api.approvals import (
     FixesDisabledError,
     NotWaitingError,
 )
+from incidentpilot.api.demo import (
+    DemoBusyError,
+    DemoLimitError,
+    DemoService,
+    DemoStatus,
+    UnknownPresetError,
+)
 from incidentpilot.api.events import run_events
 from incidentpilot.api.problems import ProblemError, install_problem_handlers, problem_responses
 from incidentpilot.api.report import build_report, report_markdown
@@ -27,6 +34,7 @@ from incidentpilot.api.schemas import (
     Health,
     Report,
     RunView,
+    StartDemo,
     StartRun,
     WebhookResult,
 )
@@ -43,6 +51,8 @@ from incidentpilot.orchestrator.caching import prometheus_text
 
 IDEMPOTENCY_KEY = "Idempotency-Key"
 MAX_KEY_LENGTH = 255
+DEMO_VISITOR = "X-Demo-Visitor"
+"""Set by the public proxy (Caddyfile) to the visitor's address, for the per-visitor limit."""
 EVENTS_WAIT_S = 15.0
 """How long the event stream waits for news before it sends a keep-alive line."""
 
@@ -78,6 +88,16 @@ def get_service(request: Request) -> RunService:
 Service = Annotated[RunService, Depends(get_service)]
 
 
+def get_demo(request: Request) -> DemoService:
+    demo: DemoService | None = getattr(request.app.state, "demo", None)
+    if demo is None:
+        raise ProblemError(404, "demo-disabled", "There is no live demo on this server", None)
+    return demo
+
+
+Demo = Annotated[DemoService, Depends(get_demo)]
+
+
 async def _load(service: RunService, run_id: UUID) -> Run:
     try:
         return await service.get(run_id)
@@ -90,6 +110,7 @@ def create_app(
     *,
     webhook_secret: SecretStr | None = None,
     approval_token: SecretStr | None = None,
+    demo: DemoService | None = None,
     lifespan: Lifespan | None = None,
 ) -> FastAPI:
     """The API. Pass ``service`` directly (tests) or set ``app.state.service`` in ``lifespan``.
@@ -104,6 +125,7 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.service = service
+    app.state.demo = demo
     install_problem_handlers(app)
 
     @app.get("/healthz", tags=["health"])
@@ -236,6 +258,39 @@ def create_app(
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
+
+    @app.get("/v1/demo", tags=["demo"], responses=problem_responses(404))
+    async def demo_status(live: Demo) -> DemoStatus:
+        """The failures a visitor can pick, and the demo in progress, if any."""
+        return live.status()
+
+    @app.post(
+        "/v1/demo/runs",
+        status_code=status.HTTP_202_ACCEPTED,
+        tags=["demo"],
+        responses=problem_responses(404, 409, 422, 429),
+    )
+    async def start_demo(
+        body: StartDemo,
+        live: Demo,
+        visitor: Annotated[str | None, Header(alias=DEMO_VISITOR)] = None,
+    ) -> DemoStatus:
+        """Break the demo shop in one of the fixed ways and investigate it. One at a time."""
+        try:
+            return await live.start(body.preset, (visitor or "unknown")[:MAX_KEY_LENGTH])
+        except UnknownPresetError as exc:
+            raise ProblemError(404, "unknown-preset", "No such demo", None) from exc
+        except DemoBusyError as exc:
+            raise ProblemError(
+                409, "demo-busy", "A demo is already running", "watch it, or try again in a minute"
+            ) from exc
+        except DemoLimitError as exc:
+            raise ProblemError(
+                429,
+                "demo-limit",
+                "The demo limit for today is reached",
+                "the recorded investigations are still open to read",
+            ) from exc
 
     @app.get("/ui", include_in_schema=False)
     async def ui_page() -> Response:

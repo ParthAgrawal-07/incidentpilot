@@ -11,7 +11,7 @@ from uuid import uuid4
 import pytest
 import yaml
 
-from incidentpilot.api.app import UI_FILES, UI_HEADERS
+from incidentpilot.api.app import DEMO_VISITOR, UI_FILES, UI_HEADERS
 
 ROOT = Path(__file__).parents[2]
 CADDYFILE = (ROOT / "Caddyfile").read_text()
@@ -32,7 +32,8 @@ def _run_paths() -> re.Pattern[str]:
 
 def test_only_the_proxy_is_public() -> None:
     services = yaml.safe_load((ROOT / "compose.public.yaml").read_text())["services"]
-    assert set(services) == {"proxy"}
+    assert set(services) == {"api", "proxy"}
+    assert "ports" not in services["api"]
     assert services["proxy"]["ports"] == ["80:80", "443:443"]
     assert services["proxy"]["environment"]["PUBLIC_HOST"].startswith("${PUBLIC_HOST:?")
 
@@ -60,11 +61,14 @@ def test_proxy_hides_everything_else(path: str) -> None:
     assert not _run_paths().search(path)
 
 
-def test_proxy_only_lets_get_through() -> None:
+def test_proxy_only_lets_reads_and_the_demo_through() -> None:
     matchers = re.findall(r"^\t@\w+ \{(.*?)\n\t\}", CADDYFILE, re.DOTALL | re.MULTILINE)
-    assert len(matchers) == 2
-    assert all(re.search(r"^\s*method GET$", matcher, re.MULTILINE) for matcher in matchers)
-    assert CADDYFILE.count("reverse_proxy") == len(matchers)
+    posts = [m for m in matchers if re.search(r"^\s*method POST$", m, re.MULTILINE)]
+    gets = [m for m in matchers if re.search(r"^\s*method GET$", m, re.MULTILINE)]
+    assert len(matchers) == len(gets) + len(posts) == CADDYFILE.count("reverse_proxy")
+    assert [m.split("path ")[1].strip() for m in posts] == ["/v1/demo/runs"]
+    assert "max_size 1KB" in CADDYFILE
+    assert f"header_up {DEMO_VISITOR} " in CADDYFILE
     assert "respond 404" in CADDYFILE
 
 
@@ -77,7 +81,7 @@ def test_vercel_serves_the_run_page_with_the_api_headers() -> None:
         assert headers[name] == UI_HEADERS[name]
 
 
-def test_vercel_forwards_only_run_reads_over_https() -> None:
+def test_vercel_forwards_only_run_reads_and_the_demo_over_https() -> None:
     external = [r for r in _vercel()["rewrites"] if "://" in r["destination"]]
-    assert [r["source"] for r in external] == ["/v1/runs/:path*"]
-    assert external[0]["destination"].startswith("https://")
+    assert {r["source"] for r in external} == {"/v1/runs/:path*", "/v1/demo", "/v1/demo/runs"}
+    assert all(r["destination"].startswith("https://") for r in external)

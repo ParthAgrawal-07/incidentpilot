@@ -6,7 +6,9 @@
   "outputDirectory": "public",
   "rewrites": [
     { "source": "/ui", "destination": "/index.html" },
-    { "source": "/v1/runs/:path*", "destination": "https://13-210-133-51.sslip.io/v1/runs/:path*" }
+    { "source": "/v1/runs/:path*", "destination": "https://13-210-133-51.sslip.io/v1/runs/:path*" },
+    { "source": "/v1/demo", "destination": "https://13-210-133-51.sslip.io/v1/demo" },
+    { "source": "/v1/demo/runs", "destination": "https://13-210-133-51.sslip.io/v1/demo/runs" }
   ],
   "headers": [
     {

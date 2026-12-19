@@ -25,6 +25,14 @@ class StartRun(BaseModel):
     budget: Budget | None = Field(default=None, description="Defaults to the server's budget.")
 
 
+class StartDemo(BaseModel):
+    """POST /v1/demo/runs: which of the fixed failures to show."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    preset: str = Field(min_length=1, max_length=50)
+
+
 class DecideFix(BaseModel):
     """POST /v1/runs/{id}/approve or /reject: who decides, and why."""
 

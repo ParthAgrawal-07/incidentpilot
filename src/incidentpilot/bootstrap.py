@@ -17,6 +17,7 @@ from incidentpilot.adapters.catalog import load_service_catalog
 from incidentpilot.adapters.change_request import GitHubChangeRequest, LocalGitChangeRequest
 from incidentpilot.adapters.clock import SystemClock
 from incidentpilot.adapters.codebase import RepoCodebase
+from incidentpilot.adapters.demo_environment import HttpDemoEnvironment
 from incidentpilot.adapters.events import FanOutEventSink, LoggingEventSink
 from incidentpilot.adapters.fixed_temperature import FixedTemperatureLLM
 from incidentpilot.adapters.groq import DEFAULT_CATALOG, GroqLLMClient
@@ -50,6 +51,7 @@ from incidentpilot.agents.prompts import PromptRegistry
 from incidentpilot.agents.registry import agent_registry
 from incidentpilot.api import RunService, create_app
 from incidentpilot.api.approvals import FixReview
+from incidentpilot.api.demo import DemoService
 from incidentpilot.config import Optimization, Settings
 from incidentpilot.domain.budget import Budget
 from incidentpilot.domain.memory import RESOLVED, past_incident
@@ -409,7 +411,29 @@ async def api_runtime(
             memory=memory,
             events=log,
             cache=cache,
+            alerts_start_runs=not resolved.demo_enabled,
         )
+
+
+@asynccontextmanager
+async def demo_runtime(settings: Settings, runs: RunService) -> AsyncIterator[DemoService | None]:
+    """The public live demo (ADR-0036), or None while it is off."""
+    if not settings.demo_enabled:
+        yield None
+        return
+    async with httpx.AsyncClient(timeout=5.0) as http:
+        services = [service.name for service in runs.catalog.services]
+        demo = DemoService(
+            runs,
+            HttpDemoEnvironment(http, settings.demo_service_url, services),
+            daily_limit=settings.demo_daily_limit,
+            visitor_limit=settings.demo_visitor_limit,
+            max_run_s=settings.run_max_wall_s or 600.0,
+        )
+        try:
+            yield demo
+        finally:
+            await demo.aclose()
 
 
 def event_log(redis: Redis, settings: Settings) -> RedisRunEventLog:
@@ -440,10 +464,13 @@ def create_api(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         with tracing(resolved.otel_endpoint, f"{resolved.otel_service_name}-api"):
-            async with api_runtime(resolved, llm=llm, tools=tools) as service:
-                app.state.service = service
+            async with (
+                api_runtime(resolved, llm=llm, tools=tools) as service,
+                demo_runtime(resolved, service) as demo,
+            ):
+                app.state.service, app.state.demo = service, demo
                 yield
-                app.state.service = None
+                app.state.service = app.state.demo = None
 
     return create_app(
         webhook_secret=resolved.webhook_secret,

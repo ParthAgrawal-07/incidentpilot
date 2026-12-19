@@ -69,6 +69,7 @@ class RunService:
         events: RunEventLog | None = None,
         memory: IncidentMemory | None = None,
         cache: Cache | None = None,
+        alerts_start_runs: bool = True,
     ) -> None:
         self.planner = planner
         self.catalog = catalog
@@ -85,6 +86,8 @@ class RunService:
         """Where a decided run is remembered; an approved fix marks it human-confirmed."""
         self.cache = cache
         """The cache optimization's store, whose counters ``GET /metrics`` exports (IP-27)."""
+        self.alerts_start_runs = alerts_start_runs
+        """False on a public demo server: each demo raises its own alert (ADR-0036)."""
 
     async def start(self, alert: Alert, key: str, budget: Budget | None = None) -> Started:
         """Plan, save and queue a run for the alert, unless ``key`` already started one.
@@ -200,6 +203,9 @@ class RunService:
             fingerprint = item.fingerprint or _label_fingerprint(item.labels)
             if item.status != "firing":
                 outcomes.append(AlertOutcome(fingerprint=fingerprint, ignored="resolved"))
+                continue
+            if not self.alerts_start_runs:
+                outcomes.append(AlertOutcome(fingerprint=fingerprint, ignored="demo server"))
                 continue
             alert = to_alert(item)
             if alert is None:
