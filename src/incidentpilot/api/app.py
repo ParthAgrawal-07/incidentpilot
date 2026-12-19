@@ -10,7 +10,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, Request, Response, status
-from fastapi.responses import PlainTextResponse, StreamingResponse
+from fastapi.responses import PlainTextResponse, RedirectResponse, StreamingResponse
 from pydantic import SecretStr, ValidationError
 
 from incidentpilot.api.approvals import (
@@ -291,6 +291,11 @@ def create_app(
                 "The demo limit for today is reached",
                 "the recorded investigations are still open to read",
             ) from exc
+
+    @app.get("/", include_in_schema=False)
+    async def home() -> RedirectResponse:
+        """The run page links to the site's front page; on the API itself that is the run page."""
+        return RedirectResponse("/ui")
 
     @app.get("/ui", include_in_schema=False)
     async def ui_page() -> Response:

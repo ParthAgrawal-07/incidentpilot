@@ -169,7 +169,7 @@ also_copy = [
     "observability/", "config/",
     # Read by tests/unit/test_deploy_config.py and test_public_deploy_config.py.
     "compose.yaml", "compose.deploy.yaml", "compose.fixes.yaml", "Dockerfile", ".dockerignore",
-    ".env.example", "compose.public.yaml", "Caddyfile", "vercel.json",
+    ".env.example", "compose.public.yaml", "Caddyfile", "vercel.json", "web/",
 ]
 pytest_add_cli_args = ["-p", "no:cacheprovider", "-o", "addopts=", "-o", "timeout=60"]
 pytest_add_cli_args_test_selection = [

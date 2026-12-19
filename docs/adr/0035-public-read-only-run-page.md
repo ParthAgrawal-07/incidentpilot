@@ -33,7 +33,8 @@ of the idle CPU, close to what the instance earns in credits.
 ## Consequences
 - Anyone who has a run id can read its report, log excerpts included. Ids are random UUIDs and
   no route lists them, but a shared link is public. Use this only with the demo services.
-- Visitors cannot start, approve or reject anything. Alerts still start runs on their own.
+- Visitors cannot approve or reject anything, and can start only the fixed demos of
+  [ADR-0036](0036-public-live-demo.md).
 - The VM's public name is written in `vercel.json`; a new IP means changing it.
 - A new API route stays private until it is added to `Caddyfile`; unit tests check the list.
 - There is no rate limit on the public reads. Docker's memory limits and standard CPU credits

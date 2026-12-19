@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 from incidentpilot.api.app import DEMO_VISITOR, UI_FILES, UI_HEADERS
+from incidentpilot.api.demo import PRESETS
 
 ROOT = Path(__file__).parents[2]
 CADDYFILE = (ROOT / "Caddyfile").read_text()
@@ -74,11 +75,29 @@ def test_proxy_only_lets_reads_and_the_demo_through() -> None:
 
 def test_vercel_serves_the_run_page_with_the_api_headers() -> None:
     config = _vercel()
+    assert config["buildCommand"] == "sh web/build.sh"
+    build = (ROOT / "web/build.sh").read_text()
     for name in ("index.html", *UI_FILES):
-        assert f"src/incidentpilot/api/ui/{name}" in config["buildCommand"]
+        assert f'"$ui/{name}"' in build
     headers = {item["key"]: item["value"] for item in config["headers"][0]["headers"]}
-    for name in ("Content-Security-Policy", "X-Content-Type-Options", "Referrer-Policy"):
+    for name in ("X-Content-Type-Options", "Referrer-Policy"):
         assert headers[name] == UI_HEADERS[name]
+    policy = UI_HEADERS["Content-Security-Policy"] + "; font-src 'self'"
+    assert headers["Content-Security-Policy"] == policy
+
+
+def test_the_launch_page_offers_exactly_the_demo_presets() -> None:
+    page = (ROOT / "web/index.html").read_text(encoding="utf-8")
+    offered = re.findall(r'name="preset" value="([^"]+)" data-service="([^"]+)"', page)
+    assert offered == [(preset.id, preset.service) for preset in PRESETS.values()]
+    examples = ROOT / "web/examples"
+    assert set(json.loads((examples / "answers.json").read_text())) == set(PRESETS)
+    for example in json.loads((examples / "index.json").read_text(encoding="utf-8")):
+        saved = json.loads((examples / f"{example['id']}.json").read_text(encoding="utf-8"))
+        assert example["id"] in PRESETS
+        cause = saved["report"]["root_cause"]
+        assert example["finding"] == (cause and cause["claim"])
+        assert example["verdict"]
 
 
 def test_vercel_forwards_only_run_reads_and_the_demo_over_https() -> None:

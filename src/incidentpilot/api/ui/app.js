@@ -406,9 +406,39 @@ function addToTimeline(event) {
   $("timeline").prepend(item);
 }
 
+// ---------- the public demo (ADR-0036): the real cause, and recorded investigations ----------
+
+async function showAnswer(slug) {
+  // Only after the run has ended, so the reader can compare it with the report.
+  if (!slug) return;
+  try {
+    const answer = (await getJson("/examples/answers.json"))[slug];
+    if (!answer) return;
+    $("answer-text").textContent = answer;
+    $("answer").hidden = false;
+  } catch {
+    // Not the public site: there is no recorded answer to show.
+  }
+}
+
+async function showExample(slug, demo) {
+  $("run").hidden = false;
+  try {
+    const saved = await getJson(`/examples/${encodeURIComponent(slug)}.json`);
+    drawRun(saved.run);
+    drawReport(saved.report);
+    $("report-md").textContent = saved.markdown;
+    $("timeline").hidden = $("events-title").hidden = true;
+    $("live").textContent = `Recorded on ${new Date(saved.run.created_at).toLocaleDateString()}`;
+    await showAnswer(demo);
+  } catch (error) {
+    $("live").textContent = `Could not load this recording. ${error.message}`;
+  }
+}
+
 // ---------- wiring ----------
 
-function follow(runId) {
+function follow(runId, demo) {
   const base = `/v1/runs/${encodeURIComponent(runId)}`;
   let pending = null;
   let revision = 0;
@@ -474,6 +504,7 @@ function follow(runId) {
     $("live").textContent = `run ended (${status.replace("_", " ")})`;
     source.close();
     refresh();
+    showAnswer(demo);
   });
 
   $("decide").addEventListener("submit", async (submit) => {
@@ -517,10 +548,13 @@ function start() {
   window.addEventListener("offline", () => {
     $("live").textContent = "Offline: showing the run as last loaded.";
   });
-  const runId = new URLSearchParams(window.location.search).get("run");
+  const query = new URLSearchParams(window.location.search);
+  const runId = query.get("run");
   if (runId) {
     $("run-id").value = runId;
-    follow(runId);
+    follow(runId, query.get("demo"));
+  } else if (query.get("example")) {
+    showExample(query.get("example"), query.get("demo"));
   }
 }
 

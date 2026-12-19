@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IncidentPilot: finds out why production broke</title>
+  <meta name="description" content="IncidentPilot investigates production alerts and returns a root-cause report where every claim cites a log line, a metric or a commit. Break our demo shop and watch it work.">
+  <meta property="og:title" content="IncidentPilot: finds out why production broke">
+  <meta property="og:description" content="Break our demo shop and watch it find the cause, with evidence for every claim.">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/site.css">
+  <script src="/site.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#demo">Skip to the live demo</a>
+  <header class="top">
+    <div class="wrap bar">
+      <a class="brand" href="/">IncidentPilot</a>
+      <nav aria-label="Main">
+        <a href="#examples">Examples</a>
+        <a href="#how">How it works</a>
+        <a href="#self-host">Run it yourself</a>
+        <a href="https://github.com/ParthAgrawal-07/incidentpilot">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap">
+        <h1>Break our shop. Watch IncidentPilot find out why.</h1>
+        <p class="lede">When an alert fires, IncidentPilot reads the logs, metrics and code for you, then names the likely cause and shows the evidence. Try it on a small online shop that we keep running for this.</p>
+
+        <form id="demo" class="demo" aria-labelledby="demo-title">
+          <fieldset id="choices">
+            <legend id="demo-title">Pick something to go wrong</legend>
+            <label class="choice"><input type="radio" name="preset" value="charges-fail" data-service="payments" checked><span><b>Charges are failing</b>Shoppers reach the checkout, but payments returns errors.</span></label>
+            <label class="choice"><input type="radio" name="preset" value="stock-is-slow" data-service="inventory"><span><b>Stock checks are slow</b>Every order still works, but inventory takes far too long.</span></label>
+            <label class="choice"><input type="radio" name="preset" value="orders-time-out" data-service="orders"><span><b>Orders are timing out</b>Orders gives up on requests. Is it really orders at fault?</span></label>
+          </fieldset>
+
+          <div class="stage">
+            <svg id="map" class="map" viewBox="0 0 560 260" role="img" aria-label="The shop: the gateway calls orders, and orders calls inventory and payments.">
+              <g class="wires"><path d="M140 130H210"/><path d="M340 130C380 130 370 60 410 60"/><path d="M340 130C380 130 370 200 410 200"/></g>
+              <g class="node" data-service="gateway"><rect x="10" y="100" width="130" height="60" rx="10"/><text x="75" y="136">gateway</text></g>
+              <g class="node" data-service="orders"><rect x="210" y="100" width="130" height="60" rx="10"/><text x="275" y="136">orders</text></g>
+              <g class="node" data-service="inventory"><rect x="410" y="30" width="140" height="60" rx="10"/><text x="480" y="66">inventory</text></g>
+              <g class="node" data-service="payments"><rect x="410" y="170" width="140" height="60" rx="10"/><text x="480" y="206">payments</text></g>
+            </svg>
+            <ol id="steps" class="steps" hidden>
+              <li data-stage="warming_up">Sending normal shoppers</li>
+              <li data-stage="breaking">Breaking the shop</li>
+              <li data-stage="investigating">Investigating the alert</li>
+            </ol>
+            <div class="go">
+              <button id="start" type="submit">Break it and investigate</button>
+              <p id="demo-note" role="status">Takes about two to six minutes. Nothing real is harmed.</p>
+            </div>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <section id="examples" class="wrap block">
+      <h2>Real investigations, start to finish</h2>
+      <p class="intro">We broke the shop, IncidentPilot investigated, and we saved what it wrote, including where it fell short. Open one to see the evidence and what we really did.</p>
+      <ul id="example-list" class="examples"></ul>
+    </section>
+
+    <section id="how" class="wrap block">
+      <h2>What happens after an alert</h2>
+      <ol class="how">
+        <li><h3>It makes a plan</h3><p>From the alert and a map of your services, it decides which logs, metrics and code changes are worth checking.</p></li>
+        <li><h3>Agents look in parallel</h3><p>They query Prometheus, Loki and git. Each agent can only report what it can <mark>cite</mark>.</p></li>
+        <li><h3>A critic pushes back</h3><p>A separate reviewer checks every claim against its evidence, rejects the weak ones and ranks the rest.</p></li>
+        <li><h3>You decide</h3><p>You get a report with the likely cause. For a code change it can also test a fix, but only a person can approve it.</p></li>
+      </ol>
+    </section>
+
+    <section id="accuracy" class="wrap block">
+      <h2>How often it is right</h2>
+      <p class="intro">Better at finding where a problem is than exactly why. These are early results from 10 of our 79 test failures, each run once on an earlier version.</p>
+      <table>
+        <thead><tr><th scope="col">Question</th><th scope="col">First answer</th><th scope="col">In its top three</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Which service is at fault?</th><td>7 of 10</td><td>10 of 10</td></tr>
+          <tr><th scope="row">What exactly is the cause?</th><td>3 of 10</td><td>6 of 10</td></tr>
+        </tbody>
+      </table>
+      <p>A typical investigation took 85 seconds and cost less than one US cent. When the evidence is thin, the report says so instead of guessing. <a href="https://github.com/ParthAgrawal-07/incidentpilot/blob/main/docs/langgraph-comparison.md">See the full results</a>.</p>
+    </section>
+
+    <section id="self-host" class="own">
+      <div class="wrap">
+        <h2>Run it on your own services</h2>
+        <p>This site only investigates our demo shop. To point IncidentPilot at your own alerts, run it yourself. You need Docker, a free Groq API key, and Prometheus, Loki and Alertmanager.</p>
+        <pre tabindex="0"><code>git clone https://github.com/ParthAgrawal-07/incidentpilot.git
+cd incidentpilot
+cp .env.example .env   # then follow docs/deploy.md
+make deploy-up</code></pre>
+        <p class="links"><a href="https://github.com/ParthAgrawal-07/incidentpilot/blob/main/docs/deploy.md">Read the setup guide</a> <a href="https://github.com/ParthAgrawal-07/incidentpilot">View the code</a></p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap foot">
+    <p>Demo reports are public to anyone with their link and contain only data from the demo shop.</p>
+  </footer>
+</body>
+</html>

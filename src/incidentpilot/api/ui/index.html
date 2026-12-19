@@ -10,7 +10,7 @@
 <body>
   <a class="skip" href="#headline">Skip to the root cause</a>
   <header>
-    <h1>IncidentPilot</h1>
+    <h1><a href="/">IncidentPilot</a></h1>
     <form id="open-run">
       <label for="run-id">Run id</label>
       <input id="run-id" name="run" autocomplete="off" spellcheck="false" placeholder="paste a run id">
@@ -58,6 +58,11 @@
       </form>
     </section>
 
+    <section id="answer" class="answer" hidden aria-labelledby="answer-title">
+      <h2 id="answer-title">What we actually broke</h2>
+      <p id="answer-text"></p>
+    </section>
+
     <section aria-labelledby="story-title">
       <h2 id="story-title">What happened</h2>
       <ol id="incident-timeline" class="story"></ol>
@@ -76,7 +81,7 @@
       <ul id="rejected" class="rejected"></ul>
     </section>
 
-    <section aria-labelledby="run-title">
+    <section id="progress" aria-labelledby="run-title">
       <h2 id="run-title">Run</h2>
       <dl>
         <dt>Status</dt><dd><span id="status" class="badge">loading</span> <span id="reason"></span></dd>
@@ -89,9 +94,10 @@
         <summary>Full report (Markdown)</summary>
         <pre id="report-md"></pre>
       </details>
-      <h3>Run events</h3>
+      <h3 id="events-title">Run events</h3>
       <ol id="timeline" class="timeline" reversed></ol>
     </section>
   </main>
+  <p class="blank">Paste a run id above to open its investigation, or <a href="/">go to the front page</a>.</p>
 </body>
 </html>
