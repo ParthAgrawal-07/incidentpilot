@@ -14,8 +14,8 @@ The first complete release: six one-week sprints, 34 architecture decisions.
   early critic with tuned fan-out (`parallel_early_exit`), Drain-style log template mining
   (`log_templates`), and caching of window-pinned tool results and model replies (`cache`) with
   `GET /metrics`.
-- **Launch** (IP-28): README with C4 diagrams and results, feature guide, interview kit, demo
-  script, this changelog.
+- **Launch** (IP-28): README with C4 diagrams and results, feature guide, demo script, this
+  changelog.
 - **Review follow-ups** (IP-29 to IP-37): configurable evidence per step, incremental checkpoints
   in rows, ranking by causal evidence, log context and metric trends as screened evidence,
   harder scenarios and a held-out set, a component ladder in the benchmark, a run page built

@@ -195,5 +195,5 @@ One-VM deploy: [docs/deploy.md](docs/deploy.md). Every feature, setting and comm
 [Feature guide](docs/guide.md) · [Requirements](docs/requirements.md) ·
 [Architecture](docs/architecture/README.md) · [ADRs](docs/adr/) · [Testing](docs/testing.md) ·
 [Benchmark](benchmark/README.md) · [Performance](docs/perf/README.md) ·
-[Interview kit](docs/interview-kit.md) · [Demo script](docs/demo-script.md) ·
+[Demo script](docs/demo-script.md) ·
 [Changelog](CHANGELOG.md) · [CLAUDE.md](CLAUDE.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
