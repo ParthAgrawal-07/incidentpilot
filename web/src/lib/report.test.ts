@@ -1,0 +1,83 @@
+import { describe, expect, it } from "vitest";
+
+import { recording } from "./examples";
+import { alternatives, evidenceIndex, headline, levels, meters, readable, story } from "./report";
+import type { Report, RunStep } from "./types";
+
+const EMPTY: Report = { complete: false, reviewed: false, root_cause: null, findings: [] };
+const saved = recording("orders-time-out");
+if (!saved) throw new Error("the recording is missing");
+const { report, run } = saved;
+
+describe("the report", () => {
+  it("leads with the verified cause and links its evidence", () => {
+    const view = headline(report);
+    expect(view.state).toBe("verified");
+    expect(view.claim).toBe(report.root_cause?.claim);
+    const index = evidenceIndex(report);
+    expect(view.cites.every((key) => index.has(key))).toBe(true);
+  });
+
+  it("says when it is still looking and when it found nothing", () => {
+    expect(headline(EMPTY).state).toBe("pending");
+    expect(headline({ ...EMPTY, complete: true }).label).toBe("No root cause named");
+  });
+
+  it("lists each observation once, in time order, with anchors in that order", () => {
+    const items = [...evidenceIndex(report).values()];
+    expect(new Set(items.map((i) => i.key)).size).toBe(items.length);
+    const times = items.map((i) => Date.parse(i.observed_at));
+    expect(times).toEqual(times.toSorted((a, b) => a - b));
+    expect(items.map((i) => i.anchor)).toEqual(items.map((_, n) => `ev-${n + 1}`));
+  });
+
+  it("keeps the cause out of the alternatives and marks the alert in the story", () => {
+    expect(alternatives(report).map((a) => a.claim)).not.toContain(report.root_cause?.claim);
+    const marks = story(report, evidenceIndex(report)).map((entry) => entry.mark);
+    expect(marks).toContain("Alert fired");
+    expect(marks).toContain("First symptom");
+  });
+
+  it("shows what was spent against the budget", () => {
+    expect(meters(run).map((m) => m.label)).toEqual(["Tokens", "Cost", "Time"]);
+    expect(meters(run).every((m) => m.fraction !== null && m.fraction <= 1)).toBe(true);
+  });
+});
+
+describe("the plan", () => {
+  const step = (id: string, depends_on: string[] = []): RunStep => ({
+    id,
+    action: "a",
+    status: "pending",
+    depends_on,
+  });
+
+  it("puts each step after what it waits for", () => {
+    const columns = levels([step("c", ["a", "b"]), step("a"), step("b", ["a"])]);
+    expect(columns.map((column) => column.map((s) => s.id))).toEqual([["a"], ["b"], ["c"]]);
+  });
+
+  it("survives a plan that waits for itself", () => {
+    expect(levels([step("a", ["b"]), step("b", ["a"])]).flat()).toHaveLength(2);
+  });
+});
+
+describe("log lines and metrics in words", () => {
+  it("reads a JSON log line", () => {
+    const line = 'orders: {"service": "orders", "message": "call failed", "detail": "timed out"}';
+    expect(readable("loki", line)).toBe("orders: call failed (timed out)");
+  });
+
+  it("reads a line that lost its middle, and names the error at its end", () => {
+    const cut = 'payments: {"service": "payments", "message": "unhandled error", "error": "Trace…got -5"}';
+    expect(readable("loki", cut)).toContain("unhandled error (Trace…got -5)");
+    expect(readable("loki", 'x: {"message": "unhandled error", "rou…')).toBe("unhandled error");
+  });
+
+  it("reads a metric, and leaves anything else alone", () => {
+    const text = "{}: last 0.72, min 0, max 1, mean 0.725 over 59 points";
+    expect(readable("prometheus", text)).toBe("0.72 at the end, between 0 and 1, 0.725 on average");
+    expect(readable("loki", "plain text")).toBe("plain text");
+    expect(readable("git", "abc fix: x")).toBe("abc fix: x");
+  });
+});

@@ -1,0 +1,97 @@
+/** The parts of the API's answers that this site shows. */
+
+export interface Evidence {
+  id?: string | null;
+  source: string;
+  query: string;
+  summary: string;
+  observed_at: string;
+}
+
+export interface Finding {
+  claim: string;
+  service?: string | null;
+  category?: string | null;
+  role?: string | null;
+  confidence?: number | null;
+  evidence?: Evidence[];
+}
+
+export interface Ranked {
+  claim: string;
+  score: number;
+  signals: string[];
+}
+
+export interface Verified {
+  findings?: Finding[];
+  ranking?: Ranked[];
+  rejected_claims?: { claim: string; reason: string }[];
+  timeline?: { at: string; source: string; summary: string; evidence_id?: string | null }[];
+}
+
+export interface Alert {
+  name: string;
+  service: string;
+  summary?: string;
+  starts_at?: string;
+}
+
+export interface Report {
+  complete: boolean;
+  reviewed: boolean;
+  root_cause: Finding | null;
+  findings: Finding[];
+  alert?: Alert | null;
+  verified?: Verified | null;
+  configuration_guidance?: string | null;
+}
+
+export interface RunStep {
+  id: string;
+  action: string;
+  service?: string | null;
+  status: string;
+  attempts?: number;
+  depends_on?: string[];
+  error?: string | null;
+}
+
+export interface Run {
+  id: string;
+  status: string;
+  reason?: string | null;
+  trace_id?: string | null;
+  created_at?: string;
+  steps: RunStep[];
+  usage: { tokens?: number; cost_usd?: string | number; wall_s?: number };
+  budget: {
+    max_tokens?: number | null;
+    max_cost_usd?: string | number | null;
+    max_wall_s?: number | null;
+  };
+}
+
+export type RunEvent = { kind: string; at: string } & Record<string, unknown>;
+
+export type Stage = "warming_up" | "breaking" | "investigating" | "resetting";
+
+export interface DemoStatus {
+  current: { preset: string; stage: Stage; run_id: string | null } | null;
+  own_key: boolean;
+  error: string | null;
+}
+
+export interface Account {
+  email: string;
+}
+
+export interface HistoryEntry {
+  run_id: string;
+  preset: string;
+  title: string;
+  started_at: string;
+  status: string;
+  finding: string | null;
+  seconds: number;
+}
