@@ -1,0 +1,26 @@
+[
+  {
+    "id": "charges-fail",
+    "title": "Charges are failing",
+    "alert": "Alert: high error rate on payments",
+    "finding": "Payments service logged unhandled errors on the /charge route at 14:05:45–14:05:46, causing 500 responses.",
+    "verdict": "Right service, not the exact cause. It found the failing charges but not the setting behind them.",
+    "facts": "Took 42 seconds and cost $0.005."
+  },
+  {
+    "id": "orders-time-out",
+    "title": "Orders are timing out",
+    "alert": "Alert: high error rate on orders",
+    "finding": "The timeouts were due to the inventory service not responding within the expected window, as indicated by the timeout reason in the logs.",
+    "verdict": "Right. It saw that orders was failing because its calls to inventory timed out.",
+    "facts": "Took 281 seconds and cost $0.015."
+  },
+  {
+    "id": "stock-is-slow",
+    "title": "Stock checks are slow",
+    "alert": "Alert: high latency on inventory",
+    "finding": "Inventory p95 latency jumped to 2.4 s at 14:08:44, above the 500 ms threshold.",
+    "verdict": "Right service, not the exact cause. It found the slow database queries but led with the symptom.",
+    "facts": "Took 70 seconds and cost $0.005."
+  }
+]

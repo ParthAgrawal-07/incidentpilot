@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 from incidentpilot.domain.budget import Budget, Usage
 from incidentpilot.domain.findings import Finding
@@ -14,6 +15,8 @@ from incidentpilot.domain.fix import FIX_ACTION, Approval, FixProposal, SandboxR
 from incidentpilot.domain.models import Alert
 from incidentpilot.domain.review import EvidenceQuality, RootCauseReport
 from incidentpilot.domain.run import Run, RunStatus, StepStatus
+
+GROQ_KEY = re.compile(r"gsk_[A-Za-z0-9]{20,200}")
 
 
 class StartRun(BaseModel):
@@ -23,6 +26,27 @@ class StartRun(BaseModel):
 
     alert: Alert
     budget: Budget | None = Field(default=None, description="Defaults to the server's budget.")
+
+
+class StartDemo(BaseModel):
+    """POST /v1/demo/runs: which of the fixed failures to show."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    preset: str = Field(min_length=1, max_length=50)
+    groq_api_key: SecretStr | None = Field(
+        default=None,
+        description="Run the demo on this Groq key instead of the server's. Kept encrypted, for"
+        " this run only, and deleted when the demo ends.",
+    )
+
+    @field_validator("groq_api_key")
+    @classmethod
+    def _looks_like_a_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and not GROQ_KEY.fullmatch(value.get_secret_value()):
+            msg = "this does not look like a Groq API key"
+            raise ValueError(msg)
+        return value
 
 
 class DecideFix(BaseModel):

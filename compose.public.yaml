@@ -2,6 +2,11 @@
 # It is the only service published beyond 127.0.0.1, and Caddyfile lists every route it serves.
 
 services:
+  api:
+    environment:
+      # The live demo on the launch page (ADR-0036). Alertmanager's own alerts then start no runs.
+      INCIDENTPILOT_DEMO_ENABLED: "true"
+
   proxy:
     image: caddy:2.10-alpine
     environment:

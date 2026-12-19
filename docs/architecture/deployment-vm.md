@@ -10,7 +10,7 @@ flowchart LR
     you([You, over an SSH tunnel])
     groq[[Groq LLM API]]
     visitor([Anyone with a run id])
-    vercel[[Vercel: static run page]]
+    vercel[[Vercel: launch page and run page]]
 
     subgraph vm[Linux VM: compose.yaml + compose.deploy.yaml]
         subgraph demo[Demo services]
@@ -37,8 +37,8 @@ flowchart LR
     end
 
     visitor --> vercel
-    vercel -- "GET /v1/runs/{id}, HTTPS" --> proxy
-    proxy -- "read-only routes" --> api
+    vercel -- "run reads, capped demo, HTTPS" --> proxy
+    proxy -- "listed routes only" --> api
     you --> graf
     you --> api
     you --> jaeger

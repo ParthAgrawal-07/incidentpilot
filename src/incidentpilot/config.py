@@ -231,6 +231,26 @@ class Settings(BaseSettings):
         description="Least reranker score (0 to 1) for a past incident to be shown.",
     )
 
+    demo_enabled: bool = Field(
+        default=False,
+        description="Let anyone who can reach the API run the live demo"
+        " (INCIDENTPILOT_DEMO_ENABLED, ADR-0036). Alertmanager's alerts then start no runs:"
+        " each demo raises its own.",
+    )
+    demo_daily_limit: int = Field(default=20, ge=0, description="Live demos per UTC day.")
+    demo_visitor_limit: int = Field(
+        default=3, ge=0, description="Live demos per visitor address and UTC day."
+    )
+    demo_own_key_limit: int = Field(
+        default=10,
+        ge=0,
+        description="Live demos per visitor address and UTC day on the visitor's own Groq key;"
+        " these do not count towards the daily limit.",
+    )
+    demo_service_url: str = Field(
+        default="http://{service}:8000", description="Where the demo services listen."
+    )
+
     @field_validator("optimizations", mode="before")
     @classmethod
     def _split_optimizations(cls, value: Any) -> Any:

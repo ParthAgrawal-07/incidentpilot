@@ -1,25 +1,39 @@
+/* Colours and type match the launch page (web/site.css). Yellow marks the claim and, when a
+   citation is followed, the evidence behind it. */
 :root {
   color-scheme: light dark;
-  --bg: #f7f7f8; --panel: #fff; --text: #1d1d1f; --muted: #6b6b70; --line: #d9d9de;
-  --ok: #1a7f37; --bad: #c62828; --wait: #9a6700; --run: #0969da;
-  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --bg: #eaf1ee; --panel: #fff; --text: #14302b; --muted: #4b635e; --line: #cfdbd7;
+  --ok: #1a6b4f; --bad: #b8321b; --wait: #835700; --run: #0b5c74;
+  --bar: #0f3d36; --mark: #ffe14d; --on-mark: #14302b;
+  font-family: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
+  line-height: 1.5;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #111214; --panel: #1b1c1f; --text: #ececf0; --muted: #9a9aa2; --line: #33343a;
-    --ok: #3fb950; --bad: #f85149; --wait: #d29922; --run: #58a6ff;
+    --bg: #0c2420; --panel: #12312b; --text: #eaf1ee; --muted: #a3bab4; --line: #2b4d46;
+    --ok: #62cf9f; --bad: #ff8a73; --wait: #f0bd55; --run: #7cc9e2; --bar: #081a17;
   }
 }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--text); }
-header { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center;
-  padding: .75rem 1.5rem; border-bottom: 1px solid var(--line); background: var(--panel); }
-header h1 { font-size: 1.1rem; margin: 0; }
-header form { display: flex; gap: .5rem; align-items: center; flex: 1; }
-header input { flex: 1; max-width: 26rem; font-family: ui-monospace, monospace; }
-main { max-width: 72rem; margin: 0 auto; padding: 1rem 1.5rem 3rem; }
-section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
-  padding: .5rem 1rem 1rem; margin-top: 1rem; }
-h2 { font-size: 1rem; }
+header { display: flex; flex-wrap: wrap; gap: .75rem 2rem; align-items: center;
+  padding: .9rem 1.5rem; background: var(--bar); color: #fff; }
+header h1 { font-size: 1.2rem; font-weight: 800; letter-spacing: -.02em; margin: 0; }
+header h1 a { color: inherit; text-decoration: none; }
+header form { display: flex; gap: .5rem; align-items: center; flex: 1; justify-content: flex-end; }
+header input { flex: 1; max-width: 23rem; }
+main { max-width: 64rem; margin: 0 auto; padding: 1rem 1.5rem 3rem; }
+/* While the run works, its progress comes right after the incident; afterwards, last. */
+main:has(#status.running, #status.pending) { display: flex; flex-direction: column; }
+main:has(#status.running, #status.pending) > section { order: 2; }
+main:has(#status.running, #status.pending) > #incident { order: 0; }
+main:has(#status.running, #status.pending) > #progress { order: 1; }
+main:not([hidden]) ~ .blank { display: none; }
+.blank { max-width: 64rem; margin: 3rem auto; padding: 0 1.5rem; font-size: 1.15rem; }
+.blank a { color: inherit; }
+section { background: var(--panel); border-radius: 10px;
+  padding: .9rem 1.4rem 1.4rem; margin-top: 1rem; }
+h2 { font-size: 1.25rem; font-weight: 750; letter-spacing: -.01em; margin: .3rem 0 .6rem; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; margin: 0; }
 dt { color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; }
@@ -65,14 +79,17 @@ summary { cursor: pointer; color: var(--run); }
 .skip { position: absolute; left: -999px; }
 .skip:focus { left: 1rem; top: .5rem; background: var(--panel); padding: .3rem .6rem; z-index: 1; }
 :focus-visible { outline: 3px solid var(--run); outline-offset: 2px; }
+header :focus-visible { outline-color: var(--mark); }
 .incident-line { font-weight: 600; margin: .25rem 0; overflow-wrap: anywhere; }
 .live { color: var(--muted); font-size: .85rem; margin: 0 0 .5rem; }
-.headline { border-left: 6px solid var(--muted); padding: .25rem 1rem .5rem; }
-.headline h3 { font-size: 1.25rem; margin: .4rem 0; overflow-wrap: anywhere; }
+.headline { border-left: 0; padding: .25rem 0 .5rem; }
+.answer { background: var(--bar); color: #fff; }
+.answer p { margin: 0; max-width: 46rem; }
+.headline h3 { font-size: clamp(1.4rem, 3.4vw, 2.1rem); line-height: 1.25; letter-spacing: -.02em;
+  font-weight: 750; margin: .6rem 0; overflow-wrap: anywhere; }
+.headline:has(.verified) h3 { display: inline; background: var(--mark); color: var(--on-mark);
+  padding: .05em .2em; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .headline .meta { color: var(--muted); margin: .2rem 0; }
-.headline:has(.verified) { border-left-color: var(--ok); }
-.headline:has(.preliminary) { border-left-color: var(--wait); }
-.headline:has(.none) { border-left-color: var(--bad); }
 .verified { color: var(--ok); }
 .preliminary { color: var(--wait); }
 .none { color: var(--bad); }
@@ -88,9 +105,13 @@ summary { cursor: pointer; color: var(--run); }
 .story time { color: var(--muted); font-family: ui-monospace, monospace; }
 .story .mark { color: var(--run); }
 .story .source { color: var(--muted); font-size: .85rem; }
-.story .what { overflow-wrap: anywhere; flex: 1 1 20rem; }
+/* Long log lines are cut here; the evidence they link to has the whole text. */
+.story .what { overflow-wrap: anywhere; flex: 1 1 20rem; display: -webkit-box; overflow: hidden;
+  -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .evidence-list { padding-left: 1.5rem; }
-.evidence:target, .evidence[open] { outline: 1px solid var(--line); }
+.evidence[open] { outline: 1px solid var(--line); }
+.evidence:target { outline: 3px solid var(--mark); }
+.evidence:target summary { background: var(--mark); color: var(--on-mark); }
 .alternatives > li, .rejected > li { margin: .6rem 0; overflow-wrap: anywhere; }
 .alternatives .meta, .rejected .meta, .signals { color: var(--muted); font-size: .85rem; }
 .empty { color: var(--muted); }

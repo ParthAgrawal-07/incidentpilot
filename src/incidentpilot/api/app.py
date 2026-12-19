@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from importlib.metadata import PackageNotFoundError, version
@@ -9,14 +10,23 @@ from pathlib import Path
 from typing import Annotated
 from uuid import UUID
 
+import httpx
 from fastapi import Depends, FastAPI, Header, Request, Response, status
-from fastapi.responses import PlainTextResponse, StreamingResponse
+from fastapi.responses import PlainTextResponse, RedirectResponse, StreamingResponse
 from pydantic import SecretStr, ValidationError
 
 from incidentpilot.api.approvals import (
     ChangeRequestFailedError,
     FixesDisabledError,
     NotWaitingError,
+)
+from incidentpilot.api.demo import (
+    DemoBusyError,
+    DemoLimitError,
+    DemoService,
+    DemoStatus,
+    KeyRefusedError,
+    UnknownPresetError,
 )
 from incidentpilot.api.events import run_events
 from incidentpilot.api.problems import ProblemError, install_problem_handlers, problem_responses
@@ -27,6 +37,7 @@ from incidentpilot.api.schemas import (
     Health,
     Report,
     RunView,
+    StartDemo,
     StartRun,
     WebhookResult,
 )
@@ -41,8 +52,12 @@ from incidentpilot.domain.fix import Decision
 from incidentpilot.domain.run import Run, RunStatus
 from incidentpilot.orchestrator.caching import prometheus_text
 
+logger = logging.getLogger(__name__)
+
 IDEMPOTENCY_KEY = "Idempotency-Key"
 MAX_KEY_LENGTH = 255
+DEMO_VISITOR = "X-Demo-Visitor"
+"""Set by the public proxy (Caddyfile) to the visitor's address, for the per-visitor limit."""
 EVENTS_WAIT_S = 15.0
 """How long the event stream waits for news before it sends a keep-alive line."""
 
@@ -78,6 +93,16 @@ def get_service(request: Request) -> RunService:
 Service = Annotated[RunService, Depends(get_service)]
 
 
+def get_demo(request: Request) -> DemoService:
+    demo: DemoService | None = getattr(request.app.state, "demo", None)
+    if demo is None:
+        raise ProblemError(404, "demo-disabled", "There is no live demo on this server", None)
+    return demo
+
+
+Demo = Annotated[DemoService, Depends(get_demo)]
+
+
 async def _load(service: RunService, run_id: UUID) -> Run:
     try:
         return await service.get(run_id)
@@ -90,6 +115,7 @@ def create_app(
     *,
     webhook_secret: SecretStr | None = None,
     approval_token: SecretStr | None = None,
+    demo: DemoService | None = None,
     lifespan: Lifespan | None = None,
 ) -> FastAPI:
     """The API. Pass ``service`` directly (tests) or set ``app.state.service`` in ``lifespan``.
@@ -104,6 +130,7 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.service = service
+    app.state.demo = demo
     install_problem_handlers(app)
 
     @app.get("/healthz", tags=["health"])
@@ -236,6 +263,55 @@ def create_app(
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
+
+    @app.get("/v1/demo", tags=["demo"], responses=problem_responses(404))
+    async def demo_status(live: Demo) -> DemoStatus:
+        """The failures a visitor can pick, and the demo in progress, if any."""
+        return live.status()
+
+    @app.post(
+        "/v1/demo/runs",
+        status_code=status.HTTP_202_ACCEPTED,
+        tags=["demo"],
+        responses=problem_responses(404, 409, 422, 429, 503),
+    )
+    async def start_demo(
+        body: StartDemo,
+        live: Demo,
+        visitor: Annotated[str | None, Header(alias=DEMO_VISITOR)] = None,
+    ) -> DemoStatus:
+        """Break the demo shop in one of the fixed ways and investigate it. One at a time."""
+        try:
+            return await live.start(
+                body.preset, (visitor or "unknown")[:MAX_KEY_LENGTH], body.groq_api_key
+            )
+        except UnknownPresetError as exc:
+            raise ProblemError(404, "unknown-preset", "No such demo", None) from exc
+        except KeyRefusedError as exc:
+            raise ProblemError(
+                422, "key-refused", "Groq did not accept this key", "check it and try again"
+            ) from exc
+        except httpx.HTTPError as exc:
+            logger.warning("could not check a visitor's key: %s", type(exc).__name__)
+            raise ProblemError(
+                503, "key-check-failed", "Groq could not check this key", "try again shortly"
+            ) from None
+        except DemoBusyError as exc:
+            raise ProblemError(
+                409, "demo-busy", "A demo is already running", "watch it, or try again in a minute"
+            ) from exc
+        except DemoLimitError as exc:
+            raise ProblemError(
+                429,
+                "demo-limit",
+                "The demo limit for today is reached",
+                "the recorded investigations are still open to read",
+            ) from exc
+
+    @app.get("/", include_in_schema=False)
+    async def home() -> RedirectResponse:
+        """The run page links to the site's front page; on the API itself that is the run page."""
+        return RedirectResponse("/ui")
 
     @app.get("/ui", include_in_schema=False)
     async def ui_page() -> Response:

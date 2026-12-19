@@ -92,9 +92,14 @@ make deploy-smoke   # API, worker, git checkout, webhook, Alertmanager, runbook 
 `make deploy-smoke` calls no LLM. It also indexes the runbooks; run `make deploy-index` again
 later to add resolved incidents to hybrid search.
 
-On Groq's free tier, also set `INCIDENTPILOT_MAX_EVIDENCE=20` and
-`INCIDENTPILOT_MAX_EVIDENCE_CHARS=16000` in `.env`; without them Groq refuses larger requests and
-runs end as `partial`.
+On Groq's free tier, also set `INCIDENTPILOT_MAX_EVIDENCE=20`,
+`INCIDENTPILOT_MAX_EVIDENCE_CHARS=12000` and
+`INCIDENTPILOT_OPTIMIZATIONS=parallel_early_exit,log_templates,cache` in `.env`; without them Groq
+refuses requests over 8,000 tokens and runs end as `partial`. At 16000 a few were still refused.
+
+Also set `INCIDENTPILOT_OBS_MAX_LINE_CHARS=3500` and `INCIDENTPILOT_GUARD_MAX_CHARS=3500`. A Python
+traceback names the error on its last line, and the defaults (500 and 1500) cut the demo services'
+3,200-character tracebacks before it.
 
 ## 5. Use it from your laptop
 
@@ -112,11 +117,16 @@ at http://localhost:8080. To watch a real investigation, break a demo service
 (see [demo/README.md](../demo/README.md)) and wait for the alert, or follow the logs with
 `make deploy-logs`.
 
-## Public run page on Vercel (optional)
+## Public site on Vercel (optional)
 
-This makes finished and running investigations readable by anyone who has a run's id, and
-nothing else ([ADR-0035](adr/0035-public-read-only-run-page.md)). Starting runs, approvals, the
-webhook, Grafana and the databases stay private.
+This publishes the launch page in `web/` with a live demo, and makes investigations readable by
+anyone who has a run's id ([ADR-0035](adr/0035-public-read-only-run-page.md),
+[ADR-0036](adr/0036-public-live-demo.md)). Visitors can only pick one of three fixed failures of the
+demo shop: one at a time, 20 a day, 3 each. Change the limits with
+`INCIDENTPILOT_DEMO_DAILY_LIMIT` and `INCIDENTPILOT_DEMO_VISITOR_LIMIT`; a daily limit of 0 stops
+the demo. Groq's free tier has room for about 5 a day. Visitors can also enter their own Groq key
+([ADR-0037](adr/0037-visitors-own-groq-key.md)), which does not use yours. With the demo on, Alertmanager's own alerts start no runs. Starting runs from your own
+alerts, approvals, the webhook, Grafana and the databases stay private.
 
 1. Give the instance an Elastic IP and open ports 80 and 443 to everyone in its security group.
 2. In `.env`, set `PUBLIC_HOST` to a DNS name of that IP. Without a domain, sslip.io works:
@@ -124,9 +134,9 @@ webhook, Grafana and the databases stay private.
 3. `make deploy-up PUBLIC=1` adds the Caddy proxy, which gets its own TLS certificate. Pass
    `PUBLIC=1` on later `make deploy-up` and `make deploy-down` calls too.
 4. Put the same name in the `rewrites` of [`vercel.json`](../vercel.json) and import the
-   repository in Vercel. Vercel serves the page and forwards `/v1/runs/...` to the proxy.
+   repository in Vercel. Vercel serves the pages and forwards the run and demo routes to the proxy.
 
-A run's page is then `https://<project>.vercel.app/?run=<run id>`.
+A run's page is then `https://<project>.vercel.app/run?run=<run id>`.
 
 ## Fix proposals (optional)
 

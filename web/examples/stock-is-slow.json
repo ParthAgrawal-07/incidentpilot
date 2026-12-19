@@ -1,0 +1,630 @@
+{
+ "run": {
+  "id": "b18ac6f9-04ef-40bc-a0f1-f9111d783fcd",
+  "trace_id": "b18ac6f904ef40bca0f1f9111d783fcd",
+  "status": "succeeded",
+  "reason": null,
+  "created_at": "2026-12-19T14:08:45.273357Z",
+  "prompts": [
+   "planner/v3"
+  ],
+  "usage": {
+   "tokens": 16833,
+   "cost_usd": "0.00494435",
+   "steps": 4,
+   "wall_s": 70.4820838579999
+  },
+  "budget": {
+   "max_tokens": 60000,
+   "max_cost_usd": "0.25",
+   "max_steps": 14,
+   "max_wall_s": 600.0
+  },
+  "steps": [
+   {
+    "id": "metrics-inventory",
+    "action": "metrics_agent",
+    "service": "inventory",
+    "depends_on": [],
+    "status": "succeeded",
+    "attempts": 1,
+    "error": null
+   },
+   {
+    "id": "logs-inventory",
+    "action": "logs_agent",
+    "service": "inventory",
+    "depends_on": [
+     "metrics-inventory"
+    ],
+    "status": "succeeded",
+    "attempts": 1,
+    "error": null
+   },
+   {
+    "id": "metrics-orders",
+    "action": "metrics_agent",
+    "service": "orders",
+    "depends_on": [
+     "critic-early",
+     "metrics-inventory"
+    ],
+    "status": "cancelled",
+    "attempts": 0,
+    "error": "not needed: critic-early confirmed the root cause"
+   },
+   {
+    "id": "logs-orders",
+    "action": "logs_agent",
+    "service": "orders",
+    "depends_on": [
+     "critic-early",
+     "metrics-orders"
+    ],
+    "status": "cancelled",
+    "attempts": 0,
+    "error": "not needed: critic-early confirmed the root cause"
+   },
+   {
+    "id": "code-inventory",
+    "action": "code_agent",
+    "service": "inventory",
+    "depends_on": [
+     "logs-inventory"
+    ],
+    "status": "succeeded",
+    "attempts": 1,
+    "error": null
+   },
+   {
+    "id": "critic",
+    "action": "critic",
+    "service": null,
+    "depends_on": [
+     "code-inventory",
+     "critic-early",
+     "logs-inventory",
+     "logs-orders",
+     "metrics-inventory",
+     "metrics-orders"
+    ],
+    "status": "cancelled",
+    "attempts": 0,
+    "error": "not needed: critic-early confirmed the root cause"
+   },
+   {
+    "id": "critic-early",
+    "action": "critic",
+    "service": null,
+    "depends_on": [
+     "code-inventory",
+     "logs-inventory",
+     "metrics-inventory"
+    ],
+    "status": "succeeded",
+    "attempts": 1,
+    "error": null
+   }
+  ],
+  "fix": null
+ },
+ "report": {
+  "run_id": "b18ac6f9-04ef-40bc-a0f1-f9111d783fcd",
+  "trace_id": "b18ac6f904ef40bca0f1f9111d783fcd",
+  "status": "succeeded",
+  "complete": true,
+  "reason": null,
+  "alert": {
+   "name": "HighLatency",
+   "service": "inventory",
+   "severity": "critical",
+   "summary": "inventory p95 latency is above 500 ms",
+   "labels": {
+    "service": "inventory",
+    "alertname": "HighLatency"
+   },
+   "starts_at": "2026-12-19T14:08:44.108271Z"
+  },
+  "root_cause": {
+   "role": null,
+   "step_id": "metrics-inventory",
+   "claim": "Inventory p95 latency jumped to 2.4 s at 14:08:44, above the 500 ms threshold.",
+   "service": "inventory",
+   "category": "application",
+   "confidence": 0.95,
+   "evidence": [
+    {
+     "id": "metric:8571cb933e322635",
+     "source": "prometheus",
+     "query": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{service=\"inventory\"}[1m])))",
+     "summary": "{}: last 2.4, min 0.009748, max 2.425, mean 0.9044 over 61 points\nTrend around 14:08:44Z: before 2.4 at 14:08:44Z",
+     "observed_at": "2026-12-19T14:08:44.108000Z"
+    }
+   ],
+   "contradicted_by": []
+  },
+  "findings": [
+   {
+    "role": null,
+    "step_id": "metrics-inventory",
+    "claim": "Inventory p95 latency jumped to 2.4 s at 14:08:44, above the 500 ms threshold.",
+    "service": "inventory",
+    "category": "application",
+    "confidence": 0.95,
+    "evidence": [
+     {
+      "id": "metric:8571cb933e322635",
+      "source": "prometheus",
+      "query": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{service=\"inventory\"}[1m])))",
+      "summary": "{}: last 2.4, min 0.009748, max 2.425, mean 0.9044 over 61 points\nTrend around 14:08:44Z: before 2.4 at 14:08:44Z",
+      "observed_at": "2026-12-19T14:08:44.108000Z"
+     }
+    ],
+    "contradicted_by": []
+   },
+   {
+    "role": null,
+    "step_id": "logs-inventory",
+    "claim": "Inventory logged slow query warnings starting at 14:08:35.895, with query durations exceeding 1505 ms.",
+    "service": "inventory",
+    "category": "application",
+    "confidence": 0.9,
+    "evidence": [
+     {
+      "id": "log:3bf9ab224efc3871",
+      "source": "loki",
+      "query": "{service=\"inventory\", level=~\"error|warning|critical\"}",
+      "summary": "inventory: {\"ts\": \"2026-12-19T14:08:35.895345+00:00\", \"level\": \"warning\", \"service\": \"inventory\", \"trace_id\": \"7664f0bcb8e5404c9b4573d4531656c6\", \"message\": \"slow query\", \"query\": \"select_stock\", \"ms\": 1505.6163179997384}",
+      "observed_at": "2026-12-19T14:08:35.895729Z"
+     }
+    ],
+    "contradicted_by": []
+   },
+   {
+    "role": null,
+    "step_id": "logs-inventory",
+    "claim": "Inventory continued to log slow query warnings at 14:08:44.914, with durations around 1505 ms.",
+    "service": "inventory",
+    "category": "application",
+    "confidence": 0.8,
+    "evidence": [
+     {
+      "id": "log:672ebea01a054def",
+      "source": "loki",
+      "query": "{service=\"inventory\", level=~\"error|warning|critical\"}",
+      "summary": "inventory: {\"ts\": \"2026-12-19T14:08:44.914213+00:00\", \"level\": \"warning\", \"service\": \"inventory\", \"trace_id\": \"97d994acdcee4a61a9fb123496b956dd\", \"message\": \"slow query\", \"query\": \"select_stock\", \"ms\": 1505.1861930000996}\n14:08:44Z {\"ts\": \"2026-12-19T14:08:44.512095+00:00\", \"level\": \"info\", \"service\": \"inventory\", \"trace_id\": \"6653493b062c4b5c8ad49495e846d8a6\", \"message\": \"request\", \"method\": \"GET\", \"route\": \"/stock/widget\", \"status\": 200, \"duration_ms\": 1505.55}\n14:08:44Z {\"ts\": \"2026-12-19T14:08:44.714297+00:00\", \"level\": \"warning\", \"service\": \"inventory\", \"trace_id\": \"9642d7fd7fa74836a4b00267e9ad0cec\", \"message\": \"slow query\", \"query\": \"select_stock\", \"ms\": 1505.9975989997838}\n14:08:44Z {\"ts\": \"2026-12-19T14:08:44.714684+00:00\", \"level\": \"info\", \"service\": \"inventory\", \"trace_id\": \"9642d7fd7fa74836a4b00267e9ad0cec\", \"message\": \"request\", \"method\": \"GET\", \"route\": \"/stock/doohickey\", \"status\": 200, \"duration_ms\": 1506.72}\n14:08:44Z {\"ts\": \"2026-12-19T14:08:44.914213+00:00\", \"level\": \"warning\", \"service\": \"inventory\", \"trace_id\": \"97d994acdcee4a61a9fb123496b956dd\", \"message\": \"slow query\", \"query\": \"select_stock\", \"ms\": 1505.1861930000996}",
+      "observed_at": "2026-12-19T14:08:44.915258Z"
+     }
+    ],
+    "contradicted_by": []
+   },
+   {
+    "role": null,
+    "step_id": "code-inventory",
+    "claim": "Runbook suggests verifying whether recent code introduced an N+1 query pattern that could amplify slow queries.",
+    "service": "inventory",
+    "category": "application",
+    "confidence": 0.7,
+    "evidence": [
+     {
+      "id": "runbook:bad-deploy#likely-causes",
+      "source": "runbooks",
+      "query": "HighLatency inventory What recent code changes or deployments to inventory could have introduced latency?",
+      "summary": "A recent commit broke a service: Likely causes\n- A changed check rejects values that are still valid in production config.\n- A loop issues one query per item (an N+1 pattern), so each request makes many slow calls.",
+      "observed_at": "2026-12-19T14:08:46.715739Z"
+     }
+    ],
+    "contradicted_by": []
+   },
+   {
+    "role": "uncertain",
+    "step_id": "code-inventory",
+    "claim": "Commit 1bf8a9b added a SLOW_QUERY fault with a default 1500 ms delay, which can cause database queries to exceed 1.5 s and raise slow‑query warnings.",
+    "service": "inventory",
+    "category": "code_change",
+    "confidence": 0.45,
+    "evidence": [
+     {
+      "id": "commit:1bf8a9be6cf599e2b529d3fa8ccfaaf19a01b32a",
+      "source": "git",
+      "query": "commits to inventory since 2026-12-12T14:08:44.108271+00:00",
+      "summary": "1bf8a9b feat: add harder benchmark scenarios and a held-out set (ParthAgrawal-07, 2026-12-18)",
+      "observed_at": "2026-12-18T21:40:44+05:30"
+     },
+     {
+      "id": "code:demo/common/faults.py@1bf8a9b#L22-L33",
+      "source": "git",
+      "query": "diff of 1bf8a9be6cf599e2b529d3fa8ccfaaf19a01b32a in demo",
+      "summary": "modified demo/common/faults.py lines 22-33 in 1bf8a9b class FaultType(StrEnum):\n     BAD_CONFIG = \"bad_config\"\n     DEPENDENCY_TIMEOUT = \"dependency_timeout\"\n     SLOW_QUERY = \"slow_query\"\n+    QUIET_LOGS = \"quiet_logs\"\n+    \"\"\"The service writes no log lines, as if its log shipping broke.\"\"\"\n+    QUIET_METRICS = \"quiet_metrics\"\n+    \"\"\"/metrics answers with no samples: the scrape succeeds, so ``up`` stays 1.\"\"\"\n+    LOG_NOISE = \"log_noise\"\n+    \"\"\"A healthy service logs a misleading error on some requests; it still answers fine.\"\"\"\n \n \n # Default parameters per fault, overridable in the request's params.",
+      "observed_at": "2026-12-18T21:40:44+05:30"
+     },
+     {
+      "id": "code:demo/common/faults.py@1bf8a9b#L38-L46",
+      "source": "git",
+      "query": "diff of 1bf8a9be6cf599e2b529d3fa8ccfaaf19a01b32a in demo",
+      "summary": "modified demo/common/faults.py lines 38-46 in 1bf8a9b DEFAULT_PARAMS: dict[FaultType, dict[str, float | str]] = {\n     FaultType.BAD_CONFIG: {\"key\": \"fee_percent\", \"value\": \"-5\"},\n     FaultType.DEPENDENCY_TIMEOUT: {\"target\": \"*\"},\n     FaultType.SLOW_QUERY: {\"ms\": 1500.0},\n+    FaultType.QUIET_LOGS: {},\n+    FaultType.QUIET_METRICS: {},\n+    FaultType.LOG_NOISE: {\"message\": \"cache refresh failed: connection reset\", \"rate\": 0.5},\n }\n \n ",
+      "observed_at": "2026-12-18T21:40:44+05:30"
+     }
+    ],
+    "contradicted_by": []
+   },
+   {
+    "role": "uncertain",
+    "step_id": "code-inventory",
+    "claim": "The same commit added a QUIET_LOGS fault that suppresses log output, which could hide latency‑related logs but does not directly cause latency.",
+    "service": "inventory",
+    "category": "config",
+    "confidence": 0.2,
+    "evidence": [
+     {
+      "id": "code:demo/common/faults.py@1bf8a9b#L22-L33",
+      "source": "git",
+      "query": "diff of 1bf8a9be6cf599e2b529d3fa8ccfaaf19a01b32a in demo",
+      "summary": "modified demo/common/faults.py lines 22-33 in 1bf8a9b class FaultType(StrEnum):\n     BAD_CONFIG = \"bad_config\"\n     DEPENDENCY_TIMEOUT = \"dependency_timeout\"\n     SLOW_QUERY = \"slow_query\"\n+    QUIET_LOGS = \"quiet_logs\"\n+    \"\"\"The service writes no log lines, as if its log shipping broke.\"\"\"\n+    QUIET_METRICS = \"quiet_metrics\"\n+    \"\"\"/metrics answers with no samples: the scrape succeeds, so ``up`` stays 1.\"\"\"\n+    LOG_NOISE = \"log_noise\"\n+    \"\"\"A healthy service logs a misleading error on some requests; it still answers fine.\"\"\"\n \n \n # Default parameters per fault, overridable in the request's params.",
+      "observed_at": "2026-12-18T21:40:44+05:30"
+     },
+     {
+      "id": "code:demo/common/faults.py@1bf8a9b#L38-L46",
+      "source": "git",
+      "query": "diff of 1bf8a9be6cf599e2b529d3fa8ccfaaf19a01b32a in demo",
+      "summary": "modified demo/common/faults.py lines 38-46 in 1bf8a9b DEFAULT_PARAMS: dict[FaultType, dict[str, float | str]] = {\n     FaultType.BAD_CONFIG: {\"key\": \"fee_percent\", \"value\": \"-5\"},\n     FaultType.DEPENDENCY_TIMEOUT: {\"target\": \"*\"},\n     FaultType.SLOW_QUERY: {\"ms\": 1500.0},\n+    FaultType.QUIET_LOGS: {},\n+    FaultType.QUIET_METRICS: {},\n+    FaultType.LOG_NOISE: {\"message\": \"cache refresh failed: connection reset\", \"rate\": 0.5},\n }\n \n ",
+      "observed_at": "2026-12-18T21:40:44+05:30"
+     }
+    ],
+    "contradicted_by": []
+   }
+  ],
+  "reviewed": true,
+  "verified": {
+   "root_cause": "Inventory p95 latency jumped to 2.4 s at 14:08:44, above the 500 ms threshold.",
+   "service": "inventory",
+   "category": "application",
+   "confidence": 0.95,
+   "evidence": [
+    {
+     "id": "metric:8571cb933e322635",
+     "source": "prometheus",
+     "query": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{service=\"inventory\"}[1m])))",
+     "summary": "{}: last 2.4, min 0.009748, max 2.425, mean 0.9044 over 61 points\nTrend around 14:08:44Z: before 2.4 at 14:08:44Z",
+     "observed_at": "2026-12-19T14:08:44.108000Z"
+    }
+   ],
+   "findings": [
+    {
+     "role": null,
+     "step_id": "metrics-inventory",
+     "claim": "Inventory p95 latency jumped to 2.4 s at 14:08:44, above the 500 ms threshold.",
+     "service": "inventory",
+     "category": "application",
+     "confidence": 0.95,
+     "evidence": [
+      {
+       "id": "metric:8571cb933e322635",
+       "source": "prometheus",
+       "query": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{service=\"inventory\"}[1m])))",
+       "summary": "{}: last 2.4, min 0.009748, max 2.425, mean 0.9044 over 61 points\nTrend around 14:08:44Z: before 2.4 at 14:08:44Z",
+       "observed_at": "2026-12-19T14:08:44.108000Z"
+      }
+     ],
+     "contradicted_by": []
+    },
+    {
+     "role": null,
+     "step_id": "logs-inventory",
+     "claim": "Inventory logged slow query warnings starting at 14:08:35.895, with query durations exceeding 1505 ms.",
+     "service": "inventory",
+     "category": "application",
+     "confidence": 0.9,
+     "evidence": [
+      {
+       "id": "log:3bf9ab224efc3871",
+       "source": "loki",
+       "query": "{service=\"inventory\", level=~\"error|warning|critical\"}",
+       "summary": "inventory: {\"ts\": \"2026-12-19T14:08:35.895345+00:00\", \"level\": \"warning\", \"service\": \"inventory\", \"trace_id\": \"7664f0bcb8e5404c9b4573d4531656c6\", \"message\": \"slow query\", \"query\": \"select_stock\", \"ms\": 1505.6163179997384}",
+       "observed_at": "2026-12-19T14:08:35.895729Z"
+      }
+     ],
+     "contradicted_by": []
+    },
+    {
+     "role": null,
+     "step_id": "logs-inventory",
+     "claim": "Inventory continued to log slow query warnings at 14:08:44.914, with durations around 1505 ms.",
+     "service": "inventory",
+     "category": "application",
+     "confidence": 0.8,
+     "evidence": [
+      {
+       "id": "log:672ebea01a054def",
+       "source": "loki",
+       "query": "{service=\"inventory\", level=~\"error|warning|critical\"}",
+       "summary": "inventory: {\"ts\": \"2026-12-19T14:08:44.914213+00:00\", \"level\": \"warning\", \"service\": \"inventory\", \"trace_id\": \"97d994acdcee4a61a9fb123496b956dd\", \"message\": \"slow query\", \"query\": \"select_stock\", \"ms\": 1505.1861930000996}\n14:08:44Z {\"ts\": \"2026-12-19T14:08:44.512095+00:00\", \"level\": \"info\", \"service\": \"inventory\", \"trace_id\": \"6653493b062c4b5c8ad49495e846d8a6\", \"message\": \"request\", \"method\": \"GET\", \"route\": \"/stock/widget\", \"status\": 200, \"duration_ms\": 1505.55}\n14:08:44Z {\"ts\": \"2026-12-19T14:08:44.714297+00:00\", \"level\": \"warning\", \"service\": \"inventory\", \"trace_id\": \"9642d7fd7fa74836a4b00267e9ad0cec\", \"message\": \"slow query\", \"query\": \"select_stock\", \"ms\": 1505.9975989997838}\n14:08:44Z {\"ts\": \"2026-12-19T14:08:44.714684+00:00\", \"level\": \"info\", \"service\": \"inventory\", \"trace_id\": \"9642d7fd7fa74836a4b00267e9ad0cec\", \"message\": \"request\", \"method\": \"GET\", \"route\": \"/stock/doohickey\", \"status\": 200, \"duration_ms\": 1506.72}\n14:08:44Z {\"ts\": \"2026-12-19T14:08:44.914213+00:00\", \"level\": \"warning\", \"service\": \"inventory\", \"trace_id\": \"97d994acdcee4a61a9fb123496b956dd\", \"message\": \"slow query\", \"query\": \"select_stock\", \"ms\": 1505.1861930000996}",
+       "observed_at": "2026-12-19T14:08:44.915258Z"
+      }
+     ],
+     "contradicted_by": []
+    },
+    {
+     "role": null,
+     "step_id": "code-inventory",
+     "claim": "Runbook suggests verifying whether recent code introduced an N+1 query pattern that could amplify slow queries.",
+     "service": "inventory",
+     "category": "application",
+     "confidence": 0.7,
+     "evidence": [
+      {
+       "id": "runbook:bad-deploy#likely-causes",
+       "source": "runbooks",
+       "query": "HighLatency inventory What recent code changes or deployments to inventory could have introduced latency?",
+       "summary": "A recent commit broke a service: Likely causes\n- A changed check rejects values that are still valid in production config.\n- A loop issues one query per item (an N+1 pattern), so each request makes many slow calls.",
+       "observed_at": "2026-12-19T14:08:46.715739Z"
+      }
+     ],
+     "contradicted_by": []
+    },
+    {
+     "role": "uncertain",
+     "step_id": "code-inventory",
+     "claim": "Commit 1bf8a9b added a SLOW_QUERY fault with a default 1500 ms delay, which can cause database queries to exceed 1.5 s and raise slow‑query warnings.",
+     "service": "inventory",
+     "category": "code_change",
+     "confidence": 0.45,
+     "evidence": [
+      {
+       "id": "commit:1bf8a9be6cf599e2b529d3fa8ccfaaf19a01b32a",
+       "source": "git",
+       "query": "commits to inventory since 2026-12-12T14:08:44.108271+00:00",
+       "summary": "1bf8a9b feat: add harder benchmark scenarios and a held-out set (ParthAgrawal-07, 2026-12-18)",
+       "observed_at": "2026-12-18T21:40:44+05:30"
+      },
+      {
+       "id": "code:demo/common/faults.py@1bf8a9b#L22-L33",
+       "source": "git",
+       "query": "diff of 1bf8a9be6cf599e2b529d3fa8ccfaaf19a01b32a in demo",
+       "summary": "modified demo/common/faults.py lines 22-33 in 1bf8a9b class FaultType(StrEnum):\n     BAD_CONFIG = \"bad_config\"\n     DEPENDENCY_TIMEOUT = \"dependency_timeout\"\n     SLOW_QUERY = \"slow_query\"\n+    QUIET_LOGS = \"quiet_logs\"\n+    \"\"\"The service writes no log lines, as if its log shipping broke.\"\"\"\n+    QUIET_METRICS = \"quiet_metrics\"\n+    \"\"\"/metrics answers with no samples: the scrape succeeds, so ``up`` stays 1.\"\"\"\n+    LOG_NOISE = \"log_noise\"\n+    \"\"\"A healthy service logs a misleading error on some requests; it still answers fine.\"\"\"\n \n \n # Default parameters per fault, overridable in the request's params.",
+       "observed_at": "2026-12-18T21:40:44+05:30"
+      },
+      {
+       "id": "code:demo/common/faults.py@1bf8a9b#L38-L46",
+       "source": "git",
+       "query": "diff of 1bf8a9be6cf599e2b529d3fa8ccfaaf19a01b32a in demo",
+       "summary": "modified demo/common/faults.py lines 38-46 in 1bf8a9b DEFAULT_PARAMS: dict[FaultType, dict[str, float | str]] = {\n     FaultType.BAD_CONFIG: {\"key\": \"fee_percent\", \"value\": \"-5\"},\n     FaultType.DEPENDENCY_TIMEOUT: {\"target\": \"*\"},\n     FaultType.SLOW_QUERY: {\"ms\": 1500.0},\n+    FaultType.QUIET_LOGS: {},\n+    FaultType.QUIET_METRICS: {},\n+    FaultType.LOG_NOISE: {\"message\": \"cache refresh failed: connection reset\", \"rate\": 0.5},\n }\n \n ",
+       "observed_at": "2026-12-18T21:40:44+05:30"
+      }
+     ],
+     "contradicted_by": []
+    },
+    {
+     "role": "uncertain",
+     "step_id": "code-inventory",
+     "claim": "The same commit added a QUIET_LOGS fault that suppresses log output, which could hide latency‑related logs but does not directly cause latency.",
+     "service": "inventory",
+     "category": "config",
+     "confidence": 0.2,
+     "evidence": [
+      {
+       "id": "code:demo/common/faults.py@1bf8a9b#L22-L33",
+       "source": "git",
+       "query": "diff of 1bf8a9be6cf599e2b529d3fa8ccfaaf19a01b32a in demo",
+       "summary": "modified demo/common/faults.py lines 22-33 in 1bf8a9b class FaultType(StrEnum):\n     BAD_CONFIG = \"bad_config\"\n     DEPENDENCY_TIMEOUT = \"dependency_timeout\"\n     SLOW_QUERY = \"slow_query\"\n+    QUIET_LOGS = \"quiet_logs\"\n+    \"\"\"The service writes no log lines, as if its log shipping broke.\"\"\"\n+    QUIET_METRICS = \"quiet_metrics\"\n+    \"\"\"/metrics answers with no samples: the scrape succeeds, so ``up`` stays 1.\"\"\"\n+    LOG_NOISE = \"log_noise\"\n+    \"\"\"A healthy service logs a misleading error on some requests; it still answers fine.\"\"\"\n \n \n # Default parameters per fault, overridable in the request's params.",
+       "observed_at": "2026-12-18T21:40:44+05:30"
+      },
+      {
+       "id": "code:demo/common/faults.py@1bf8a9b#L38-L46",
+       "source": "git",
+       "query": "diff of 1bf8a9be6cf599e2b529d3fa8ccfaaf19a01b32a in demo",
+       "summary": "modified demo/common/faults.py lines 38-46 in 1bf8a9b DEFAULT_PARAMS: dict[FaultType, dict[str, float | str]] = {\n     FaultType.BAD_CONFIG: {\"key\": \"fee_percent\", \"value\": \"-5\"},\n     FaultType.DEPENDENCY_TIMEOUT: {\"target\": \"*\"},\n     FaultType.SLOW_QUERY: {\"ms\": 1500.0},\n+    FaultType.QUIET_LOGS: {},\n+    FaultType.QUIET_METRICS: {},\n+    FaultType.LOG_NOISE: {\"message\": \"cache refresh failed: connection reset\", \"rate\": 0.5},\n }\n \n ",
+       "observed_at": "2026-12-18T21:40:44+05:30"
+      }
+     ],
+     "contradicted_by": []
+    }
+   ],
+   "rejected_claims": [],
+   "timeline": [
+    {
+     "at": "2026-12-18T21:40:44+05:30",
+     "source": "git",
+     "summary": "1bf8a9b feat: add harder benchmark scenarios and a held-out set (ParthAgrawal-07, 2026-12-18)",
+     "evidence_id": "commit:1bf8a9be6cf599e2b529d3fa8ccfaaf19a01b32a"
+    },
+    {
+     "at": "2026-12-18T21:40:44+05:30",
+     "source": "git",
+     "summary": "modified demo/common/faults.py lines 22-33 in 1bf8a9b class FaultType(StrEnum):\n     BAD_CONFIG = \"bad_config\"\n     DEPENDENCY_TIMEOUT = \"dependency_timeout\"\n     SLOW_QUERY = \"slow_query\"\n+    QUIET_LOGS = \"quiet_logs\"\n+    \"\"\"The service writes no log lines, as if its log shipping broke.\"\"\"\n+    QUIET_METRICS = \"quiet_metrics\"\n+    \"\"\"/metrics answers with no samples: the scrape succeeds, so ``up`` stays 1.\"\"\"\n+    LOG_NOISE = \"log_noise\"\n+    \"\"\"A healthy service logs a misleading error on some requests; it still answers fine.\"\"\"\n \n \n # Default parameters per fault, overridable in the request's params.",
+     "evidence_id": "code:demo/common/faults.py@1bf8a9b#L22-L33"
+    },
+    {
+     "at": "2026-12-18T21:40:44+05:30",
+     "source": "git",
+     "summary": "modified demo/common/faults.py lines 38-46 in 1bf8a9b DEFAULT_PARAMS: dict[FaultType, dict[str, float | str]] = {\n     FaultType.BAD_CONFIG: {\"key\": \"fee_percent\", \"value\": \"-5\"},\n     FaultType.DEPENDENCY_TIMEOUT: {\"target\": \"*\"},\n     FaultType.SLOW_QUERY: {\"ms\": 1500.0},\n+    FaultType.QUIET_LOGS: {},\n+    FaultType.QUIET_METRICS: {},\n+    FaultType.LOG_NOISE: {\"message\": \"cache refresh failed: connection reset\", \"rate\": 0.5},\n }\n \n ",
+     "evidence_id": "code:demo/common/faults.py@1bf8a9b#L38-L46"
+    },
+    {
+     "at": "2026-12-19T14:08:35.895729Z",
+     "source": "loki",
+     "summary": "inventory: {\"ts\": \"2026-12-19T14:08:35.895345+00:00\", \"level\": \"warning\", \"service\": \"inventory\", \"trace_id\": \"7664f0bcb8e5404c9b4573d4531656c6\", \"message\": \"slow query\", \"query\": \"select_stock\", \"ms\": 1505.6163179997384}",
+     "evidence_id": "log:3bf9ab224efc3871"
+    },
+    {
+     "at": "2026-12-19T14:08:44.108000Z",
+     "source": "prometheus",
+     "summary": "{}: last 2.4, min 0.009748, max 2.425, mean 0.9044 over 61 points\nTrend around 14:08:44Z: before 2.4 at 14:08:44Z",
+     "evidence_id": "metric:8571cb933e322635"
+    },
+    {
+     "at": "2026-12-19T14:08:44.915258Z",
+     "source": "loki",
+     "summary": "inventory: {\"ts\": \"2026-12-19T14:08:44.914213+00:00\", \"level\": \"warning\", \"service\": \"inventory\", \"trace_id\": \"97d994acdcee4a61a9fb123496b956dd\", \"message\": \"slow query\", \"query\": \"select_stock\", \"ms\": 1505.1861930000996}\n14:08:44Z {\"ts\": \"2026-12-19T14:08:44.512095+00:00\", \"level\": \"info\", \"service\": \"inventory\", \"trace_id\": \"6653493b062c4b5c8ad49495e846d8a6\", \"message\": \"request\", \"method\": \"GET\", \"route\": \"/stock/widget\", \"status\": 200, \"duration_ms\": 1505.55}\n14:08:44Z {\"ts\": \"2026-12-19T14:08:44.714297+00:00\", \"level\": \"warning\", \"service\": \"inventory\", \"trace_id\": \"9642d7fd7fa74836a4b00267e9ad0cec\", \"message\": \"slow query\", \"query\": \"select_stock\", \"ms\": 1505.9975989997838}\n14:08:44Z {\"ts\": \"2026-12-19T14:08:44.714684+00:00\", \"level\": \"info\", \"service\": \"inventory\", \"trace_id\": \"9642d7fd7fa74836a4b00267e9ad0cec\", \"message\": \"request\", \"method\": \"GET\", \"route\": \"/stock/doohickey\", \"status\": 200, \"duration_ms\": 1506.72}\n14:08:44Z {\"ts\": \"2026-12-19T14:08:44.914213+00:00\", \"level\": \"warning\", \"service\": \"inventory\", \"trace_id\": \"97d994acdcee4a61a9fb123496b956dd\", \"message\": \"slow query\", \"query\": \"select_stock\", \"ms\": 1505.1861930000996}",
+     "evidence_id": "log:672ebea01a054def"
+    },
+    {
+     "at": "2026-12-19T14:08:46.715739Z",
+     "source": "runbooks",
+     "summary": "A recent commit broke a service: Likely causes\n- A changed check rejects values that are still valid in production config.\n- A loop issues one query per item (an N+1 pattern), so each request makes many slow calls.",
+     "evidence_id": "runbook:bad-deploy#likely-causes"
+    }
+   ],
+   "ranking": [
+    {
+     "claim": "Inventory p95 latency jumped to 2.4 s at 14:08:44, above the 500 ms threshold.",
+     "service": "inventory",
+     "score": 5.45,
+     "signals": [
+      "role not given (+2)",
+      "names a application fault (+0.5)",
+      "1 independent source(s) (+1)",
+      "evidence starts before the alert (+1)"
+     ]
+    },
+    {
+     "claim": "Inventory logged slow query warnings starting at 14:08:35.895, with query durations exceeding 1505 ms.",
+     "service": "inventory",
+     "score": 5.4,
+     "signals": [
+      "role not given (+2)",
+      "names a application fault (+0.5)",
+      "1 independent source(s) (+1)",
+      "evidence starts before the alert (+1)"
+     ]
+    },
+    {
+     "claim": "Inventory continued to log slow query warnings at 14:08:44.914, with durations around 1505 ms.",
+     "service": "inventory",
+     "score": 4.3,
+     "signals": [
+      "role not given (+2)",
+      "names a application fault (+0.5)",
+      "1 independent source(s) (+1)"
+     ]
+    },
+    {
+     "claim": "Runbook suggests verifying whether recent code introduced an N+1 query pattern that could amplify slow queries.",
+     "service": "inventory",
+     "score": 4.2,
+     "signals": [
+      "role not given (+2)",
+      "names a application fault (+0.5)",
+      "1 independent source(s) (+1)"
+     ]
+    },
+    {
+     "claim": "Commit 1bf8a9b added a SLOW_QUERY fault with a default 1500 ms delay, which can cause database queries to exceed 1.5 s and raise slow‑query warnings.",
+     "service": "inventory",
+     "score": 3.95,
+     "signals": [
+      "role uncertain (+0)",
+      "names a code_change fault (+0.5)",
+      "1 independent source(s) (+1)",
+      "evidence starts before the alert (+1)",
+      "recent change to the code before the alert (+1)"
+     ]
+    },
+    {
+     "claim": "The same commit added a QUIET_LOGS fault that suppresses log output, which could hide latency‑related logs but does not directly cause latency.",
+     "service": "inventory",
+     "score": 3.7,
+     "signals": [
+      "role uncertain (+0)",
+      "names a config fault (+0.5)",
+      "1 independent source(s) (+1)",
+      "evidence starts before the alert (+1)",
+      "recent change to the code before the alert (+1)"
+     ]
+    }
+   ]
+  },
+  "steps": [
+   {
+    "id": "metrics-inventory",
+    "action": "metrics_agent",
+    "service": "inventory",
+    "status": "succeeded",
+    "summary": "The inventory service experienced a significant spike in p95 latency at 14:08:44, exceeding the 500 ms threshold, while its memory usage remained stable and the service was up.",
+    "error": null,
+    "dropped_claims": 0
+   },
+   {
+    "id": "logs-inventory",
+    "action": "logs_agent",
+    "service": "inventory",
+    "status": "succeeded",
+    "summary": "The inventory service logged multiple slow query warnings during the alert window, indicating that database queries were taking over 1.5 seconds, which likely contributed to the observed latency spike.",
+    "error": null,
+    "dropped_claims": 0
+   },
+   {
+    "id": "metrics-orders",
+    "action": "metrics_agent",
+    "service": "orders",
+    "status": "cancelled",
+    "summary": null,
+    "error": "not needed: critic-early confirmed the root cause",
+    "dropped_claims": 0
+   },
+   {
+    "id": "logs-orders",
+    "action": "logs_agent",
+    "service": "orders",
+    "status": "cancelled",
+    "summary": null,
+    "error": "not needed: critic-early confirmed the root cause",
+    "dropped_claims": 0
+   },
+   {
+    "id": "code-inventory",
+    "action": "code_agent",
+    "service": "inventory",
+    "status": "succeeded",
+    "summary": "A recent commit (1bf8a9b) introduced new fault injection capabilities, including a default slow‑query fault that adds a 1500 ms delay to database calls, which aligns with the observed slow‑query warnings and high latency. The runbook advises checking for N+1 query patterns that could amplify such delays.",
+    "error": null,
+    "dropped_claims": 0
+   },
+   {
+    "id": "critic",
+    "action": "critic",
+    "service": null,
+    "status": "cancelled",
+    "summary": null,
+    "error": "not needed: critic-early confirmed the root cause",
+    "dropped_claims": 0
+   },
+   {
+    "id": "critic-early",
+    "action": "critic",
+    "service": null,
+    "status": "succeeded",
+    "summary": "Reviewed 6 claim(s): 6 verified, 0 sent for a follow-up, 0 rejected. Cause confirmed at 0.95; the other steps are not needed.",
+    "error": null,
+    "dropped_claims": 0
+   }
+  ],
+  "usage": {
+   "tokens": 16833,
+   "cost_usd": "0.00494435",
+   "steps": 4,
+   "wall_s": 70.4820838579999
+  },
+  "prompts": [
+   "planner/v3",
+   "metrics/v2",
+   "logs/v2",
+   "code/v2",
+   "critic/v4"
+  ],
+  "configuration_guidance": null,
+  "citation_validity": {
+   "cited": 7,
+   "supported": 7,
+   "reviewed": false,
+   "precision": 1.0
+  },
+  "evidence_quality": {
+   "cited": 7,
+   "supported": 7,
+   "reviewed": true,
+   "precision": 1.0
+  }
+ },
+ "markdown": "<!-- Run b18ac6f9-04ef-40bc-a0f1-f9111d783fcd: succeeded (trace b18ac6f904ef40bca0f1f9111d783fcd) -->\n# Root cause report\n\n**Root cause:** Inventory p95 latency jumped to 2.4 s at 14:08:44, above the 500 ms threshold.\n\n- Service: inventory\n- Category: application\n- Confidence: 0.95\n\n## Supporting evidence\n\n- [prometheus] `metric:8571cb933e322635` {}: last 2.4, min 0.009748, max 2.425, mean 0.9044 over 61 points\nTrend around 14:08:44Z: before 2.4 at 14:08:44Z\n\n## Other verified findings\n\n- Inventory logged slow query warnings starting at 14:08:35.895, with query durations exceeding 1505 ms. (confidence 0.90)\n- Inventory continued to log slow query warnings at 14:08:44.914, with durations around 1505 ms. (confidence 0.80)\n- Runbook suggests verifying whether recent code introduced an N+1 query pattern that could amplify slow queries. (confidence 0.70)\n- Commit 1bf8a9b added a SLOW_QUERY fault with a default 1500 ms delay, which can cause database queries to exceed 1.5 s and raise slow‑query warnings. (confidence 0.45)\n- The same commit added a QUIET_LOGS fault that suppresses log output, which could hide latency‑related logs but does not directly cause latency. (confidence 0.20)\n\n## Why this ranking\n\n- Inventory p95 latency jumped to 2.4 s at 14:08:44, above the 500 ms threshold. (score 5.45): role not given (+2); names a application fault (+0.5); 1 independent source(s) (+1); evidence starts before the alert (+1)\n- Inventory logged slow query warnings starting at 14:08:35.895, with query durations exceeding 1505 ms. (score 5.40): role not given (+2); names a application fault (+0.5); 1 independent source(s) (+1); evidence starts before the alert (+1)\n- Inventory continued to log slow query warnings at 14:08:44.914, with durations around 1505 ms. (score 4.30): role not given (+2); names a application fault (+0.5); 1 independent source(s) (+1)\n- Runbook suggests verifying whether recent code introduced an N+1 query pattern that could amplify slow queries. (score 4.20): role not given (+2); names a application fault (+0.5); 1 independent source(s) (+1)\n- Commit 1bf8a9b added a SLOW_QUERY fault with a default 1500 ms delay, which can cause database queries to exceed 1.5 s and raise slow‑query warnings. (score 3.95): role uncertain (+0); names a code_change fault (+0.5); 1 independent source(s) (+1); evidence starts before the alert (+1); recent change to the code before the alert (+1)\n- The same commit added a QUIET_LOGS fault that suppresses log output, which could hide latency‑related logs but does not directly cause latency. (score 3.70): role uncertain (+0); names a config fault (+0.5); 1 independent source(s) (+1); evidence starts before the alert (+1); recent change to the code before the alert (+1)\n\n## Timeline\n\n- 2026-12-18T21:40:44+05:30 [git] `commit:1bf8a9be6cf599e2b529d3fa8ccfaaf19a01b32a` 1bf8a9b feat: add harder benchmark scenarios and a held-out set (ParthAgrawal-07, 2026-12-18)\n- 2026-12-18T21:40:44+05:30 [git] `code:demo/common/faults.py@1bf8a9b#L22-L33` modified demo/common/faults.py lines 22-33 in 1bf8a9b class FaultType(StrEnum):\n     BAD_CONFIG = \"bad_config\"\n     DEPENDENCY_TIMEOUT = \"dependency_timeout\"\n     SLOW_QUERY = \"slow_query\"\n+    QUIET_LOGS = \"quiet_logs\"\n+    \"\"\"The service writes no log lines, as if its log shipping broke.\"\"\"\n+    QUIET_METRICS = \"quiet_metrics\"\n+    \"\"\"/metrics answers with no samples: the scrape succeeds, so ``up`` stays 1.\"\"\"\n+    LOG_NOISE = \"log_noise\"\n+    \"\"\"A healthy service logs a misleading error on some requests; it still answers fine.\"\"\"\n \n \n # Default parameters per fault, overridable in the request's params.\n- 2026-12-18T21:40:44+05:30 [git] `code:demo/common/faults.py@1bf8a9b#L38-L46` modified demo/common/faults.py lines 38-46 in 1bf8a9b DEFAULT_PARAMS: dict[FaultType, dict[str, float | str]] = {\n     FaultType.BAD_CONFIG: {\"key\": \"fee_percent\", \"value\": \"-5\"},\n     FaultType.DEPENDENCY_TIMEOUT: {\"target\": \"*\"},\n     FaultType.SLOW_QUERY: {\"ms\": 1500.0},\n+    FaultType.QUIET_LOGS: {},\n+    FaultType.QUIET_METRICS: {},\n+    FaultType.LOG_NOISE: {\"message\": \"cache refresh failed: connection reset\", \"rate\": 0.5},\n }\n \n \n- 2026-12-19T14:08:35.895729+00:00 [loki] `log:3bf9ab224efc3871` inventory: {\"ts\": \"2026-12-19T14:08:35.895345+00:00\", \"level\": \"warning\", \"service\": \"inventory\", \"trace_id\": \"7664f0bcb8e5404c9b4573d4531656c6\", \"message\": \"slow query\", \"query\": \"select_stock\", \"ms\": 1505.6163179997384}\n- 2026-12-19T14:08:44.108000+00:00 [prometheus] `metric:8571cb933e322635` {}: last 2.4, min 0.009748, max 2.425, mean 0.9044 over 61 points\nTrend around 14:08:44Z: before 2.4 at 14:08:44Z\n- 2026-12-19T14:08:44.915258+00:00 [loki] `log:672ebea01a054def` inventory: {\"ts\": \"2026-12-19T14:08:44.914213+00:00\", \"level\": \"warning\", \"service\": \"inventory\", \"trace_id\": \"97d994acdcee4a61a9fb123496b956dd\", \"message\": \"slow query\", \"query\": \"select_stock\", \"ms\": 1505.1861930000996}\n14:08:44Z {\"ts\": \"2026-12-19T14:08:44.512095+00:00\", \"level\": \"info\", \"service\": \"inventory\", \"trace_id\": \"6653493b062c4b5c8ad49495e846d8a6\", \"message\": \"request\", \"method\": \"GET\", \"route\": \"/stock/widget\", \"status\": 200, \"duration_ms\": 1505.55}\n14:08:44Z {\"ts\": \"2026-12-19T14:08:44.714297+00:00\", \"level\": \"warning\", \"service\": \"inventory\", \"trace_id\": \"9642d7fd7fa74836a4b00267e9ad0cec\", \"message\": \"slow query\", \"query\": \"select_stock\", \"ms\": 1505.9975989997838}\n14:08:44Z {\"ts\": \"2026-12-19T14:08:44.714684+00:00\", \"level\": \"info\", \"service\": \"inventory\", \"trace_id\": \"9642d7fd7fa74836a4b00267e9ad0cec\", \"message\": \"request\", \"method\": \"GET\", \"route\": \"/stock/doohickey\", \"status\": 200, \"duration_ms\": 1506.72}\n14:08:44Z {\"ts\": \"2026-12-19T14:08:44.914213+00:00\", \"level\": \"warning\", \"service\": \"inventory\", \"trace_id\": \"97d994acdcee4a61a9fb123496b956dd\", \"message\": \"slow query\", \"query\": \"select_stock\", \"ms\": 1505.1861930000996}\n- 2026-12-19T14:08:46.715739+00:00 [runbooks] `runbook:bad-deploy#likely-causes` A recent commit broke a service: Likely causes\n- A changed check rejects values that are still valid in production config.\n- A loop issues one query per item (an N+1 pattern), so each request makes many slow calls.\n\n## Rejected claims\n\nNone.\n"
+}
