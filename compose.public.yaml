@@ -1,0 +1,21 @@
+# Adds a public, read-only HTTPS proxy to the one-VM deploy (ADR-0035): `make deploy-up PUBLIC=1`.
+# It is the only service published beyond 127.0.0.1, and Caddyfile lists every route it serves.
+
+services:
+  proxy:
+    image: caddy:2.10-alpine
+    environment:
+      # The public DNS name of this VM. Caddy gets and renews its TLS certificate.
+      PUBLIC_HOST: ${PUBLIC_HOST:?set PUBLIC_HOST in .env}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on:
+      api: { condition: service_healthy }
+    mem_limit: 128m
+    restart: unless-stopped
+
+volumes:
+  # Keeps the certificate, so a restart does not ask for a new one.
+  caddy-data:

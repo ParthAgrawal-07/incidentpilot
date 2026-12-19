@@ -232,3 +232,6 @@ benchmark/results/
 reports/
 mutants/
 test-results/
+
+# Built by Vercel from src/incidentpilot/api/ui (vercel.json)
+/public/

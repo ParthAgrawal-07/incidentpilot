@@ -38,8 +38,8 @@ Ampere VM (2 OCPUs, 12 GB) runs the same files unchanged.
 ## Consequences
 - `make deploy-up` starts the whole system on a VM; `make deploy-smoke` checks it without the
   LLM, and CI runs both on every PR.
-- The deploy has no public URL. A public demo would need a reverse proxy with TLS and auth,
-  or the managed split above with its code changes.
+- The deploy has no public URL by default. [ADR-0035](0035-public-read-only-run-page.md) adds an
+  optional read-only one.
 - `compose.fixes.yaml` mounts the Docker socket into the worker, which is root on the VM. It
   stays off by default and is meant for a VM only Parth uses.
 - The instance costs money after AWS's free credits: about $16 a month for a `t4g.medium` in

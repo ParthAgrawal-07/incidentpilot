@@ -2,12 +2,15 @@
 
 What `make deploy-up` starts on one Linux VM ([ADR-0020](../adr/0020-one-vm-docker-compose-deploy.md),
 [docs/deploy.md](../deploy.md)): everything in the [demo deployment](deployment-demo.md) plus
-IncidentPilot itself. Every port is published on 127.0.0.1 only.
+IncidentPilot itself. Every port is published on 127.0.0.1 only, except the optional public proxy
+(`PUBLIC=1`, [ADR-0035](../adr/0035-public-read-only-run-page.md)).
 
 ```mermaid
 flowchart LR
     you([You, over an SSH tunnel])
     groq[[Groq LLM API]]
+    visitor([Anyone with a run id])
+    vercel[[Vercel: static run page]]
 
     subgraph vm[Linux VM: compose.yaml + compose.deploy.yaml]
         subgraph demo[Demo services]
@@ -26,12 +29,16 @@ flowchart LR
             api[api :8800<br/>migrations at start]
             worker[worker<br/>MCP tool servers as child processes]
         end
+        proxy[proxy: Caddy :443<br/>only with compose.public.yaml]
         pg[(Postgres + pgvector<br/>runs, documents)]
         redis[(Redis<br/>run queue)]
         repo[[this checkout at /repo]]
         sock[[docker.sock<br/>only with compose.fixes.yaml]]
     end
 
+    visitor --> vercel
+    vercel -- "GET /v1/runs/{id}, HTTPS" --> proxy
+    proxy -- "read-only routes" --> api
     you --> graf
     you --> api
     you --> jaeger

@@ -9,9 +9,11 @@ SRC := src tests demo tools benchmark comparisons
 	bench-list bench-one bench-all bench bench-compare profile bench-generate bench-check clean api worker e2e eval-retrieval index \
 	deploy-up deploy-down deploy-logs deploy-index deploy-smoke
 COMPOSE := docker compose -f demo/docker-compose.yml
-# One-VM deploy (docs/deploy.md). FIXES=1 adds fix proposals and gives the worker Docker.
+# One-VM deploy (docs/deploy.md). FIXES=1 adds fix proposals and gives the worker Docker;
+# PUBLIC=1 adds the read-only public proxy (ADR-0035).
 DEPLOY := HOST_UID=$$(id -u) HOST_GID=$$(id -g) DOCKER_GID=$$(stat -c %g /var/run/docker.sock 2>/dev/null) \
-	docker compose -f compose.yaml -f compose.deploy.yaml $(if $(FIXES),-f compose.fixes.yaml)
+	docker compose -f compose.yaml -f compose.deploy.yaml $(if $(FIXES),-f compose.fixes.yaml) \
+	$(if $(PUBLIC),-f compose.public.yaml)
 PROMTOOL := docker run --rm -v $(CURDIR)/observability/prometheus:/etc/prometheus:ro -w /etc/prometheus \
 	--entrypoint promtool prom/prometheus:v3.1.0
 AMTOOL := docker run --rm -v $(CURDIR)/observability/alertmanager:/a \
@@ -116,7 +118,7 @@ up: ## Start everything: demo services, observability, alert sink (Grafana on :3
 down: ## Stop everything started by `make up`
 	docker compose down
 
-deploy-up: ## One-VM deploy: the stack plus API, worker, Postgres, Redis on 127.0.0.1 (FIXES=1)
+deploy-up: ## One-VM deploy: the stack plus API, worker, Postgres, Redis on 127.0.0.1 (FIXES=1, PUBLIC=1)
 	$(DEPLOY) up --build --detach --wait
 
 deploy-down: ## Stop the one-VM deploy (data volumes are kept)
