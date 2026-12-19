@@ -1,6 +1,6 @@
 # ADR-0028: Rank root-cause candidates by causal evidence, with the model's confidence last
 
-- **Status:** accepted
+- **Status:** accepted, amended by [ADR-0039](0039-reviews-that-fit-and-causes-first.md)
 - **Date:** 2026-12-18
 - **Story:** IP-32
 

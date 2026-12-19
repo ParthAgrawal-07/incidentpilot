@@ -260,7 +260,13 @@ def model(request: LLMRequest[Any]) -> dict[str, Any]:
     claims = json.loads(unquote(request.messages[1].content))["claims"]
     return {
         "verdicts": [
-            {"claim_id": i, "verdict": "supported", "reason": "shown", "citations": ["deploy:1"]}
+            {
+                "claim_id": i,
+                "role": "cause",
+                "verdict": "supported",
+                "reason": "shown",
+                "citations": ["deploy:1"],
+            }
             for i in range(len(claims))
         ]
     }

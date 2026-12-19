@@ -117,3 +117,25 @@ def test_the_upstream_cause_beats_a_more_confident_symptom_at_the_alerting_servi
     ranked, scores = rank([symptom, cause], CONTEXT)
     assert [f.service for f in ranked] == ["payments", "gateway"]
     assert [s.claim for s in scores] == [f.claim for f in ranked]
+
+
+def test_a_claim_the_critic_gave_no_role_never_beats_a_cause() -> None:
+    """Seen live: "no commits were made" had every bonus and tied with the real cause."""
+    nothing_changed = finding(
+        "payments", ev("git:1", "git", minutes=-60), role=None, confidence=0.9
+    )
+    cause = finding("payments", ev("log:1", minutes=1), role=CausalRole.CAUSE, confidence=0.4)
+    assert score(nothing_changed, CONTEXT).score > score(cause, CONTEXT).score
+    ordered, _ = rank([nothing_changed, cause], CONTEXT)
+    assert ordered == [cause, nothing_changed]
+
+
+def test_a_contradicted_cause_gets_no_head_start() -> None:
+    doubted = finding("payments", role=CausalRole.CAUSE, contradicted_by=("metric:1",))
+    backed = finding(
+        "payments",
+        ev("log:2", minutes=-1),
+        ev("metric:2", "prometheus"),
+        role=CausalRole.CONTRIBUTOR,
+    )
+    assert rank([doubted, backed], CONTEXT)[0][0] == backed

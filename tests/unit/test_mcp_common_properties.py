@@ -51,8 +51,9 @@ def test_clip_never_exceeds_the_limit(text: str, limit: int) -> None:
     if not cut:
         assert out == text
     else:
-        assert out.endswith("…")
-        assert text.startswith(out[:-1])
+        tail = (limit - 1) // 2
+        head = limit - 1 - tail
+        assert out == text[:head] + "…" + text[len(text) - tail :]
 
 
 @given(

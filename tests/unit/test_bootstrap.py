@@ -220,7 +220,7 @@ async def test_prompt_guard_uses_the_configured_model(monkeypatch: pytest.Monkey
 async def test_the_guard_follows_the_settings() -> None:
     settings = Settings(_env_file=None, guard_max_chars=100, prompt_guard_fail_closed=True)
     long, _ = await tool_guard(settings).screen(one_line("z" * 300))
-    assert long.items[0].summary.endswith("[cut 200 characters]")
+    assert "[cut 200 characters]" in long.items[0].summary
     down = Scores(InjectionClassifierError("HTTP 503"))
     failed, report = await tool_guard(settings, down).screen(one_line("db pool exhausted"))
     assert failed.items[0].summary.startswith(WITHHELD_PREFIX)

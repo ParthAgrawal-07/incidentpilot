@@ -64,6 +64,7 @@ def answers(verdict: str = "supported", steps: int = 1) -> Responder:
                 "verdicts": [
                     {
                         "claim_id": 0,
+                        "role": "cause",
                         "verdict": verdict,
                         "reason": "The log line shows the validation error.",
                         "citations": ["log:1"] if verdict == "supported" else [],

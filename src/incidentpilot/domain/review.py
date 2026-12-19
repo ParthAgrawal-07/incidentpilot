@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from enum import StrEnum
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, computed_field
 
@@ -37,6 +38,9 @@ PARTIAL_CONFIDENCE_FACTOR = 0.5
 
 TIMELINE_LIMIT = 20
 
+REVIEW_TIMEOUT_S = 240.0
+"""A long review takes several calls, spaced out by the model's per-minute token limit."""
+
 
 class Verdict(StrEnum):
     """What the judge decided about one claim."""
@@ -46,12 +50,20 @@ class Verdict(StrEnum):
     UNSUPPORTED = "unsupported"
 
 
+def _ask_for_a_role(schema: dict[str, Any]) -> None:
+    """Models skip fields that may be null or missing, so the schema they get allows neither."""
+    roles = [role.value for role in CausalRole]
+    schema["properties"]["role"] = {"type": "string", "enum": roles}
+    schema["required"] = [*schema.get("required", []), "role"]
+
+
 class ClaimVerdict(BaseModel):
     """The judge's decision on one claim, as the model returns it."""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, json_schema_extra=_ask_for_a_role)
 
     role: CausalRole | None = None
+    """None when the model left it out, although the schema it is sent requires it."""
     claim_id: int = Field(description="The id of the claim being judged.")
     verdict: Verdict = Field(description="supported, partial or unsupported.")
     reason: str = Field(default="", description="One sentence: what the evidence does show.")
@@ -235,7 +247,7 @@ def apply_verdict(
     """The finding as kept after a supported or partial verdict, or None otherwise.
 
     Extra evidence the judge cites is added when it is in the store; a partial verdict halves
-    the confidence.
+    the confidence. A claim the judge gave no role is uncertain: it cannot be named as the cause.
     """
     if verdict is None or verdict.verdict is Verdict.UNSUPPORTED:
         return None
@@ -250,7 +262,9 @@ def apply_verdict(
         update={
             "confidence": confidence,
             "evidence": (*finding.evidence, *extra),
-            "role": CausalRole.UNCERTAIN if verdict.verdict is Verdict.PARTIAL else verdict.role,
+            "role": CausalRole.UNCERTAIN
+            if verdict.verdict is Verdict.PARTIAL or verdict.role is None
+            else verdict.role,
             "contradicted_by": tuple(dict.fromkeys(verdict.contradicted_by)),
         }
     )
@@ -282,7 +296,7 @@ def review_step(
         depends_on=frozenset(depends_on),
         inputs=inputs,
         join=True,
-        timeout_s=120.0,
+        timeout_s=REVIEW_TIMEOUT_S,
     )
 
 

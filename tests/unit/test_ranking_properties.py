@@ -10,7 +10,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from incidentpilot.domain.findings import CausalRole, Evidence, Finding, RootCauseCategory
-from incidentpilot.domain.ranking import rank, score
+from incidentpilot.domain.ranking import is_clear_cause, rank, score
 from tests.unit.test_ranking import CONTEXT, T0
 
 pytestmark = pytest.mark.property
@@ -68,9 +68,10 @@ def test_the_ranking_is_a_best_first_permutation_that_keeps_ties_in_order(
 ) -> None:
     ranked, scores = rank(items, CONTEXT)
     assert sorted(map(id, ranked)) == sorted(map(id, items))
-    values = [s.score for s in scores]
+    values = [(is_clear_cause(f), s.score) for f, s in zip(ranked, scores, strict=True)]
     assert values == sorted(values, reverse=True)
     position = {id(item): i for i, item in enumerate(items)}  # equal findings may repeat
     for a, b in itertools.pairwise(ranked):
-        if score(a, CONTEXT).score == score(b, CONTEXT).score:
+        same = score(a, CONTEXT).score == score(b, CONTEXT).score
+        if same and is_clear_cause(a) == is_clear_cause(b):
             assert position[id(a)] < position[id(b)]

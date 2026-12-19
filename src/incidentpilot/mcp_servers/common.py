@@ -24,10 +24,13 @@ def citation_id(kind: str, *parts: object) -> str:
 
 
 def clip(text: str, max_chars: int) -> tuple[str, bool]:
-    """Cut text to max_chars (marking the cut with an ellipsis); say whether it was cut."""
+    """Cut the middle out of text to fit max_chars (an ellipsis marks it); say whether it was
+    cut. Both ends stay: a traceback names the error on its last line."""
     if len(text) <= max_chars:
         return text, False
-    return text[: max(max_chars - 1, 0)] + "…", True
+    kept = max(max_chars - 1, 0)
+    tail = kept // 2
+    return text[: kept - tail] + "…" + text[len(text) - tail :], True
 
 
 class CitedItem(BaseModel):

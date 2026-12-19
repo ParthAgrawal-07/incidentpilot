@@ -68,7 +68,7 @@ async def test_clean_results_come_back_equal() -> None:
 
 async def test_long_summaries_are_cut_and_counted() -> None:
     guarded, report = await default_guard(max_chars=100).screen(result(item("log:1", "y" * 250)))
-    assert guarded.items[0].summary.endswith("[cut 150 characters]")
+    assert "[cut 150 characters]" in guarded.items[0].summary
     assert report.cut == 150
 
 

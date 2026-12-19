@@ -97,9 +97,9 @@ On Groq's free tier, also set `INCIDENTPILOT_MAX_EVIDENCE=20`,
 `INCIDENTPILOT_OPTIMIZATIONS=parallel_early_exit,log_templates,cache` in `.env`; without them Groq
 refuses requests over 8,000 tokens and runs end as `partial`. At 16000 a few were still refused.
 
-Also set `INCIDENTPILOT_OBS_MAX_LINE_CHARS=3500` and `INCIDENTPILOT_GUARD_MAX_CHARS=3500`. A Python
-traceback names the error on its last line, and the defaults (500 and 1500) cut the demo services'
-3,200-character tracebacks before it.
+Long log lines keep both ends, because a Python traceback names the error on its last line. Raise
+`INCIDENTPILOT_OBS_MAX_LINE_CHARS` (500) and `INCIDENTPILOT_GUARD_MAX_CHARS` (1500) only if the
+middle matters too.
 
 ## 5. Use it from your laptop
 

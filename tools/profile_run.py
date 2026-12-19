@@ -214,9 +214,10 @@ def respond(request: LLMRequest[Any]) -> dict[str, Any]:
             "verdicts": [
                 {
                     "claim_id": c["claim_id"],
+                    "role": "cause",
                     "verdict": "supported",
                     "reason": "The cited lines show the failure.",
-                    "citations": [e["id"] for e in c.get("evidence", [])[:1]],
+                    "citations": c.get("evidence", [])[:1],
                 }
                 for c in claims
             ]

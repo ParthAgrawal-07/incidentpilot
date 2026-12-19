@@ -34,7 +34,7 @@ from incidentpilot.domain.events import ClaimRejected
 from incidentpilot.domain.findings import Evidence, Finding
 from incidentpilot.domain.fix import FIX_ACTION, fix_step_id, is_fixable
 from incidentpilot.domain.graph import Step
-from incidentpilot.domain.llm import LLMRequest, LLMTask, Message
+from incidentpilot.domain.llm import LLMError, LLMRequest, LLMTask, Message
 from incidentpilot.domain.ranking import RankingContext
 from incidentpilot.domain.review import (
     CRITIC_ACTION,
@@ -59,6 +59,60 @@ from incidentpilot.orchestrator.tracing import agent_span
 logger = logging.getLogger(__name__)
 
 PROMPT_NAME = "critic"
+
+Claimed = tuple[Finding, tuple[Evidence, ...]]
+"""A claim and the evidence shown for it."""
+
+# One call must fit the smallest limit we run on, 8,000 tokens for the request and its reply
+# together (Groq's base plan). JSON and logs take about 3 characters a token.
+MAX_BATCH_CLAIMS = 6
+MAX_BATCH_CHARS = 7_500
+MAX_REPLY_TOKENS = 3_500
+"""The reply includes the model's reasoning; 2,048 was not enough for eight claims."""
+MAX_EVIDENCE_CHARS = 1_200
+MAX_OTHER_CLAIMS = 12
+
+
+def both_ends(text: str, limit: int) -> str:
+    """Long text without its middle: a log line's start says where, a traceback's end says why."""
+    if len(text) <= limit:
+        return text
+    half = (limit - 3) // 2
+    return f"{text[:half]}...{text[-half:]}"
+
+
+def _cited(items: Sequence[Claimed], batch: Sequence[int]) -> list[Evidence]:
+    """The evidence behind these claims, each item once."""
+    found: dict[str | None, Evidence] = {}
+    for i in batch:
+        for item in items[i][1]:
+            found.setdefault(item.id, item)
+    return list(found.values())
+
+
+def batches(items: Sequence[Claimed]) -> list[list[int]]:
+    """Indexes of the items, in order, in groups small enough for one call each."""
+    groups: list[list[int]] = []
+    for i in range(len(items)):
+        if groups and len(groups[-1]) < MAX_BATCH_CLAIMS:
+            grown = [*groups[-1], i]
+            if _size(items, grown) <= MAX_BATCH_CHARS:
+                groups[-1] = grown
+                continue
+        groups.append([i])
+    return groups
+
+
+def _size(items: Sequence[Claimed], batch: Sequence[int]) -> int:
+    evidence = sum(
+        min(len(e.summary), MAX_EVIDENCE_CHARS) + len(e.query) + 120 for e in _cited(items, batch)
+    )
+    return evidence + sum(len(items[i][0].claim) + 150 for i in batch)
+
+
+def _too_much(error: LLMError) -> bool:
+    """The model was reached but could not handle this much: a smaller request may work."""
+    return any(attempt.outcome in ("bad_output", "rejected") for attempt in error.attempts)
 
 
 class CriticAgent:
@@ -233,26 +287,64 @@ class CriticAgent:
     async def _judge(
         self, ctx: StepContext, items: Sequence[tuple[Finding, tuple[Evidence, ...]]]
     ) -> list[ClaimVerdict | None]:
-        """One model call that judges every item; None where the model gave no verdict."""
-        if not items:
-            return []
+        """A verdict for every item, None where the model gave none. Large reviews take several
+        calls, so each stays inside the model's request and reply limits."""
+        shown = [(finding, evidence[: self.max_evidence_per_claim]) for finding, evidence in items]
+        found: dict[int, ClaimVerdict] = {}
+        failures: list[LLMError] = []
+        for batch in batches(shown):
+            found |= await self._judge_batch(ctx, shown, batch, failures)
+        if failures and not found:
+            raise failures[-1]
+        return [found.get(i) for i in range(len(items))]
+
+    async def _judge_batch(
+        self,
+        ctx: StepContext,
+        items: Sequence[Claimed],
+        batch: Sequence[int],
+        failures: list[LLMError],
+    ) -> dict[int, ClaimVerdict]:
+        """Verdicts for the items at ``batch``. A batch the model cannot answer is halved."""
+        try:
+            return await self._ask(ctx, items, batch)
+        except LLMError as exc:
+            if not _too_much(exc):
+                raise
+            if len(batch) == 1:
+                logger.warning("step %s: no verdict on claim %d: %s", ctx.step.id, batch[0], exc)
+                failures.append(exc)
+                return {}
+        half = len(batch) // 2
+        logger.info("step %s: a review of %d claims was too much", ctx.step.id, len(batch))
+        first = await self._judge_batch(ctx, items, batch[:half], failures)
+        return first | await self._judge_batch(ctx, items, batch[half:], failures)
+
+    async def _ask(
+        self, ctx: StepContext, items: Sequence[Claimed], batch: Sequence[int]
+    ) -> dict[int, ClaimVerdict]:
         prompt = self.deps.prompts.get(PROMPT_NAME, self.deps.prompt_versions.get(PROMPT_NAME))
         request = LLMRequest(
             task=LLMTask.CRITIQUE,
             messages=(
                 Message(role="system", content=prompt.render()),
-                Message(role="user", content=self._describe(ctx, items)),
+                Message(role="user", content=self._describe(ctx, items, batch)),
             ),
             schema=Critique,
             temperature=0.0,
+            max_tokens=MAX_REPLY_TOKENS,
             prompt=prompt.ref,
         )
         response = await BudgetedLLMClient(self.deps.llm, ctx.budget).complete(request)
         found = verdicts_by_claim(response.value, len(items))
-        for i, verdict in found.items():
-            visible = {e.id for e in items[i][1][: self.max_evidence_per_claim]}
+        checked: dict[int, ClaimVerdict] = {}
+        for i in batch:
+            verdict = found.get(i)
+            if verdict is None:
+                continue
+            visible = {e.id for e in items[i][1]}
             if any(cid not in visible for cid in verdict.citations):
-                found[i] = ClaimVerdict(
+                verdict = ClaimVerdict(
                     claim_id=i,
                     verdict=Verdict.UNSUPPORTED,
                     reason="critic cited evidence outside this claim",
@@ -260,35 +352,39 @@ class CriticAgent:
             elif verdict.contradicted_by:
                 # A contradiction counts against a claim, so keep only ids it was shown.
                 kept = [cid for cid in verdict.contradicted_by if cid in visible]
-                found[i] = verdict.model_copy(update={"contradicted_by": kept})
-        return [found.get(i) for i in range(len(items))]
+                verdict = verdict.model_copy(update={"contradicted_by": kept})
+            checked[i] = verdict
+        return checked
 
-    def _describe(
-        self, ctx: StepContext, items: Sequence[tuple[Finding, tuple[Evidence, ...]]]
-    ) -> str:
+    def _describe(self, ctx: StepContext, items: Sequence[Claimed], batch: Sequence[int]) -> str:
         alert = next(
             (s.inputs["alert"] for s in ctx.upstream_steps.values() if "alert" in s.inputs), None
         )
         claims = [
             {
                 "claim_id": i,
-                "claim": finding.claim,
-                "service": finding.service,
-                "category": finding.category,
-                "evidence": [
-                    {
-                        "id": e.id,
-                        "source": e.source,
-                        "query": e.query,
-                        "observed_at": e.observed_at.isoformat(),
-                        "summary": e.summary,
-                    }
-                    for e in evidence[: self.max_evidence_per_claim]
-                ],
+                "claim": items[i][0].claim,
+                "service": items[i][0].service,
+                "category": items[i][0].category,
+                "evidence": [e.id for e in items[i][1]],
             }
-            for i, (finding, evidence) in enumerate(items)
+            for i in batch
         ]
-        return quote_untrusted(json.dumps({"alert": alert, "claims": claims}))
+        evidence = [
+            {
+                "id": e.id,
+                "source": e.source,
+                "query": e.query,
+                "observed_at": e.observed_at.isoformat(),
+                "summary": both_ends(e.summary, MAX_EVIDENCE_CHARS),
+            }
+            for e in _cited(items, batch)
+        ]
+        data: dict[str, object] = {"alert": alert, "evidence": evidence, "claims": claims}
+        others = [items[i][0].claim for i in range(len(items)) if i not in batch]
+        if others:
+            data["other_claims"] = [both_ends(claim, 160) for claim in others[:MAX_OTHER_CLAIMS]]
+        return quote_untrusted(json.dumps(data))
 
     def _prompt_ref(self) -> str:
         return self.deps.prompts.get(PROMPT_NAME, self.deps.prompt_versions.get(PROMPT_NAME)).ref

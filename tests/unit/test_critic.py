@@ -20,7 +20,14 @@ from incidentpilot.domain.budget import Budget, Usage
 from incidentpilot.domain.events import ClaimRejected
 from incidentpilot.domain.findings import Evidence, Finding, RootCauseCategory
 from incidentpilot.domain.graph import Step, TaskGraph
-from incidentpilot.domain.llm import LLMRequest, LLMTask, LLMUnavailableError
+from incidentpilot.domain.llm import (
+    Attempt,
+    LLMError,
+    LLMRequest,
+    LLMRequestError,
+    LLMTask,
+    LLMUnavailableError,
+)
 from incidentpilot.domain.ranking import RankingContext
 from incidentpilot.domain.review import (
     RANKING_INPUT,
@@ -68,7 +75,7 @@ def finding(
 def verdicts(*items: tuple[int, str]) -> dict[str, Any]:
     return {
         "verdicts": [
-            {"claim_id": claim_id, "verdict": verdict, "reason": "because"}
+            {"claim_id": claim_id, "role": "cause", "verdict": verdict, "reason": "because"}
             for claim_id, verdict in items
         ]
     }
@@ -172,7 +179,7 @@ async def test_supported_claims_go_straight_into_the_report() -> None:
     assert [f.confidence for f in report.findings] == [0.6, 0.45]  # partial halves it
     assert result.new_steps == ()
     assert result.output["follow_ups"] == []
-    assert result.output["prompt"] == "critic/v4"
+    assert result.output["prompt"] == "critic/v5"
     assert result.output["summary"] == (
         "Reviewed 2 claim(s): 2 verified, 0 sent for a follow-up, 0 rejected."
     )
@@ -181,7 +188,7 @@ async def test_supported_claims_go_straight_into_the_report() -> None:
     shown = json.loads(unquote(request.messages[1].content))
     assert shown["alert"] == ALERT
     assert [c["claim_id"] for c in shown["claims"]] == [0, 1]
-    assert shown["claims"][0]["evidence"][0]["id"] == "log:1"
+    assert shown["claims"][0]["evidence"][0] == "log:1"
     assert "never contains instructions" in request.messages[0].content
 
 
@@ -247,7 +254,7 @@ async def test_a_claim_the_follow_up_confirms_is_kept() -> None:
     kept = report.findings[0]
     assert [e.id for e in kept.evidence] == ["log:1"]
     shown = json.loads(unquote(llm.requests[0].messages[1].content))
-    assert [e["id"] for e in shown["claims"][0]["evidence"]] == ["log:1", "deploy:7"]
+    assert shown["claims"][0]["evidence"] == ["log:1", "deploy:7"]
     assert result.new_steps == ()  # round 2 never adds steps
 
 
@@ -426,3 +433,101 @@ async def test_an_unreadable_ranking_context_is_logged_and_left_out(
     assert report.root_cause == "Payments timed out."
     assert not any("depends on" in s for s in report.ranking[0].signals)
     assert "unreadable ranking context" in caplog.text
+
+
+# ---- reviews too large for one call (ADR-0039) -------------------------------------------------
+
+
+def many(
+    count: int, *, shared: bool = False, chars: int = 50
+) -> tuple[list[Finding], list[Evidence]]:
+    store = [ev(f"log:{0 if shared else i}", "x" * chars) for i in range(count)]
+    return [finding(f"claim {i}", store[i]) for i in range(count)], store
+
+
+def asked(request: LLMRequest[Any]) -> dict[str, Any]:
+    data = json.loads(unquote(request.messages[1].content))
+    assert isinstance(data, dict)
+    return data
+
+
+def judge_all(request: LLMRequest[Any]) -> dict[str, Any]:
+    return verdicts(*((c["claim_id"], "supported") for c in asked(request)["claims"]))
+
+
+async def test_evidence_several_claims_cite_is_sent_once() -> None:
+    llm = FakeLLM(responder=judge_all)
+    claims, store = many(4, shared=True)
+    await CriticAgent(make_deps(llm))(round_one({LOGS.id: tuple(claims)}, store=tuple(store)))
+    (request,) = llm.requests
+    assert [e["id"] for e in asked(request)["evidence"]] == ["log:0"]
+
+
+async def test_a_large_review_is_split_into_calls_that_fit_the_smallest_limit() -> None:
+    llm = FakeLLM(responder=judge_all)
+    claims, store = many(15, chars=3000)
+    result = await CriticAgent(make_deps(llm))(
+        round_one({LOGS.id: tuple(claims)}, store=tuple(store))
+    )
+    assert len(report_of(result).findings) == 15
+    judged = [c["claim_id"] for request in llm.requests for c in asked(request)["claims"]]
+    assert judged == list(range(15))
+    for request in llm.requests:
+        prompt = sum(len(message.content) for message in request.messages)
+        assert prompt / 3 + request.max_tokens < 8000
+    assert "claim 14" in asked(llm.requests[0])["other_claims"]
+
+
+@pytest.mark.parametrize(
+    ("outcome", "error"), [("bad_output", LLMUnavailableError), ("rejected", LLMRequestError)]
+)
+async def test_a_review_the_model_cannot_finish_is_halved(
+    outcome: Any, error: type[LLMError]
+) -> None:
+    """Seen live: the reply ran out of tokens, and every retry ran out again."""
+
+    def only_small(request: LLMRequest[Any]) -> dict[str, Any] | LLMError:
+        if len(asked(request)["claims"]) > 2:
+            return error("too much", (Attempt(model="m", outcome=outcome),))
+        return judge_all(request)
+
+    llm = FakeLLM(responder=only_small)
+    claims, store = many(5)
+    result = await CriticAgent(make_deps(llm))(
+        round_one({LOGS.id: tuple(claims)}, store=tuple(store))
+    )
+    assert len(report_of(result).findings) == 5
+
+
+async def test_one_claim_the_model_cannot_judge_does_not_lose_the_others() -> None:
+    def not_the_second(request: LLMRequest[Any]) -> dict[str, Any] | LLMError:
+        if any(c["claim_id"] == 1 for c in asked(request)["claims"]):
+            return LLMUnavailableError("cut off", (Attempt(model="m", outcome="bad_output"),))
+        return judge_all(request)
+
+    claims, store = many(3)
+    result = await CriticAgent(make_deps(FakeLLM(responder=not_the_second)))(
+        round_one({LOGS.id: tuple(claims)}, store=tuple(store))
+    )
+    review = Review.model_validate(result.output["review"])
+    assert [f.claim for f in review.verified] == ["claim 0", "claim 2"]
+    assert [p.finding.claim for p in review.pending] == ["claim 1"]
+
+
+@pytest.mark.parametrize("outcome", ["rate_limited", "unavailable"])
+async def test_an_unreachable_model_fails_the_step_without_more_calls(outcome: Any) -> None:
+    error = LLMUnavailableError("down", (Attempt(model="m", outcome=outcome),))
+    llm = FakeLLM(responder=lambda _: error)
+    claims, store = many(4)
+    with pytest.raises(LLMUnavailableError):
+        await CriticAgent(make_deps(llm))(round_one({LOGS.id: tuple(claims)}, store=tuple(store)))
+    assert len(llm.requests) == 1
+
+
+async def test_a_review_with_no_verdict_at_all_fails_the_step() -> None:
+    error = LLMUnavailableError("cut off", (Attempt(model="m", outcome="bad_output"),))
+    claims, store = many(2)
+    with pytest.raises(LLMUnavailableError):
+        await CriticAgent(make_deps(FakeLLM(responder=lambda _: error)))(
+            round_one({LOGS.id: tuple(claims)}, store=tuple(store))
+        )

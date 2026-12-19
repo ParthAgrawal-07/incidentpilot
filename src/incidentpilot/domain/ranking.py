@@ -4,7 +4,8 @@ The critic's verified findings are ranked by a score built from signals that poi
 rather than a symptom: the critic's causal role, whether the claim names a kind of fault, how
 many independent sources back it, whether its evidence starts before the alert, whether its
 service is one the alerting service depends on, a recent change to that service's code, and
-evidence the critic said contradicts it. The model's confidence only breaks ties. Everything
+evidence the critic said contradicts it. The model's confidence only breaks ties. A claim the
+critic called a cause, with nothing against it, always ranks before one it did not. Everything
 here is pure.
 """
 
@@ -119,10 +120,18 @@ def score(finding: Finding, context: RankingContext | None) -> RankedCandidate:
     )
 
 
+def is_clear_cause(finding: Finding) -> bool:
+    """The critic called it a cause and found nothing that speaks against it."""
+    return finding.role is CausalRole.CAUSE and not finding.contradicted_by
+
+
 def rank(
     findings: Iterable[Finding], context: RankingContext | None
 ) -> tuple[list[Finding], list[RankedCandidate]]:
-    """The findings, best first, with their scores. Equal scores keep their order."""
+    """The findings, best first, with their scores: clear causes, then the rest. Equal scores
+    keep their order."""
     scored: Sequence[tuple[Finding, RankedCandidate]] = [(f, score(f, context)) for f in findings]
-    ordered = sorted(scored, key=lambda pair: pair[1].score, reverse=True)
+    ordered = sorted(
+        scored, key=lambda pair: (is_clear_cause(pair[0]), pair[1].score), reverse=True
+    )
     return [f for f, _ in ordered], [c for _, c in ordered]

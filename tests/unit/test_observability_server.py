@@ -218,7 +218,7 @@ class TestSearchLogs:
         server = make_server(fake, http, max_line_chars=40)
         out = await structured(server, "search_logs", {"logql": "{a=1}", **RANGE})
         assert all(len(line["line"]) == 40 for line in out["items"])
-        assert all(line["line"].endswith("…") for line in out["items"])
+        assert all("…" in line["line"] for line in out["items"])
         assert out["truncated"] is True
 
     async def test_ids_ignore_clipping_and_are_stable(
