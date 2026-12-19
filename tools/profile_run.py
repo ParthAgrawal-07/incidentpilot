@@ -9,6 +9,13 @@ metric series, commits, diffs and runbooks. No network, no key, no Docker.
     uv run python -m tools.profile_run --runs 30          # what `make profile` records
     uv run python -m tools.profile_run --runs 5 --json    # per-run numbers as JSON
 
+``--simulate-groq`` adds a model of Groq's base plan instead of answering at once: each call
+takes 2 s (summaries, gpt-oss-20b) or 5 s (plan and critique, gpt-oss-120b), and every model
+has 10 requests and 8,000 tokens a minute, enforced by the product's own token buckets. Time
+runs 60 times faster than the clock and is reported scaled back, so a sweep takes seconds:
+
+    uv run python -m tools.profile_run --runs 3 --simulate-groq --concurrency 4
+
 Prompt tokens are estimated as characters / 4 (the same rule as ``max_evidence_chars``), so
 they compare settings with each other; they are not Groq's own counts. A live run spends most
 of its time waiting for Groq, which this script leaves out on purpose: the profile shows the
@@ -34,7 +41,9 @@ from pydantic import BaseModel, JsonValue
 from incidentpilot.adapters.catalog import load_service_catalog
 from incidentpilot.adapters.events import LoggingEventSink
 from incidentpilot.adapters.fake_llm import FakeLLM
+from incidentpilot.adapters.groq.catalog import DEFAULT_CATALOG
 from incidentpilot.adapters.memory import InMemoryStateStore
+from incidentpilot.adapters.rate_limit import TokenBucket
 from incidentpilot.agents.planner import Planner
 from incidentpilot.agents.prompts import PromptRegistry
 from incidentpilot.agents.quoting import unquote
@@ -73,6 +82,15 @@ LOG_TEMPLATES = (
     "ERROR exception in handler: ValueError('fee_fraction must be below 1') trace_id={r}",
 )
 CHARS_PER_TOKEN = 4
+COMPLETION_TOKENS = 150
+TIME_SCALE = 60.0
+"""Simulated seconds per real second with --simulate-groq."""
+SIMULATED_LATENCY_S = {
+    LLMTask.PLAN: 5.0,
+    LLMTask.CRITIQUE: 5.0,
+    LLMTask.FIX: 5.0,
+    LLMTask.SUMMARIZE: 2.0,
+}
 
 
 def _log_line(i: int, service: str) -> str:
@@ -217,23 +235,49 @@ def respond(request: LLMRequest[Any]) -> dict[str, Any]:
     return {"summary": "Charges fail fee validation.", "claims": claims if ids else []}
 
 
+class SimulatedGroq:
+    """Groq's base-plan limits and typical latency, with time running TIME_SCALE times faster."""
+
+    def __init__(self, limits_scale: float = 1.0) -> None:
+        self._buckets: dict[str, tuple[TokenBucket, TokenBucket]] = {}
+        for name, spec in DEFAULT_CATALOG.models.items():
+            rpm = spec.limits.requests_per_minute * limits_scale
+            tpm = spec.limits.tokens_per_minute * limits_scale
+            self._buckets[name] = (
+                TokenBucket(rpm, rpm / 60 * TIME_SCALE),
+                TokenBucket(tpm, tpm / 60 * TIME_SCALE),
+            )
+
+    async def wait(self, task: LLMTask, tokens: int) -> None:
+        model = DEFAULT_CATALOG.route(task)[0].name
+        requests, token_bucket = self._buckets[model]
+        await requests.acquire(1)
+        await token_bucket.acquire(min(tokens, token_bucket.capacity))
+        await asyncio.sleep(SIMULATED_LATENCY_S[task] / TIME_SCALE)
+
+
 @dataclass
 class MeasuredLLM:
     """FakeLLM with token counts estimated from prompt size and an optional delay."""
 
     latency_s: float = 0.0
+    groq: SimulatedGroq | None = None
     fake: FakeLLM = field(default_factory=lambda: FakeLLM(responder=respond))
     calls: int = 0
     prompt_chars: int = 0
 
     async def complete[T: BaseModel](self, request: LLMRequest[T]) -> LLMResponse[T]:
+        chars = sum(len(m.content) for m in request.messages)
+        if self.groq is not None:
+            await self.groq.wait(request.task, chars // CHARS_PER_TOKEN + COMPLETION_TOKENS)
         if self.latency_s:
             await asyncio.sleep(self.latency_s)
-        chars = sum(len(m.content) for m in request.messages)
         self.calls += 1
         self.prompt_chars += chars
         # set and read with no await in between, so concurrent steps keep their own counts
-        self.fake.usage = TokenUsage(prompt_tokens=chars // CHARS_PER_TOKEN, completion_tokens=150)
+        self.fake.usage = TokenUsage(
+            prompt_tokens=chars // CHARS_PER_TOKEN, completion_tokens=COMPLETION_TOKENS
+        )
         return await self.fake.complete(request)
 
 
@@ -246,24 +290,33 @@ class RunNumbers(BaseModel):
     findings: int
 
 
-async def one_run(settings: Settings, latency_s: float) -> RunNumbers:
-    llm = MeasuredLLM(latency_s=latency_s)
+async def one_run(
+    settings: Settings, latency_s: float, simulate: bool = False, limits_scale: float = 1.0
+) -> RunNumbers:
+    groq = SimulatedGroq(limits_scale) if simulate else None
+    llm = MeasuredLLM(latency_s=latency_s, groq=groq)
     events = LoggingEventSink()
     clock = _Clock()
     started = time.perf_counter()
     budget = default_budget(settings)
-    planner = Planner(llm, PromptRegistry(), max_steps=settings.plan_max_steps)
+    planner = Planner(
+        llm,
+        PromptRegistry(),
+        max_steps=settings.plan_max_steps,
+        early_exit_confidence=settings.early_exit_threshold(),
+    )
     plan = await planner.plan(ALERT, load_service_catalog(settings.catalog_path), budget)
     scheduler = DagScheduler(
         investigator_handlers(ScriptedTools(), llm, events, clock, settings),
         InMemoryStateStore(),
         events,
         clock,
-        concurrency=settings.worker_concurrency,
+        concurrency=settings.step_concurrency(),
     )
     run: Run = await scheduler.execute(plan.start_run(clock.now(), budget))
+    elapsed = time.perf_counter() - started
     return RunNumbers(
-        seconds=round(time.perf_counter() - started, 4),
+        seconds=round(elapsed * TIME_SCALE if simulate else elapsed, 4),
         llm_calls=llm.calls,
         prompt_chars=llm.prompt_chars,
         prompt_tokens_est=llm.prompt_chars // CHARS_PER_TOKEN,
@@ -292,8 +345,14 @@ async def _main(args: argparse.Namespace) -> list[RunNumbers]:
     overrides: dict[str, Any] = {"catalog_path": Path(args.catalog)}
     if args.optimizations is not None:
         overrides["optimizations"] = args.optimizations
+    if args.concurrency is not None:
+        overrides["worker_concurrency"] = args.concurrency
+        overrides["fanout_concurrency"] = args.concurrency
     settings = Settings(**overrides)
-    return [await one_run(settings, args.latency) for _ in range(args.runs)]
+    return [
+        await one_run(settings, args.latency, args.simulate_groq, args.limits_scale)
+        for _ in range(args.runs)
+    ]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -302,6 +361,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--latency", type=float, default=0.0, help="seconds per model call")
     parser.add_argument(
         "--optimizations", help="comma-separated v2 optimizations (default: the environment's)"
+    )
+    parser.add_argument("--concurrency", type=int, help="steps run at once (both settings)")
+    parser.add_argument(
+        "--simulate-groq", action="store_true", help="base-plan limits and latency, 60x time"
+    )
+    parser.add_argument(
+        "--limits-scale", type=float, default=1.0, help="multiply the simulated rate limits"
     )
     parser.add_argument("--catalog", default="config/services.yaml")
     parser.add_argument("--json", action="store_true", help="print every run as JSON")

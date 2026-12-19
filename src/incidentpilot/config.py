@@ -22,6 +22,9 @@ class Optimization(StrEnum):
     first optimization. The benchmark's ``core-v2`` system turns every member on.
     """
 
+    PARALLEL_EARLY_EXIT = "parallel_early_exit"
+    """Run more steps at once and stop early once the critic confirms a cause (IP-25)."""
+
 
 ALL_OPTIMIZATIONS: frozenset[Optimization] = frozenset(Optimization)
 """Every optimization this build knows: what ``make bench-compare`` calls v2."""
@@ -118,6 +121,19 @@ class Settings(BaseSettings):
         default=7 * 24 * 3600, gt=0, description="How long a run's events are kept (Redis)."
     )
     worker_concurrency: int = Field(default=4, ge=1, description="Steps run at once per run.")
+    fanout_concurrency: int = Field(
+        default=6,
+        ge=1,
+        description="Steps run at once per run with parallel_early_exit on, tuned against"
+        " Groq's rate limits (docs/perf/fanout-sweep.md).",
+    )
+    early_exit_confidence: float = Field(
+        default=0.85,
+        gt=0,
+        le=1,
+        description="With parallel_early_exit on, a cause the early critic confirms at this"
+        " confidence or above ends the run without the other services' steps (ADR-0032).",
+    )
     optimizations: Annotated[frozenset[Optimization], NoDecode] = Field(
         default=frozenset(),
         description="v2 optimizations to turn on, comma-separated (INCIDENTPILOT_OPTIMIZATIONS)."
@@ -212,3 +228,15 @@ class Settings(BaseSettings):
     def optimized(self, optimization: Optimization) -> bool:
         """Whether one v2 optimization is on."""
         return optimization in self.optimizations
+
+    def step_concurrency(self) -> int:
+        """Steps a run executes at once: the tuned fan-out in v2, else worker_concurrency."""
+        if self.optimized(Optimization.PARALLEL_EARLY_EXIT):
+            return self.fanout_concurrency
+        return self.worker_concurrency
+
+    def early_exit_threshold(self) -> float | None:
+        """The early critic's confidence bar, or None when early exit is off (v1)."""
+        if self.optimized(Optimization.PARALLEL_EARLY_EXIT):
+            return self.early_exit_confidence
+        return None

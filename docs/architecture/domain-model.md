@@ -144,6 +144,7 @@ classDiagram
         SUCCEEDED
         FAILED
         SKIPPED
+        CANCELLED
     }
 
     class StepState {

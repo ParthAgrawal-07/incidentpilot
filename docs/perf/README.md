@@ -7,6 +7,7 @@ all) on the same 15 nightly scenarios ([ADR-0031](../adr/0031-v2-optimizations-b
 
 - [checkpoints.md](checkpoints.md): bytes written per run checkpoint (IP-36).
 - [v1.svg](v1.svg): py-spy flame graph of v1 (IP-24), described below.
+- [fanout-sweep.md](fanout-sweep.md): steps at once and early exit under Groq's limits (IP-25).
 
 ## v1 baseline
 

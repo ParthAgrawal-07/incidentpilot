@@ -268,6 +268,11 @@ optimization on) on the 15 nightly scenarios and prints the before/after table; 
 records a py-spy flame graph of offline runs. Numbers and hotspots: [docs/perf](docs/perf/README.md).
 Design: [ADR-0031](docs/adr/0031-v2-optimizations-behind-one-flag.md).
 
+`parallel_early_exit` (IP-25) adds an early critic over the alerting service's steps; when it
+confirms a cause at 0.85 or above, the other services' steps and the final review are
+cancelled. Up to 6 steps run at once in v2. Sweep: [docs/perf/fanout-sweep.md](docs/perf/fanout-sweep.md),
+design: [ADR-0032](docs/adr/0032-early-exit-after-an-early-review.md).
+
 ## Deploy on one VM
 
 `make deploy-up` runs the whole system on one Linux VM with Docker Compose: the demo

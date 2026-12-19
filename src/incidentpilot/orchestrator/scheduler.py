@@ -117,11 +117,13 @@ class _Execution:
         self.budget_stop: BudgetLimit | None = None
         self.unblocked_checked = False
         """True while no step has failed or been skipped since ``skip_blocked`` last looked."""
+        self.in_flight: dict[str, asyncio.Task[None]] = {}
+        """The task of every step started and not yet collected, by step id."""
 
     async def go(self, *, resumed: bool) -> Run:
         await self.save(self.run)
         await self.emit(RunStarted(run_id=self.run.id, at=self.s.clock.now(), resumed=resumed))
-        in_flight: dict[str, asyncio.Task[None]] = {}
+        in_flight = self.in_flight
         try:
             while True:
                 await self.skip_blocked()
@@ -136,8 +138,10 @@ class _Execution:
                     in_flight.values(), return_when=asyncio.FIRST_COMPLETED
                 )
                 for task in done:
-                    task.result()  # an unexpected error (e.g. the store is down) stops the run
-                in_flight = {k: t for k, t in in_flight.items() if not t.done()}
+                    if not task.cancelled():  # only cancel_unneeded cancels a step's task
+                        task.result()  # an unexpected error (e.g. the store is down) stops it
+                for step_id in [k for k, t in in_flight.items() if t.done()]:
+                    del in_flight[step_id]
         except BaseException:
             for task in in_flight.values():
                 task.cancel()
@@ -304,6 +308,38 @@ class _Execution:
                 reused=reused,
             )
         )
+        if result.cancel:
+            await self.cancel_unneeded(step_id, result.cancel)
+
+    async def cancel_unneeded(self, by: str, step_ids: frozenset[str]) -> None:
+        """Cancel the steps ``by`` made unnecessary that have not finished (ADR-0032).
+
+        A running step's task is cancelled where it waits; what it already charged stays
+        charged. Finished steps keep their result. Unknown ids are ignored.
+        """
+        for step_id in sorted(step_ids):
+            state = self.run.steps.get(step_id)
+            if state is None or state.status not in (StepStatus.PENDING, StepStatus.RUNNING):
+                continue
+            task = self.in_flight.get(step_id)
+            if task is not None and not task.done():
+                task.cancel()
+            await self.mark_cancelled(step_id, f"not needed: {by} confirmed the root cause")
+
+    async def mark_cancelled(self, step_id: str, reason: str) -> None:
+        self.unblocked_checked = False
+        attempts = self.run.steps[step_id].attempts
+        await self.set_state(
+            step_id, StepState(status=StepStatus.CANCELLED, attempts=attempts, error=reason)
+        )
+        await self.emit(
+            StepSkipped(
+                run_id=self.run.id,
+                at=self.s.clock.now(),
+                step_id=step_id,
+                reason="cancelled, " + reason,
+            )
+        )
 
     async def fail(self, step_id: str, attempts: int, error: str) -> None:
         self.unblocked_checked = False
@@ -344,12 +380,15 @@ class _Execution:
             step = self.run.graph.step(step_id)
             if step.join or self.run.steps[step_id].status is not StepStatus.PENDING:
                 continue
-            blocked = sorted(
-                dep
-                for dep in step.depends_on
-                if self.run.steps[dep].status in (StepStatus.FAILED, StepStatus.SKIPPED)
-            )
-            if blocked:
+            statuses = {dep: self.run.steps[dep].status for dep in step.depends_on}
+            blocked = sorted(dep for dep, status in statuses.items() if status in _NOT_DONE)
+            if not blocked:
+                continue
+            if all(statuses[dep] is StepStatus.CANCELLED for dep in blocked):
+                await self.mark_cancelled(
+                    step_id, "not needed: " + ", ".join(blocked) + " cancelled"
+                )
+            else:
                 await self.skip(step_id, "dependency did not succeed: " + ", ".join(blocked))
 
     async def skip_leftovers(self) -> None:
@@ -361,7 +400,7 @@ class _Execution:
             waiting_for = (
                 {StepStatus.PENDING, StepStatus.RUNNING}
                 if step.join
-                else {StepStatus.PENDING, StepStatus.RUNNING, StepStatus.FAILED, StepStatus.SKIPPED}
+                else {StepStatus.PENDING, StepStatus.RUNNING, *_NOT_DONE}
             )
             blocked = sorted(
                 dep for dep in step.depends_on if self.run.steps[dep].status in waiting_for
@@ -432,6 +471,10 @@ class _Execution:
             await self.s.events.publish(event)
         except Exception:
             logger.exception("event sink failed on %s; the run goes on", event.kind)
+
+
+_NOT_DONE = frozenset({StepStatus.FAILED, StepStatus.SKIPPED, StepStatus.CANCELLED})
+"""Finished without a result a dependent step could use."""
 
 
 def _describe(exc: BaseException) -> str:
