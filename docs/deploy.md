@@ -119,7 +119,8 @@ at http://localhost:8080. To watch a real investigation, break a demo service
 
 ## Public site on Vercel (optional)
 
-This publishes the launch page in `web/` with a live demo, and makes investigations readable by
+This publishes the site in `web/`, a Next.js app ([ADR-0040](adr/0040-the-site-is-a-nextjs-app.md)),
+with a live demo, and makes investigations readable by
 anyone who has a run's id ([ADR-0035](adr/0035-public-read-only-run-page.md),
 [ADR-0036](adr/0036-public-live-demo.md)). Visitors can only pick one of three fixed failures of the
 demo shop: one at a time, 20 a day, 3 each. Change the limits with
@@ -133,8 +134,8 @@ alerts, approvals, the webhook, Grafana and the databases stay private.
    `203-0-113-7.sslip.io` is 203.0.113.7.
 3. `make deploy-up PUBLIC=1` adds the Caddy proxy, which gets its own TLS certificate. Pass
    `PUBLIC=1` on later `make deploy-up` and `make deploy-down` calls too.
-4. Put the same name in the `rewrites` of [`vercel.json`](../vercel.json) and import the
-   repository in Vercel. Vercel serves the pages and forwards the run and demo routes to the proxy.
+4. Import the repository in Vercel and set **Root Directory** to `web`. Set the environment variable
+   `API_ORIGIN` to `https://<PUBLIC_HOST>`, for builds as well as at run time.
 
 **Accounts (optional, [ADR-0038](adr/0038-accounts-with-cognito.md)).** Create a Cognito user pool
 that signs people in by email and verifies the address with a code, and an app client **without** a

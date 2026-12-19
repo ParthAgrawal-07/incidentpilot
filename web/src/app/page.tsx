@@ -1,0 +1,161 @@
+import Link from "next/link";
+
+import { Accuracy } from "@/components/common/Accuracy";
+import { Examples } from "@/components/common/Examples";
+import { Features } from "@/components/common/Features";
+import { Shot } from "@/components/common/Shot";
+import { SiteHeader } from "@/components/common/SiteHeader";
+import { Traces } from "@/components/common/Traces";
+import { LiveDemo } from "@/components/demo/LiveDemo";
+import { currentAccount } from "@/lib/session";
+
+const REPO = "https://github.com/ParthAgrawal-07/incidentpilot";
+
+const SETUP = `git clone ${REPO}.git
+cd incidentpilot
+cp .env.example .env   # fill it in with docs/deploy.md
+make deploy-up`;
+
+export default async function Home() {
+  const account = await currentAccount();
+  const history = account
+    ? { href: "/history", label: "Open your investigations" }
+    : { href: "/signin?step=signup", label: "Create account" };
+  return (
+    <>
+      <a className="skip" href="#demo">
+        Skip to the live demo
+      </a>
+      <div className="opening">
+        <SiteHeader />
+        <div className="stage wrap">
+          <div>
+            <h1>Find out why production broke</h1>
+            <p className="lead">
+              When an alert fires, IncidentPilot reads your metrics, logs and code, then names the likely
+              cause and shows the evidence for it.
+            </p>
+            <div className="actions">
+              <a className="button" href="#demo">
+                Run a live demo
+              </a>
+              <a className="button plain" href="#examples">
+                Read a report
+              </a>
+            </div>
+          </div>
+          <Traces />
+        </div>
+        <Shot
+          eager
+          className="product wrap"
+          name="report"
+          alt="An IncidentPilot report. The root cause is highlighted in yellow: orders timed out because inventory did not respond in time. Confidence is 80 percent, with a link to the evidence."
+        />
+      </div>
+
+      <main>
+        <section className="section">
+          <div className="wrap">
+            <h2>Break our shop and watch it investigate</h2>
+            <p className="lead">
+              We keep a small online shop running for this. Pick a failure: we cause it for real, an alert
+              is raised, and a new investigation starts.
+            </p>
+            <LiveDemo />
+          </div>
+        </section>
+
+        <section className="section" id="features">
+          <div className="wrap">
+            <h2>What it does after the alert</h2>
+            <Features />
+          </div>
+        </section>
+
+        <section className="section" id="examples">
+          <div className="wrap">
+            <h2>Read three finished investigations</h2>
+            <p className="lead">
+              We caused each of these failures ourselves, so we know the right answer. Open a report to
+              compare it with what we did.
+            </p>
+            <Examples />
+          </div>
+        </section>
+
+        <section className="section">
+          <div className="wrap pair">
+            <div className="words">
+              <h2>Keep your investigations</h2>
+              <p className="lead">
+                With a free account, every demo you start is saved to your history. Come back to a report
+                later, or delete everything at any time.
+              </p>
+              <Link className="button" href={history.href}>
+                {history.label}
+              </Link>
+            </div>
+            <Shot
+              name="history"
+              alt="The history page of a signed-in person, with three investigations and the cause each one named."
+            />
+          </div>
+        </section>
+
+        <section className="section" id="accuracy">
+          <div className="wrap pair">
+            <div className="words">
+              <h2>How often it is right</h2>
+              <p className="lead">
+                It is better at finding where a problem is than exactly why it happened.
+              </p>
+            </div>
+            <Accuracy />
+          </div>
+        </section>
+
+        <section className="section" id="self-host">
+          <div className="wrap pair">
+            <div className="words">
+              <h2>Run it on your own services</h2>
+              <p className="lead">
+                This site only investigates our demo shop. To use your own alerts, run IncidentPilot on a
+                Linux server with Docker and a Groq API key.
+              </p>
+              <a className="button plain" href={`${REPO}/blob/main/docs/deploy.md`}>
+                Read the setup guide
+              </a>
+            </div>
+            <pre tabIndex={0} aria-label="Setup commands">
+              <code>{SETUP}</code>
+            </pre>
+          </div>
+        </section>
+
+        <section className="section ask">
+          <div className="wrap">
+            <h2>Give it something to solve</h2>
+            <div className="actions">
+              <a className="button" href="#demo">
+                Run a live demo
+              </a>
+              <Link className="button plain" href={history.href}>
+                {history.label}
+              </Link>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer className="wrap foot">
+        <p>
+          Anyone with the link to a demo report can read it. Reports contain only data from our demo shop.
+        </p>
+        <nav aria-label="Footer">
+          <a href={REPO}>GitHub</a>
+        </nav>
+      </footer>
+    </>
+  );
+}

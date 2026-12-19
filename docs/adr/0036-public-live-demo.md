@@ -1,6 +1,6 @@
 # ADR-0036: A public live demo with fixed failures and hard limits
 
-- **Status:** proposed
+- **Status:** proposed; the page itself is now [ADR-0040](0040-the-site-is-a-nextjs-app.md)
 - **Date:** 2026-12-19
 - **Story:** none (launch)
 

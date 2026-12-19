@@ -1,0 +1,42 @@
+{
+  "evidence": {
+    "phone": {
+      "height": 1464,
+      "width": 780
+    },
+    "wide": {
+      "height": 801,
+      "width": 1600
+    }
+  },
+  "history": {
+    "phone": {
+      "height": 1910,
+      "width": 780
+    },
+    "wide": {
+      "height": 828,
+      "width": 1600
+    }
+  },
+  "progress": {
+    "phone": {
+      "height": 1464,
+      "width": 780
+    },
+    "wide": {
+      "height": 1175,
+      "width": 1600
+    }
+  },
+  "report": {
+    "phone": {
+      "height": 1520,
+      "width": 780
+    },
+    "wide": {
+      "height": 1370,
+      "width": 1600
+    }
+  }
+}
