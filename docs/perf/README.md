@@ -56,3 +56,18 @@ the number and size of model calls and by Groq's rate limits, so v2 targets thos
 smaller prompts (IP-26 log templates), not repeating work (IP-27 caching), and running steps in
 parallel with an early stop (IP-25). The guardrail passes are the first place to look if CPU
 ever matters, for example by combining the regexes into one pass; that is not in this sprint.
+
+## Prompt tokens per run, offline (IP-26)
+
+`uv run python -m tools.profile_run --runs 3 --optimizations <names>`, estimated prompt tokens
+(characters / 4) for the same five-step run, measured on 2026-12-19:
+
+| Optimizations | Model calls | Prompt tokens | Findings |
+| --- | ---: | ---: | ---: |
+| none (v1) | 7 | 14,733 | 5 |
+| `log_templates` | 7 | 8,625 (-41%) | 5 |
+| `parallel_early_exit,log_templates` | 5 | 5,644 (-62%) | 3 |
+
+The scripted tools print 80 log lines per logs step from six patterns, so this is close to the
+best case; real incidents mix more patterns. With early exit only the alerting service's
+findings are reported, which is why there are 3.

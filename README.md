@@ -273,6 +273,10 @@ confirms a cause at 0.85 or above, the other services' steps and the final revie
 cancelled. Up to 6 steps run at once in v2. Sweep: [docs/perf/fanout-sweep.md](docs/perf/fanout-sweep.md),
 design: [ADR-0032](docs/adr/0032-early-exit-after-an-early-review.md).
 
+`log_templates` (IP-26) mines the logs agent's lines into Drain-style templates and shows one
+entry per pattern (its first real line, a count, a time span and a second line to cite), so a
+pattern logged 50 times costs one line of prompt. Design: [ADR-0033](docs/adr/0033-log-template-mining.md).
+
 ## Deploy on one VM
 
 `make deploy-up` runs the whole system on one Linux VM with Docker Compose: the demo

@@ -48,7 +48,7 @@ from incidentpilot.agents.prompts import PromptRegistry
 from incidentpilot.agents.registry import agent_registry
 from incidentpilot.api import RunService, create_app
 from incidentpilot.api.approvals import FixReview
-from incidentpilot.config import Settings
+from incidentpilot.config import Optimization, Settings
 from incidentpilot.domain.budget import Budget
 from incidentpilot.domain.memory import RESOLVED, past_incident
 from incidentpilot.domain.ports.change_request import ChangeRequestPort
@@ -267,6 +267,7 @@ def investigator_handlers(
         guard=tool_guard(resolved, classifier),
         max_evidence=resolved.max_evidence,
         max_evidence_chars=resolved.max_evidence_chars,
+        log_templates=resolved.optimized(Optimization.LOG_TEMPLATES),
     )
     fix: FixAgent | None = None
     if settings is not None and settings.fix_enabled:

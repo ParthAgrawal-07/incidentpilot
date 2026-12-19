@@ -25,6 +25,9 @@ class Optimization(StrEnum):
     PARALLEL_EARLY_EXIT = "parallel_early_exit"
     """Run more steps at once and stop early once the critic confirms a cause (IP-25)."""
 
+    LOG_TEMPLATES = "log_templates"
+    """Show the logs agent one entry per mined log pattern, not one per line (IP-26)."""
+
 
 ALL_OPTIMIZATIONS: frozenset[Optimization] = frozenset(Optimization)
 """Every optimization this build knows: what ``make bench-compare`` calls v2."""
