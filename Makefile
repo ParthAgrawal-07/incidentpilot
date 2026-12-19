@@ -41,7 +41,7 @@ arch: ## Enforce hexagonal import boundaries
 # ---------- tests (docs/testing.md explains every level) ----------
 PYTEST := uv run pytest
 # Adapters that only real Postgres or Redis can exercise: gated by test-integration instead.
-NEEDS_SERVICES := */adapters/postgres/*,*/adapters/redis_queue.py
+NEEDS_SERVICES := */adapters/postgres/*,*/adapters/redis_queue.py,*/adapters/redis_cache.py
 REPORTS := reports
 
 test: ## Every fast offline test (unit, black-box, white-box, property) + coverage gates

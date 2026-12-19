@@ -28,6 +28,9 @@ class Optimization(StrEnum):
     LOG_TEMPLATES = "log_templates"
     """Show the logs agent one entry per mined log pattern, not one per line (IP-26)."""
 
+    CACHE = "cache"
+    """Answer repeated tool and model calls from a cache (IP-27)."""
+
 
 ALL_OPTIMIZATIONS: frozenset[Optimization] = frozenset(Optimization)
 """Every optimization this build knows: what ``make bench-compare`` calls v2."""
@@ -136,6 +139,14 @@ class Settings(BaseSettings):
         le=1,
         description="With parallel_early_exit on, a cause the early critic confirms at this"
         " confidence or above ends the run without the other services' steps (ADR-0032).",
+    )
+    tool_cache_ttl_s: float = Field(
+        default=300.0,
+        gt=0,
+        description="With cache on, how long a tool result is reused (window-pinned calls only).",
+    )
+    llm_cache_ttl_s: float = Field(
+        default=3600.0, gt=0, description="With cache on, how long a model reply is reused."
     )
     optimizations: Annotated[frozenset[Optimization], NoDecode] = Field(
         default=frozenset(),

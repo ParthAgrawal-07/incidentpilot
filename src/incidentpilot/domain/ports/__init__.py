@@ -3,6 +3,7 @@
 Adapters implement these protocols; only bootstrap.py chooses which adapter to use.
 """
 
+from incidentpilot.domain.ports.cache import Cache
 from incidentpilot.domain.ports.change_request import ChangeRequestPort
 from incidentpilot.domain.ports.clock import Clock
 from incidentpilot.domain.ports.codebase import CodebasePort
@@ -18,6 +19,7 @@ from incidentpilot.domain.ports.state_store import StateStore
 from incidentpilot.domain.ports.tool_port import ToolPort
 
 __all__ = [
+    "Cache",
     "ChangeRequestPort",
     "Claim",
     "Clock",

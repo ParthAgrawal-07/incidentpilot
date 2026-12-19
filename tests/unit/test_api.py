@@ -436,3 +436,17 @@ async def test_before_the_service_is_ready_routes_answer_503() -> None:
         response = await c.get(f"/v1/runs/{uuid4()}")
 
     assert_problem(response, 503, "not-ready")
+
+
+async def test_metrics_export_the_cache_counters(env: Env, client: httpx.AsyncClient) -> None:
+    from incidentpilot.adapters.cache import InMemoryCache
+
+    off = await client.get("/metrics")
+    assert off.status_code == 200
+    assert 'layer="tool",result="hit"} 0' in off.text
+
+    env.service.cache = InMemoryCache()
+    await env.service.cache.count("tool_hit")
+    on = await client.get("/metrics")
+    assert 'layer="tool",result="hit"} 1' in on.text
+    assert on.headers["content-type"].startswith("text/plain")

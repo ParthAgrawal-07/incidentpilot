@@ -17,6 +17,7 @@ from incidentpilot.domain.events import FixDecided
 from incidentpilot.domain.fix import Decision
 from incidentpilot.domain.memory import past_incident
 from incidentpilot.domain.models import Alert, Severity
+from incidentpilot.domain.ports.cache import Cache
 from incidentpilot.domain.ports.clock import Clock
 from incidentpilot.domain.ports.event_log import RunEventLog
 from incidentpilot.domain.ports.idempotency import IdempotencyStore
@@ -67,6 +68,7 @@ class RunService:
         fixes: FixReview | None = None,
         events: RunEventLog | None = None,
         memory: IncidentMemory | None = None,
+        cache: Cache | None = None,
     ) -> None:
         self.planner = planner
         self.catalog = catalog
@@ -81,6 +83,8 @@ class RunService:
         """Where workers' run events are kept, for ``GET /v1/runs/{id}/events`` (IP-22)."""
         self.memory = memory
         """Where a decided run is remembered; an approved fix marks it human-confirmed."""
+        self.cache = cache
+        """The cache optimization's store, whose counters ``GET /metrics`` exports (IP-27)."""
 
     async def start(self, alert: Alert, key: str, budget: Budget | None = None) -> Started:
         """Plan, save and queue a run for the alert, unless ``key`` already started one.
