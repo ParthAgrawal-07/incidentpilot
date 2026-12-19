@@ -15,7 +15,8 @@ and launch an instance with:
 | Setting | Value |
 | --- | --- |
 | AMI | Ubuntu Server 24.04 LTS, 64-bit (Arm) |
-| Instance type | `t4g.medium` (2 vCPUs, 4 GB). `t3.medium` (x86) works too but costs more |
+| Instance type | `t4g.medium` (2 vCPUs, 4 GB), or `t4g.small` (2 GB) with 4 GB of swap, see below. `t3` (x86) works too but costs more |
+| Advanced details, credit specification | **Standard**, so a busy instance slows down instead of costing more |
 | Key pair | your SSH key |
 | Security group | inbound SSH (port 22) from **My IP** only; nothing else needs to be reachable |
 | Storage | 30 GB gp3 |
@@ -38,6 +39,9 @@ sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile
 sudo mkswap /swapfile && sudo swapon /swapfile
 echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 ```
+
+On a `t4g.small`, make the swap file 4 GB instead. Measured with the stack capped at 2 CPUs and
+1,750 MB: about 830 MB in use when idle and 990 MB during investigations, next to no swap used.
 
 Not on AWS: Oracle Cloud's Always Free `VM.Standard.A1.Flex` (2 OCPUs, 12 GB, Ubuntu) works
 with the same steps and needs no swap, but Oracle may reclaim an Always Free VM that stays
@@ -88,6 +92,10 @@ make deploy-smoke   # API, worker, git checkout, webhook, Alertmanager, runbook 
 `make deploy-smoke` calls no LLM. It also indexes the runbooks; run `make deploy-index` again
 later to add resolved incidents to hybrid search.
 
+On Groq's free tier, also set `INCIDENTPILOT_MAX_EVIDENCE=20` and
+`INCIDENTPILOT_MAX_EVIDENCE_CHARS=16000` in `.env`; without them Groq refuses larger requests and
+runs end as `partial`.
+
 ## 5. Use it from your laptop
 
 Every port is on the VM's 127.0.0.1, so open an SSH tunnel:
@@ -103,6 +111,22 @@ http://localhost:16686 (each run's `trace_id` opens its trace, ADR-0023) and the
 at http://localhost:8080. To watch a real investigation, break a demo service
 (see [demo/README.md](../demo/README.md)) and wait for the alert, or follow the logs with
 `make deploy-logs`.
+
+## Public run page on Vercel (optional)
+
+This makes finished and running investigations readable by anyone who has a run's id, and
+nothing else ([ADR-0035](adr/0035-public-read-only-run-page.md)). Starting runs, approvals, the
+webhook, Grafana and the databases stay private.
+
+1. Give the instance an Elastic IP and open ports 80 and 443 to everyone in its security group.
+2. In `.env`, set `PUBLIC_HOST` to a DNS name of that IP. Without a domain, sslip.io works:
+   `203-0-113-7.sslip.io` is 203.0.113.7.
+3. `make deploy-up PUBLIC=1` adds the Caddy proxy, which gets its own TLS certificate. Pass
+   `PUBLIC=1` on later `make deploy-up` and `make deploy-down` calls too.
+4. Put the same name in the `rewrites` of [`vercel.json`](../vercel.json) and import the
+   repository in Vercel. Vercel serves the page and forwards `/v1/runs/...` to the proxy.
+
+A run's page is then `https://<project>.vercel.app/?run=<run id>`.
 
 ## Fix proposals (optional)
 
@@ -123,7 +147,7 @@ pushes them as draft PRs when the GitHub settings are set).
 ## Update, stop, back up
 
 ```bash
-git pull && make deploy-up        # rebuilds what changed; migrations run at API start
+git pull && make deploy-up        # rebuilds what changed (add PUBLIC=1 if you use it)
 make deploy-down                  # stops everything; the data volumes stay
 docker compose -f compose.yaml -f compose.deploy.yaml exec -T postgres \
   pg_dump -U incidentpilot incidentpilot > backup.sql

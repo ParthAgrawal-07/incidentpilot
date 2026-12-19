@@ -31,9 +31,19 @@ x-app: &app
   volumes: [".:/repo:ro"]
   mem_limit: 768m
 
+x-health-timing: &health-timing
+  # Each probe starts a process, and probes every few seconds used most of the idle CPU. Probe
+  # often only while starting (needs Docker Engine 25+).
+  interval: 60s
+  timeout: 5s
+  retries: 3
+  start_period: 60s
+  start_interval: 2s
+
 services:
   api:
     <<: *app
+    healthcheck: *health-timing
     command: ["python", "-m", "incidentpilot", "api", "--host", "0.0.0.0", "--port", "8800"]
     ports: ["127.0.0.1:8800:8800"]
     depends_on:
@@ -56,10 +66,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
     volumes: ["postgres-data:/var/lib/postgresql/data"]
     healthcheck:
+      <<: *health-timing
       test: ["CMD-SHELL", "pg_isready -U incidentpilot -d incidentpilot"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
     mem_limit: 512m
     restart: unless-stopped
 
@@ -68,10 +76,8 @@ services:
     # The run queue must never lose a job to eviction.
     command: ["redis-server", "--maxmemory", "96mb", "--maxmemory-policy", "noeviction"]
     healthcheck:
+      <<: *health-timing
       test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
     mem_limit: 128m
     restart: unless-stopped
 
@@ -96,12 +102,16 @@ services:
     ports: !override ["127.0.0.1:16686:16686", "127.0.0.1:4318:4318"]
   gateway:
     ports: !override ["127.0.0.1:8080:8000"]
+    healthcheck: *health-timing
   orders:
     ports: !override ["127.0.0.1:8081:8000"]
+    healthcheck: *health-timing
   payments:
     ports: !override ["127.0.0.1:8082:8000"]
+    healthcheck: *health-timing
   inventory:
     ports: !override ["127.0.0.1:8083:8000"]
+    healthcheck: *health-timing
 
 volumes:
   postgres-data:

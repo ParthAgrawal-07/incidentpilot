@@ -139,7 +139,7 @@ pipeline with a scripted model and Groq's base-plan rate limits simulated
 | The custom core compared with LangGraph | [0025](docs/adr/0025-langgraph-comparison.md) |
 | v2: named optimizations behind one flag; early exit; log templates; caching | [0031](docs/adr/0031-v2-optimizations-behind-one-flag.md), [0032](docs/adr/0032-early-exit-after-an-early-review.md), [0033](docs/adr/0033-log-template-mining.md), [0034](docs/adr/0034-cache-tool-results-and-model-replies.md) |
 
-All 34 are in [docs/adr](docs/adr/).
+All 35 are in [docs/adr](docs/adr/).
 
 ## Quick start
 

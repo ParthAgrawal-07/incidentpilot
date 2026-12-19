@@ -1,0 +1,26 @@
+# The public, read-only side of the one-VM deploy (ADR-0035). Anything not listed is a 404:
+# starting runs, the webhook, approvals, metrics and the API docs stay behind the SSH tunnel.
+{$PUBLIC_HOST} {
+	@run {
+		method GET
+		path_regexp ^/v1/runs/[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}(/report|/report\.md|/events)?$
+	}
+	handle @run {
+		reverse_proxy api:8800 {
+			# Send each server-sent event on at once.
+			flush_interval -1
+		}
+	}
+
+	@health {
+		method GET
+		path /healthz
+	}
+	handle @health {
+		reverse_proxy api:8800
+	}
+
+	handle {
+		respond 404
+	}
+}

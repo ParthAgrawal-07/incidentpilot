@@ -3,7 +3,8 @@
 # the API answers, the worker stays up, git can read the mounted checkout, Alertmanager can
 # reach the API's webhook with the shared secret, Postgres indexes the runbooks, a span from the
 # app reaches Jaeger under its run's trace id, a run event written by the worker can be read by
-# the API, the run page is served, and no port is open beyond 127.0.0.1.
+# the API, the run page is served, and no port but the public proxy's (ADR-0035) is open beyond
+# 127.0.0.1.
 set -euo pipefail
 
 COMPOSE=(docker compose -f compose.yaml -f compose.deploy.yaml)
@@ -113,8 +114,8 @@ check "run page served with its content security policy"
 csp=$(curl -fsS -D - -o /dev/null "$API/ui" | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ss]ecurity-[Pp]olicy: //p')
 case "$csp" in *"default-src 'none'"*) ok ;; *) echo "got '$csp'"; exit 1 ;; esac
 
-check "no port published beyond 127.0.0.1"
-open=$("${COMPOSE[@]}" ps --format '{{.Name}} {{.Ports}}' | grep -E '0\.0\.0\.0:|\[::\]:' || true)
+check "only the public proxy is published beyond 127.0.0.1"
+open=$("${COMPOSE[@]}" ps --format '{{.Name}} {{.Ports}}' | grep -E '0\.0\.0\.0:|\[::\]:' | grep -v '^incidentpilot-proxy-' || true)
 [ -z "$open" ] || { echo; echo "$open"; exit 1; }
 ok
 
