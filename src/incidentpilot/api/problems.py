@@ -59,7 +59,7 @@ def problem_response(
         body.model_dump(exclude_none=True),
         status_code=problem.status,
         media_type=PROBLEM_JSON,
-        headers=headers,
+        headers={"Cache-Control": "no-store", **(headers or {})},
     )
 
 

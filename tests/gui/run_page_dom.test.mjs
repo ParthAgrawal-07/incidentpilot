@@ -66,7 +66,7 @@ test("the page leads with the verified cause, its confidence, why, and its evide
   assert.equal($("incident-line").textContent, "HighErrorRate on orders: 5xx above 5%");
   const links = [...$("cause-citations").querySelectorAll("a.cite-link")];
   assert.deepEqual(links.map((a) => [a.textContent, a.getAttribute("href")]),
-    [["commit:abc", "#ev-1"], ["log:1", "#ev-2"]]);
+    [["Evidence 1", "#ev-1"], ["Evidence 2", "#ev-2"]]);
 });
 
 test("a citation, clicked or followed with the keyboard, opens and focuses its evidence", async () => {

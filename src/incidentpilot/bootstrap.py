@@ -18,6 +18,7 @@ from incidentpilot.adapters.catalog import load_service_catalog
 from incidentpilot.adapters.change_request import GitHubChangeRequest, LocalGitChangeRequest
 from incidentpilot.adapters.clock import SystemClock
 from incidentpilot.adapters.codebase import RepoCodebase
+from incidentpilot.adapters.cognito import CognitoIdentity
 from incidentpilot.adapters.demo_environment import HttpDemoEnvironment
 from incidentpilot.adapters.events import FanOutEventSink, LoggingEventSink
 from incidentpilot.adapters.fixed_temperature import FixedTemperatureLLM
@@ -39,6 +40,7 @@ from incidentpilot.adapters.postgres import (
     create_engine,
     migrate,
 )
+from incidentpilot.adapters.postgres.accounts import PostgresAccountStore
 from incidentpilot.adapters.redis_cache import RedisCache
 from incidentpilot.adapters.redis_event_log import RedisRunEventLog
 from incidentpilot.adapters.redis_idempotency import RedisIdempotencyStore
@@ -53,6 +55,7 @@ from incidentpilot.agents.planner import Planner
 from incidentpilot.agents.prompts import PromptRegistry
 from incidentpilot.agents.registry import agent_registry
 from incidentpilot.api import RunService, create_app
+from incidentpilot.api.accounts import AccountService
 from incidentpilot.api.approvals import FixReview
 from incidentpilot.api.demo import DemoService
 from incidentpilot.api.service import OwnKeys
@@ -444,7 +447,26 @@ async def api_runtime(
 
 
 @asynccontextmanager
-async def demo_runtime(settings: Settings, runs: RunService) -> AsyncIterator[DemoService | None]:
+async def account_runtime(
+    settings: Settings, runs: RunService
+) -> AsyncIterator[AccountService | None]:
+    """Accounts (ADR-0038), or None without a Cognito app client or a database."""
+    if settings.cognito_client_id is None or settings.database_url is None:
+        yield None
+        return
+    engine = create_engine(settings.database_url.get_secret_value(), pool_size=2)
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as http:
+            identity = CognitoIdentity(http, settings.cognito_region, settings.cognito_client_id)
+            yield AccountService(identity, PostgresAccountStore(engine), runs)
+    finally:
+        await engine.dispose()
+
+
+@asynccontextmanager
+async def demo_runtime(
+    settings: Settings, runs: RunService, accounts: AccountService | None = None
+) -> AsyncIterator[DemoService | None]:
     """The public live demo (ADR-0036), or None while it is off."""
     if not settings.demo_enabled:
         yield None
@@ -458,6 +480,7 @@ async def demo_runtime(settings: Settings, runs: RunService) -> AsyncIterator[De
             visitor_limit=settings.demo_visitor_limit,
             own_key_limit=settings.demo_own_key_limit,
             key_check=GroqKeyCheck(http, settings.groq_base_url),
+            on_started=accounts.add_run if accounts is not None else None,
             max_run_s=settings.run_max_wall_s or 600.0,
         )
         try:
@@ -496,11 +519,13 @@ def create_api(
         with tracing(resolved.otel_endpoint, f"{resolved.otel_service_name}-api"):
             async with (
                 api_runtime(resolved, llm=llm, tools=tools) as service,
-                demo_runtime(resolved, service) as demo,
+                account_runtime(resolved, service) as accounts,
+                demo_runtime(resolved, service, accounts) as demo,
             ):
-                app.state.service, app.state.demo = service, demo
+                state = app.state
+                state.service, state.demo, state.accounts = service, demo, accounts
                 yield
-                app.state.service = app.state.demo = None
+                state.service = state.demo = state.accounts = None
 
     return create_app(
         webhook_secret=resolved.webhook_secret,

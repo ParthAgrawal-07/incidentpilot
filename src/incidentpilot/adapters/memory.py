@@ -4,8 +4,10 @@ import asyncio
 import time
 from collections import deque
 from collections.abc import Callable
+from datetime import datetime
 from uuid import UUID, uuid4
 
+from incidentpilot.domain.accounts import Account, StartedRun
 from incidentpilot.domain.events import RunEvent
 from incidentpilot.domain.models import Incident
 from incidentpilot.domain.ports.event_log import LoggedEvent
@@ -213,3 +215,39 @@ class InMemoryIdempotencyStore:
         held = self._values.get(key)
         if held is not None and held[0] == value:
             del self._values[key]
+
+
+class InMemoryAccountStore:
+    """AccountStore for tests."""
+
+    def __init__(self) -> None:
+        self.accounts: dict[UUID, Account] = {}
+        self.sessions: dict[str, tuple[UUID, datetime]] = {}
+        self.history: dict[UUID, list[StartedRun]] = {}
+
+    async def open_session(self, account: Account, token_hash: str, expires_at: datetime) -> None:
+        self.accounts[account.id] = account
+        self.sessions[token_hash] = (account.id, expires_at)
+
+    async def session_account(self, token_hash: str, now: datetime) -> Account | None:
+        held = self.sessions.get(token_hash)
+        return self.accounts[held[0]] if held is not None and held[1] > now else None
+
+    async def close_session(self, token_hash: str) -> None:
+        self.sessions.pop(token_hash, None)
+
+    async def close_sessions_of(self, email: str) -> None:
+        people = {a.id for a in self.accounts.values() if a.email == email}
+        self.sessions = {t: s for t, s in self.sessions.items() if s[0] not in people}
+
+    async def add_run(self, account_id: UUID, run: StartedRun) -> None:
+        self.history.setdefault(account_id, []).append(run)
+
+    async def runs(self, account_id: UUID, limit: int) -> list[StartedRun]:
+        held = self.history.get(account_id, [])
+        return sorted(held, key=lambda run: run.started_at, reverse=True)[:limit]
+
+    async def delete(self, account_id: UUID) -> None:
+        self.accounts.pop(account_id, None)
+        self.history.pop(account_id, None)
+        self.sessions = {t: s for t, s in self.sessions.items() if s[0] != account_id}

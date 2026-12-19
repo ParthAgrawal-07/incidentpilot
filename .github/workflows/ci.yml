@@ -57,6 +57,7 @@ jobs:
       - run: >-
           node --test tests/gui/run_refresh.test.mjs tests/gui/run_page.test.mjs
           tests/gui/run_page_dom.test.mjs tests/gui/launch_page.test.mjs
+          tests/gui/account_pages.test.mjs
 
   integration:
     name: integration tests

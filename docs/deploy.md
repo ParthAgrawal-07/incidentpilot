@@ -136,6 +136,13 @@ alerts, approvals, the webhook, Grafana and the databases stay private.
 4. Put the same name in the `rewrites` of [`vercel.json`](../vercel.json) and import the
    repository in Vercel. Vercel serves the pages and forwards the run and demo routes to the proxy.
 
+**Accounts (optional, [ADR-0038](adr/0038-accounts-with-cognito.md)).** Create a Cognito user pool
+that signs people in by email and verifies the address with a code, and an app client **without** a
+secret that allows `ALLOW_USER_PASSWORD_AUTH` and prevents user existence errors. Put its id in
+`INCIDENTPILOT_COGNITO_CLIENT_ID` and its region in `INCIDENTPILOT_COGNITO_REGION`. Cognito's own
+sender is limited to 50 emails a day; connect Amazon SES for more. Signed-in visitors keep a history of
+their demos, so back up Postgres.
+
 A run's page is then `https://<project>.vercel.app/run?run=<run id>`.
 
 ## Fix proposals (optional)

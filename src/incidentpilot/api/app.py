@@ -15,6 +15,8 @@ from fastapi import Depends, FastAPI, Header, Request, Response, status
 from fastapi.responses import PlainTextResponse, RedirectResponse, StreamingResponse
 from pydantic import SecretStr, ValidationError
 
+from incidentpilot.api.account_routes import VISITOR, Session, router
+from incidentpilot.api.accounts import AccountService
 from incidentpilot.api.approvals import (
     ChangeRequestFailedError,
     FixesDisabledError,
@@ -56,7 +58,7 @@ logger = logging.getLogger(__name__)
 
 IDEMPOTENCY_KEY = "Idempotency-Key"
 MAX_KEY_LENGTH = 255
-DEMO_VISITOR = "X-Demo-Visitor"
+DEMO_VISITOR = VISITOR
 """Set by the public proxy (Caddyfile) to the visitor's address, for the per-visitor limit."""
 EVENTS_WAIT_S = 15.0
 """How long the event stream waits for news before it sends a keep-alive line."""
@@ -116,6 +118,7 @@ def create_app(
     webhook_secret: SecretStr | None = None,
     approval_token: SecretStr | None = None,
     demo: DemoService | None = None,
+    accounts: AccountService | None = None,
     lifespan: Lifespan | None = None,
 ) -> FastAPI:
     """The API. Pass ``service`` directly (tests) or set ``app.state.service`` in ``lifespan``.
@@ -131,7 +134,9 @@ def create_app(
     )
     app.state.service = service
     app.state.demo = demo
+    app.state.accounts = accounts
     install_problem_handlers(app)
+    app.include_router(router)
 
     @app.get("/healthz", tags=["health"])
     async def health() -> Health:
@@ -278,12 +283,19 @@ def create_app(
     async def start_demo(
         body: StartDemo,
         live: Demo,
+        request: Request,
         visitor: Annotated[str | None, Header(alias=DEMO_VISITOR)] = None,
+        session: Session = None,
     ) -> DemoStatus:
         """Break the demo shop in one of the fixed ways and investigate it. One at a time."""
+        people: AccountService | None = getattr(request.app.state, "accounts", None)
+        owner = await people.account(session) if people is not None else None
         try:
             return await live.start(
-                body.preset, (visitor or "unknown")[:MAX_KEY_LENGTH], body.groq_api_key
+                body.preset,
+                (visitor or "unknown")[:MAX_KEY_LENGTH],
+                body.groq_api_key,
+                owner.id if owner else None,
             )
         except UnknownPresetError as exc:
             raise ProblemError(404, "unknown-preset", "No such demo", None) from exc

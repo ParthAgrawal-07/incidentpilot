@@ -247,6 +247,12 @@ class Settings(BaseSettings):
         description="Live demos per visitor address and UTC day on the visitor's own Groq key;"
         " these do not count towards the daily limit.",
     )
+    cognito_client_id: str | None = Field(
+        default=None,
+        description="App client of the Cognito user pool for accounts"
+        " (INCIDENTPILOT_COGNITO_CLIENT_ID, ADR-0038). Unset: no accounts.",
+    )
+    cognito_region: str = Field(default="ap-southeast-2", pattern=r"^[a-z0-9-]+$")
     demo_service_url: str = Field(
         default="http://{service}:8000", description="Where the demo services listen."
     )

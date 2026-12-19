@@ -24,7 +24,7 @@ function runUrl(current) {
 function demoView(status, started) {
   const current = status.current;
   if (!current) {
-    return { busy: false, stage: null, button: "Break it and investigate", disabled: false,
+    return { busy: false, stage: null, button: "Break the shop", disabled: false,
       note: status.error ? `${status.error} Try again.` : READY_NOTE };
   }
   if (current.stage === "resetting") {

@@ -14,6 +14,14 @@
       "destination": "/run.html"
     },
     {
+      "source": "/signin",
+      "destination": "/signin.html"
+    },
+    {
+      "source": "/history",
+      "destination": "/history.html"
+    },
+    {
       "source": "/v1/runs/:path*",
       "destination": "https://13-210-133-51.sslip.io/v1/runs/:path*"
     },
@@ -24,6 +32,18 @@
     {
       "source": "/v1/demo/runs",
       "destination": "https://13-210-133-51.sslip.io/v1/demo/runs"
+    },
+    {
+      "source": "/v1/account",
+      "destination": "https://13-210-133-51.sslip.io/v1/account"
+    },
+    {
+      "source": "/v1/account/:path*",
+      "destination": "https://13-210-133-51.sslip.io/v1/account/:path*"
+    },
+    {
+      "source": "/v1/auth/:path*",
+      "destination": "https://13-210-133-51.sslip.io/v1/auth/:path*"
     }
   ],
   "headers": [
