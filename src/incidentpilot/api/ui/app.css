@@ -1,23 +1,17 @@
 /* Colours and type match the launch page (web/site.css). Yellow marks the claim and, when a
    citation is followed, the evidence behind it. */
 :root {
-  color-scheme: light dark;
-  --bg: #f2f3ef; --panel: #fff; --text: #12161a; --muted: #535b63; --line: #d9dcd8;
-  --ok: #1a6b4f; --bad: #b8321b; --wait: #835700; --run: #0b5673;
-  --bar: #ffdf3f; --on-bar: #12161a; --mark: #ffdf3f; --on-mark: #12161a; --answer: #0d211d;
+  color-scheme: dark;
+  --bg: #0b0c0d; --panel: #141617; --text: #f6f7f5; --muted: #a9afae; --line: #2a2e2f;
+  --ok: #7fd6ad; --bad: #ff9a85; --wait: #f0c463; --run: #d5dad8;
+  --bar: #0b0c0d; --on-bar: #f6f7f5; --mark: #ffdf3f; --on-mark: #14150f; --answer: #1d2021;
   font-family: "Figtree", system-ui, -apple-system, "Segoe UI", sans-serif;
   line-height: 1.5;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #101417; --panel: #1a2024; --text: #eef0ec; --muted: #a9b1b6; --line: #333b41;
-    --ok: #62cf9f; --bad: #ff8a73; --wait: #f0bd55; --run: #7cc9e2; --bar: #1a2024; --on-bar: #fff; --answer: #173a33;
-  }
 }
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--text); }
 header { display: flex; flex-wrap: wrap; gap: .75rem 2rem; align-items: center;
-  padding: .9rem 1.5rem; background: var(--bar); color: var(--on-bar); }
+  padding: .9rem 1.5rem; border-bottom: 1px solid var(--line); background: var(--bar); color: var(--on-bar); }
 header h1 { font-size: 1.4rem; font-weight: 720; letter-spacing: -.02em; margin: 0; }
 header h1 a { color: inherit; text-decoration: none; }
 header form { display: flex; gap: .5rem; align-items: center; flex: 1; justify-content: flex-end; }

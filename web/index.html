@@ -35,15 +35,22 @@
         <p class="lead">When an alert fires, IncidentPilot reads your metrics, logs and code, then names the likely cause and shows the evidence for it.</p>
         <div class="actions"><a class="button" href="#demo">Run a live demo</a><a class="button plain" href="#examples">Read a report</a></div>
       </div>
-      <picture>
-        <source media="(max-width: 40rem)" srcset="/shots/report-phone.webp" width="780" height="1362">
-        <img class="shot" src="/shots/report.webp" width="1600" height="1275" alt="An IncidentPilot report. The root cause is highlighted in yellow: orders timed out because inventory did not respond in time. Confidence is 80 percent, with a link to the evidence." fetchpriority="high">
-      </picture>
+      <svg class="traces" viewBox="0 0 640 350" role="img" aria-label="Illustration: error rates of four services. Inventory rises first, then orders and the gateway. Payments stays flat. Inventory is marked as the cause.">
+        <text x="0" y="75">gateway</text><path class="line" pathLength="1" d="M124 69.7L132 72.5L140 70.0L148 68.1L156 70.8L164 67.6L172 67.5L180 71.2L188 72.9L196 70.9L204 67.9L212 70.2L220 68.1L228 67.2L236 69.6L244 70.1L252 70.0L260 69.7L268 73.0L276 72.0L284 68.9L292 68.7L300 71.6L308 72.1L316 72.7L324 67.0L332 72.5L340 72.9L348 67.4L356 71.7L364 67.5L372 72.8L380 67.7L388 67.6L396 71.8L404 70.4L412 68.1L420 67.8L428 67.7L436 62.3L444 62.2L452 52.9L460 40.1L468 47.2L476 47.2L484 38.4L492 42.6L500 36.5L508 41.8L516 43.0L524 41.8L532 45.8L540 48.4L548 36.8L556 49.8L564 37.7L572 50.4L580 47.3L588 46.9L596 37.6L604 46.5L612 44.3L620 46.0L628 41.1L636 44.1"/>
+        <text x="0" y="155">orders</text><path class="line" pathLength="1" d="M124 147.4L132 150.4L140 150.7L148 152.5L156 147.1L164 149.7L172 148.1L180 150.4L188 149.2L196 152.9L204 151.1L212 147.8L220 147.1L228 151.2L236 147.1L244 149.9L252 148.9L260 147.5L268 151.4L276 151.4L284 151.8L292 149.1L300 152.4L308 149.5L316 152.2L324 150.7L332 150.5L340 147.5L348 153.0L356 151.4L364 151.4L372 149.6L380 147.5L388 147.2L396 149.9L404 151.2L412 150.7L420 148.5L428 148.8L436 142.0L444 140.9L452 133.7L460 124.3L468 120.5L476 130.4L484 124.0L492 121.3L500 121.0L508 129.8L516 130.3L524 117.6L532 120.0L540 120.4L548 123.9L556 126.5L564 125.5L572 114.6L580 119.5L588 125.4L596 125.9L604 115.6L612 116.8L620 121.8L628 115.2L636 123.3"/>
+        <text x="0" y="255" class="named">inventory</text><path class="line cause" pathLength="1" d="M124 250.8L132 251.8L140 251.1L148 249.9L156 247.1L164 251.3L172 248.6L180 251.2L188 250.7L196 249.4L204 252.4L212 252.6L220 247.8L228 250.8L236 249.3L244 252.3L252 252.7L260 250.9L268 251.3L276 250.8L284 248.3L292 252.9L300 250.2L308 248.9L316 252.1L324 247.5L332 250.3L340 249.9L348 251.9L356 251.8L364 249.0L372 247.8L380 250.1L388 252.0L396 252.7L404 245.1L412 229.6L420 220.7L428 207.1L436 206.1L444 198.8L452 213.9L460 208.9L468 206.0L476 196.2L484 202.9L492 192.4L500 205.8L508 208.9L516 202.8L524 193.8L532 200.9L540 215.1L548 200.6L556 198.9L564 213.7L572 198.3L580 203.5L588 196.6L596 193.3L604 194.5L612 199.7L620 204.5L628 205.6L636 200.6"/>
+        <text x="0" y="325">payments</text><path class="line" pathLength="1" d="M124 318.5L132 320.2L140 319.3L148 320.2L156 318.2L164 320.8L172 322.1L180 322.1L188 321.4L196 322.4L204 318.9L212 318.3L220 322.3L228 318.4L236 318.6L244 322.0L252 321.7L260 319.4L268 317.1L276 321.1L284 322.8L292 320.0L300 320.0L308 318.1L316 317.6L324 320.3L332 320.4L340 318.1L348 322.0L356 322.6L364 317.4L372 319.8L380 319.0L388 320.1L396 320.6L404 321.2L412 318.1L420 321.4L428 318.2L436 320.1L444 322.4L452 321.2L460 320.8L468 320.6L476 322.9L484 318.5L492 321.5L500 321.9L508 322.4L516 321.2L524 321.6L532 321.3L540 319.1L548 317.1L556 320.8L564 318.4L572 321.0L580 321.0L588 320.2L596 323.0L604 321.2L612 322.9L620 320.7L628 318.5L636 317.3"/>
+        <g class="flag"><path d="M404 262V214"/><rect x="250" y="176" width="156" height="40" rx="5"/><text x="328" y="203" text-anchor="middle">Likely cause</text></g>
+      </svg>
     </div>
+    <picture class="product wrap">
+        <source media="(max-width: 40rem)" srcset="/shots/report-phone.webp" width="780" height="1364">
+        <img class="shot" src="/shots/report.webp" width="1600" height="1127" alt="An IncidentPilot report. The root cause is highlighted in yellow: orders timed out because inventory did not respond in time. Confidence is 80 percent, with a link to the evidence." fetchpriority="high">
+    </picture>
   </div>
 
   <main>
-    <section class="section night" id="demo-section">
+    <section class="section" id="demo-section">
       <div class="wrap">
         <h2>Break our shop and watch it investigate</h2>
         <p class="lead">We keep a small online shop running for this. Pick a failure: we cause it for real, an alert is raised, and a new investigation starts.</p>
@@ -84,47 +91,29 @@
       </div>
     </section>
 
-    <section class="section">
-      <div class="wrap pair">
-        <div class="words">
-          <h2>Check any claim yourself</h2>
-          <p class="lead">Every statement in a report links to the log line, metric or commit behind it. Open one to see the original text and the query that found it.</p>
-        </div>
-        <picture>
-          <source media="(max-width: 40rem)" srcset="/shots/evidence-phone.webp" width="780" height="1416">
-          <img class="shot" src="/shots/evidence.webp" width="1600" height="824" loading="lazy" alt="A list of evidence from a report. One log entry is open and shows the original text: a call from orders to inventory failed with a timeout.">
-        </picture>
-      </div>
-    </section>
-
-    <section class="section tint">
-      <div class="wrap pair turn">
-        <div class="words">
-          <h2>See the work as it happens</h2>
-          <p class="lead">Agents check metrics, logs and code for each service involved. The page updates live, and shows what the investigation has used so far.</p>
-        </div>
-        <picture>
-          <source media="(max-width: 40rem)" srcset="/shots/progress-phone.webp" width="780" height="2370">
-          <img class="shot" src="/shots/progress.webp" width="1600" height="995" loading="lazy" alt="The progress of an investigation: tokens, cost and time used, and a plan of steps for the inventory service.">
-        </picture>
-      </div>
-    </section>
-
     <section class="section" id="features">
       <div class="wrap">
         <h2>What it does after the alert</h2>
-        <dl class="abilities">
-          <div><dt>Plans the investigation</dt><dd>It starts from the alert and a map of your services, and decides which metrics, logs and code are worth checking.</dd></div>
-          <div><dt>Works with the tools you run</dt><dd>It reads Prometheus, Loki, Alertmanager and git, and searches your runbooks and past incidents.</dd></div>
-          <div><dt>Reviews its own findings</dt><dd>A separate critic compares each claim with its evidence, rejects the weak ones and ranks the rest.</dd></div>
-          <div><dt>Says when it does not know</dt><dd>If the evidence is too thin, the report says so and names no cause.</dd></div>
-          <div><dt>Tests a fix before you see it</dt><dd>On your own server it can write a patch for a code problem and test it in a sandbox. Only a person can approve it.</dd></div>
-          <div><dt>Stays within a budget</dt><dd>You set the most tokens, money and time an investigation may use.</dd></div>
-        </dl>
+        <div class="cards">
+          <article class="card wide"><h3>Links every claim to its evidence</h3><p>Open a claim to see the log line, metric or commit behind it, and the query that found it.</p><picture>
+          <source media="(max-width: 40rem)" srcset="/shots/evidence-phone.webp" width="780" height="1416">
+          <img class="shot" src="/shots/evidence.webp" width="1400" height="723" loading="lazy" alt="A list of evidence from a report. One log entry is open and shows the original text: a call from orders to inventory failed with a timeout.">
+        </picture></article>
+          <article class="card rest"><h3>Shows its work live</h3><p>Follow each step, and see the tokens, money and time used so far.</p><picture>
+          <source media="(max-width: 40rem)" srcset="/shots/progress-phone.webp" width="780" height="2370">
+          <img class="shot" src="/shots/progress.webp" width="1400" height="1019" loading="lazy" alt="The progress of an investigation: tokens, cost and time used, and a plan of steps for the inventory service.">
+        </picture></article>
+          <article class="card"><h3>Plans the investigation</h3><p>It starts from the alert and a map of your services, and decides which metrics, logs and code are worth checking.</p></article>
+          <article class="card"><h3>Reviews its own findings</h3><p>A separate critic compares each claim with its evidence, rejects the weak ones and ranks the rest.</p></article>
+          <article class="card"><h3>Says when it does not know</h3><p>If the evidence is too thin, the report says so and names no cause.</p></article>
+          <article class="card"><h3>Works with the tools you run</h3><p>It reads Prometheus, Loki, Alertmanager and git, and searches your runbooks and past incidents.</p></article>
+          <article class="card"><h3>Tests a fix before you see it</h3><p>On your own server it can write a patch and test it in a sandbox. Only a person can approve it.</p></article>
+          <article class="card"><h3>Stays within a budget</h3><p>You set the most tokens, money and time an investigation may use.</p></article>
+        </div>
       </div>
     </section>
 
-    <section class="section tint" id="examples">
+    <section class="section" id="examples">
       <div class="wrap">
         <h2>Read three finished investigations</h2>
         <p class="lead">We caused each of these failures ourselves, so we know the right answer. Open a report to compare it with what we did.</p>
@@ -140,13 +129,13 @@
           <a class="button" href="/signin#signup">Create account</a>
         </div>
         <picture>
-          <source media="(max-width: 40rem)" srcset="/shots/history-phone.webp" width="780" height="1936">
-          <img class="shot" src="/shots/history.webp" width="1600" height="846" loading="lazy" alt="The history page of a signed-in person, with three investigations and the cause each one named.">
+          <source media="(max-width: 40rem)" srcset="/shots/history-phone.webp" width="780" height="1938">
+          <img class="shot" src="/shots/history.webp" width="1600" height="847" loading="lazy" alt="The history page of a signed-in person, with three investigations and the cause each one named.">
         </picture>
       </div>
     </section>
 
-    <section class="section tint" id="accuracy">
+    <section class="section" id="accuracy">
       <div class="wrap pair">
         <div class="words">
           <h2>How often it is right</h2>
