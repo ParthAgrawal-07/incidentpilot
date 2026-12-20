@@ -66,10 +66,14 @@ class HttpDemoEnvironment:
         response = await self._http.post(self._url(service, "/inject-fault"), json=body)
         response.raise_for_status()
 
-    async def restore(self) -> None:
-        for service in self._services:
+    async def restore(self) -> bool:
+        async def clear(service: str) -> bool:
             try:
                 response = await self._http.post(self._url(service, "/clear-faults"))
                 response.raise_for_status()
+                return True
             except httpx.HTTPError:
                 logger.warning("could not clear the faults on %s", service, exc_info=True)
+                return False
+
+        return all(await asyncio.gather(*(clear(service) for service in self._services)))

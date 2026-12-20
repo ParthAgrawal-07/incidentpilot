@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, computed_field
 
 from incidentpilot.domain.findings import CausalRole, Evidence, Finding, RootCauseCategory
 from incidentpilot.domain.graph import Step, TaskGraph
-from incidentpilot.domain.ranking import RankedCandidate, RankingContext, rank
+from incidentpilot.domain.ranking import RankedCandidate, RankingContext, can_name_cause, rank
 
 CRITIC_ACTION = "critic"
 """Step action of the critic (both rounds)."""
@@ -140,7 +140,7 @@ class RootCauseReport(BaseModel):
     evidence: tuple[Evidence, ...] = ()
     """Evidence behind the root cause."""
     findings: tuple[Finding, ...] = ()
-    """Every verified finding, most confident first (the root cause is the first)."""
+    """Every verified finding in causal order. A named cause is always first."""
     rejected_claims: tuple[RejectedClaim, ...] = ()
     timeline: tuple[TimelineEntry, ...] = ()
     ranking: tuple[RankedCandidate, ...] = ()
@@ -427,14 +427,14 @@ def build_report(
     """The final report from the verified findings and the rejected claims.
 
     Findings are ranked by causal evidence (``domain.ranking``, ADR-0028). The top one is the
-    root cause only if the critic did not call it a symptom, contributor or uncertain;
+    root cause only if it is uncontradicted and eligible for that role;
     otherwise the report keeps the evidence but names no cause.
     """
     ranked, scores = rank(verified, context)
     rejected_claims = tuple(rejected)
     if not ranked:
         return RootCauseReport(root_cause=None, rejected_claims=rejected_claims)
-    top = ranked[0] if ranked[0].role in (None, CausalRole.CAUSE) else None
+    top = ranked[0] if can_name_cause(ranked[0]) else None
     seen: dict[str, Evidence] = {}
     for finding in ranked:
         for item in finding.evidence:

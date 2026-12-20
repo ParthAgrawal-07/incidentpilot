@@ -34,6 +34,7 @@ from benchmark.diagnosers import (
     NoAlertError,
     alert_of,
     by_name,
+    from_report,
 )
 from benchmark.runner import ScenarioResult
 from benchmark.scoring import Diagnosis
@@ -566,3 +567,12 @@ def test_nightly_checks_service_accuracy_and_coverage(catalog: Catalog, tmp_path
     assert len(nightly_errors(data)) == 1
     data["scores"] = []
     assert len(nightly_errors(data)) == 3
+
+
+def test_reviewed_abstention_cannot_score_a_disputed_candidate(catalog: Catalog) -> None:
+    raw = report(uuid.uuid4(), RunStatus.SUCCEEDED, True)
+    raw["reviewed"] = True
+    raw["findings"][0].update(role="cause", contradicted_by=["log:1"])
+    scenario = alerted(catalog.get("payments-error-rate"))
+    result = from_report(MULTI_AGENT, scenario, 1, Report.model_validate(raw), 1)
+    assert result.candidates == []

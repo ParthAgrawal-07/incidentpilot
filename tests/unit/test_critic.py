@@ -531,3 +531,47 @@ async def test_a_review_with_no_verdict_at_all_fails_the_step() -> None:
         await CriticAgent(make_deps(FakeLLM(responder=lambda _: error)))(
             round_one({LOGS.id: tuple(claims)}, store=tuple(store))
         )
+
+
+async def test_a_contradicted_code_change_cannot_trigger_a_fix() -> None:
+    reply = verdicts((0, "supported"))
+    reply["verdicts"][0]["contradicted_by"] = ["log:2"]
+    llm = FakeLLM({LLMTask.CRITIQUE: [reply]})
+    claim = finding(
+        "A bad deployment.",
+        ev("log:1"),
+        ev("log:2"),
+        confidence=1,
+        category=RootCauseCategory.CODE_CHANGE,
+    )
+    ctx = round_one({LOGS.id: (claim,)}, store=claim.evidence)
+    result = await CriticAgent(make_deps(llm), propose_fix=True)(ctx)
+    report = report_of(result)
+    assert report.root_cause is None
+    assert report.findings[0].contradicted_by == ("log:2",)
+    assert result.new_steps == ()
+
+
+async def test_rejected_follow_up_evidence_cannot_rescue_a_claim() -> None:
+    first, weak = await first_round_with_one_pending()
+    edited = finding("A deployment.", ev("log:2", "edited"), step_id="critic-f1")
+    llm = FakeLLM()
+    result = await CriticAgent(make_deps(llm))(round_two(first, (edited,), (ev("log:2"),)))
+    assert not llm.requests
+    report = report_of(result)
+    assert not report.verified
+    assert {r.claim for r in report.rejected_claims} == {weak.claim, edited.claim}
+
+
+async def test_recheck_reserves_space_for_new_evidence_and_deduplicates_it() -> None:
+    first, _ = await first_round_with_one_pending()
+    more = ev("log:2")
+    found = finding("A deployment.", more, step_id="critic-f1")
+    reply = verdicts((0, "supported"), (1, "supported"))
+    reply["verdicts"][0]["citations"] = ["log:2"]
+    llm = FakeLLM({LLMTask.CRITIQUE: [reply]})
+    agent = CriticAgent(make_deps(llm), max_evidence_per_claim=1)
+    result = await agent(round_two(first, (found,), (more,)))
+    shown = json.loads(unquote(llm.requests[0].messages[1].content))
+    assert shown["claims"][0]["evidence"] == ["log:2"]
+    assert more in report_of(result).evidence

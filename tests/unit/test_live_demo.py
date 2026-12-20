@@ -69,8 +69,9 @@ class Shop:
             raise httpx.ConnectError("no shop")
         self.log.append(f"{fault} on {service}")
 
-    async def restore(self) -> None:
+    async def restore(self) -> bool:
         self.log.append("restored")
+        return True
 
 
 class Env:
@@ -286,9 +287,52 @@ async def test_the_http_environment_talks_to_the_shop() -> None:
         assert "GET gateway/checkout" in seen
         seen.clear()
         await environment.break_service("payments", "bad_config", {"key": "k"}, 5)
-        await environment.restore()
+        assert not await environment.restore()
     assert seen == [
         "POST payments/inject-fault",
         "POST orders/clear-faults",
         "POST payments/clear-faults",
     ]
+
+
+async def test_immediate_shutdown_does_not_orphan_the_demo_lock() -> None:
+    env = Env()
+    await env.demo.start("charges-fail", "a")
+    await env.demo.aclose()
+    assert env.demo.status().current is None
+    await env.play(visitor="b")
+
+
+@pytest.mark.parametrize("recovers", [False, True])
+async def test_an_unconfirmed_reset_retries_then_keeps_the_lock_until_expiry(
+    recovers: bool,
+) -> None:
+    class FlakyShop(Shop):
+        async def restore(self) -> bool:
+            self.log.append("reset")
+            return recovers and self.log.count("reset") >= 2
+
+    env = Env(FlakyShop())
+    await env.play()
+    assert env.shop.log.count("reset") == 2
+    if recovers:
+        assert not env.demo.status().error
+        await env.play(visitor="b")
+    else:
+        assert env.demo.status().error
+        with pytest.raises(DemoBusyError):
+            await env.demo.start("orders-time-out", "b")
+
+
+async def test_quota_store_failure_does_not_skip_shop_cleanup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    env = Env(Shop(refuses=True))
+
+    async def unavailable(key: str, token: str) -> None:
+        raise ConnectionError
+
+    monkeypatch.setattr(env.runs.idempotency, "forget", unavailable)
+    await env.play()
+    assert env.shop.log[-1] == "restored"
+    assert env.demo.status().current is None

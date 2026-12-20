@@ -129,3 +129,14 @@ def test_log_noise_hits_about_its_rate_with_its_message(faults: FaultInjector) -
     assert 140 < hits.count("boom") < 260
     faults.inject(FaultSpec(type=FaultType.LOG_NOISE, params={"rate": 1.0}))
     assert faults.noise_message() == "cache refresh failed: connection reset"
+
+
+def test_reinjecting_an_expired_leak_does_not_revive_it(
+    faults: FaultInjector, clock: FakeClock
+) -> None:
+    spec = FaultSpec(type=FaultType.MEMORY_LEAK, duration_s=1)
+    faults.inject(spec)
+    assert faults.leak_memory() == 1024 * 1024
+    clock.now = 1
+    faults.inject(spec)
+    assert faults.leak_memory() == 1024 * 1024

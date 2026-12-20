@@ -22,8 +22,8 @@ from benchmark.scoring import Candidate, Diagnosis, DiagnosisStatus
 from incidentpilot.agents.single_agent import BaselineResult
 from incidentpilot.api.schemas import AlertmanagerAlert, Report
 from incidentpilot.api.service import to_alert
-from incidentpilot.domain.findings import CausalRole
 from incidentpilot.domain.models import Alert
+from incidentpilot.domain.ranking import can_name_cause
 from incidentpilot.domain.run import RunStatus
 
 MULTI_AGENT = "multi-agent"
@@ -92,7 +92,7 @@ def from_report(
                 claim=f.claim,
             )
             for f in report.findings
-            if f.role in (None, CausalRole.CAUSE)
+            if can_name_cause(f) and (not report.reviewed or report.root_cause is not None)
         ],
         cited_evidence=quality.cited,
         supported_evidence=quality.supported,

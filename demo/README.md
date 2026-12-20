@@ -45,4 +45,9 @@ curl -X POST localhost:8082/inject-fault -H 'content-type: application/json' \
 ```
 
 Logs are one JSON object per line with `ts`, `level`, `service`, `trace_id`, `message`.
+Only parameters listed for that fault type are accepted. Rates must be between 0 and 1.
+Delays and memory sizes must be finite and non-negative. A single allocation is limited to
+the demo container size (256 MiB). Invalid controls return HTTP 422 and leave active faults
+unchanged. The service still accepts deliberately invalid configuration values for `bad_config`.
+
 Active faults are never logged or exported as metrics (see ADR-0004).
