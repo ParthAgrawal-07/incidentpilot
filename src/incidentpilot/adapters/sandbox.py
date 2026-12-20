@@ -7,7 +7,14 @@ Docker SDK. Every run gets a fresh container that:
 - runs as nobody (65534), with every Linux capability dropped and no-new-privileges;
 - is limited to ``cpus`` CPUs, ``memory_mb`` of memory (no swap) and ``pids`` processes;
 - writes only to two small tmpfs mounts, ``/work`` (the files under test) and ``/tmp``;
+- has its own IPC and cgroup namespaces, an init process that reaps children, and the highest
+  out-of-memory score, so the kernel kills it before anything else on the host (ADR-0046);
+- keeps at most ``MAX_LOG_BYTES`` of output, and only that much is ever read back, so a test
+  that prints without end cannot fill the worker's memory or the host's disk (ADR-0046);
 - is killed at ``timeout_s`` and always removed afterwards.
+
+Before it starts, the container Docker actually created is inspected and compared with the
+spec: a daemon that dropped or changed an isolation setting gets the run refused (ADR-0046).
 
 The files go in as one gzip'd tar in an environment variable, unpacked into ``/work`` by a
 few lines of Python inside the container, which then ``exec``s the test command. That needs no
@@ -38,6 +45,8 @@ FILES_ENV = "INCIDENTPILOT_SANDBOX_FILES"
 MAX_PAYLOAD_CHARS = 120_000
 """Linux caps one environment string at 128 KiB; stay well under it."""
 LABEL = "incidentpilot.sandbox"
+MAX_LOG_BYTES = 1024 * 1024
+"""Output kept and read back per run; ``truncate_output`` then keeps its end."""
 
 BOOT = (
     "import base64,io,os,sys,tarfile\n"
@@ -104,8 +113,59 @@ def container_spec(job: SandboxJob, image: str) -> dict[str, Any]:
             "Ulimits": [{"Name": "nofile", "Soft": 256, "Hard": 256}],
             "AutoRemove": False,
             "Privileged": False,
+            "IpcMode": "none",
+            "CgroupnsMode": "private",
+            "Init": True,
+            "OomScoreAdj": 1000,
+            "LogConfig": {
+                "Type": "json-file",
+                "Config": {"max-size": str(MAX_LOG_BYTES), "max-file": "1"},
+            },
         },
     }
+
+
+def isolation_problems(created: Mapping[str, Any], spec: Mapping[str, Any]) -> list[str]:
+    """Where the container Docker created is less isolated than ``spec`` asked for.
+
+    An Engine API can accept a body and quietly ignore or change fields (an older daemon, a
+    plugin, a policy). The settings that keep a patch from reaching the host or the network
+    are checked again on the real container before it starts.
+    """
+    host = created.get("HostConfig") or {}
+    config = created.get("Config") or {}
+    wanted = spec["HostConfig"]
+    problems: list[str] = []
+
+    def differs(name: str, actual: object, expected: object) -> None:
+        if actual != expected:
+            problems.append(f"{name} is {actual!r}, not {expected!r}")
+
+    differs("NetworkMode", host.get("NetworkMode"), "none")
+    differs("ReadonlyRootfs", host.get("ReadonlyRootfs"), True)
+    differs("Privileged", bool(host.get("Privileged")), False)
+    differs("Memory", host.get("Memory"), wanted["Memory"])
+    differs("MemorySwap", host.get("MemorySwap"), wanted["MemorySwap"])
+    differs("PidsLimit", host.get("PidsLimit"), wanted["PidsLimit"])
+    differs("User", config.get("User"), spec["User"])
+    if "ALL" not in [str(c).upper() for c in host.get("CapDrop") or ()]:
+        problems.append("not every capability is dropped")
+    if host.get("CapAdd"):
+        problems.append(f"capabilities were added: {host['CapAdd']}")
+    options = [str(o) for o in host.get("SecurityOpt") or ()]
+    if "no-new-privileges" not in options and "no-new-privileges:true" not in options:
+        problems.append("no-new-privileges is off")
+    if any("unconfined" in o for o in options):
+        problems.append(f"a security profile is unconfined: {options}")
+    mounts = created.get("Mounts") or ()
+    if host.get("Binds") or any(m.get("Type") != "tmpfs" for m in mounts):
+        problems.append("a host path or volume is mounted")
+    if host.get("Devices"):
+        problems.append("a host device is passed in")
+    for shared in ("PidMode", "UTSMode", "UsernsMode"):
+        if str(host.get(shared) or "") == "host":
+            problems.append(f"{shared} shares the host's namespace")
+    return problems
 
 
 def demux(raw: bytes) -> str:
@@ -167,6 +227,7 @@ class DockerSandbox:
             await _check_limits(docker)
             container = await self._create(docker, name, spec)
             try:
+                await _check_created(docker, container, spec)
                 return await self._run(docker, container, job)
             finally:
                 await _remove(docker, container)
@@ -208,10 +269,7 @@ class DockerSandbox:
         duration = max(self._clock() - started, 0.0)
         state = (await docker.get(f"/containers/{container}/json")).json().get("State", {})
         out_of_memory = bool(state.get("OOMKilled"))
-        logs = await docker.get(
-            f"/containers/{container}/logs", params={"stdout": "1", "stderr": "1"}
-        )
-        output = truncate_output(demux(logs.content))
+        output = truncate_output(demux(await _read_logs(docker, container)))
         if timed_out:
             exit_code = None
         passed = exit_code == 0 and not out_of_memory
@@ -231,6 +289,34 @@ class DockerSandbox:
             out_of_memory=out_of_memory,
             duration_s=duration,
         )
+
+
+async def _check_created(docker: httpx.AsyncClient, container: str, spec: dict[str, Any]) -> None:
+    """Refuse to start a container that is less isolated than the spec asked for."""
+    try:
+        response = await docker.get(f"/containers/{container}/json")
+        response.raise_for_status()
+        created = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        msg = f"cannot inspect the sandbox before starting it: {type(exc).__name__}"
+        raise SandboxUnavailableError(msg) from exc
+    problems = isolation_problems(created if isinstance(created, dict) else {}, spec)
+    if problems:
+        msg = "Docker created a less isolated sandbox than asked: " + "; ".join(problems)
+        raise SandboxUnavailableError(msg)
+
+
+async def _read_logs(docker: httpx.AsyncClient, container: str) -> bytes:
+    """At most ``MAX_LOG_BYTES`` of the container's output, read as a stream."""
+    kept = bytearray()
+    async with docker.stream(
+        "GET", f"/containers/{container}/logs", params={"stdout": "1", "stderr": "1"}
+    ) as response:
+        async for chunk in response.aiter_bytes():
+            kept += chunk[: MAX_LOG_BYTES - len(kept)]
+            if len(kept) >= MAX_LOG_BYTES:
+                break
+    return bytes(kept)
 
 
 async def _wait_quietly(docker: httpx.AsyncClient, container: str) -> None:

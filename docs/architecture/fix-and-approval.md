@@ -107,7 +107,11 @@ sequenceDiagram
 | Writable | `/work` (64 MB tmpfs, the files under test), `/tmp` (16 MB tmpfs, noexec) |
 | User | `65534:65534` (nobody), all capabilities dropped, `no-new-privileges` |
 | CPU / memory / processes | 1 CPU, 512 MB with no swap, 128 processes |
+| Namespaces | own IPC (`IpcMode: none`) and cgroup namespace; an init process reaps children |
+| Under memory pressure | killed first (`OomScoreAdj: 1000`) |
+| Output | at most 1 MiB kept by Docker and read back (ADR-0046) |
 | Timeout | 120 s wall clock, then `SIGKILL` |
+| Checked before start | the created container is inspected; a dropped or changed isolation setting refuses the run (ADR-0046) |
 | Lifetime | one container per run, always removed |
 
 The image is built with `make sandbox-image` from `sandbox/Dockerfile`: Python 3.12, the
