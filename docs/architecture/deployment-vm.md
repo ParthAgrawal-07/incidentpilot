@@ -7,6 +7,8 @@ IncidentPilot itself. Every port is published on 127.0.0.1 only, except the opti
 
 ```mermaid
 flowchart LR
+    ci[[GitHub Actions: successful main CI]]
+    ssm[[AWS Systems Manager]]
     you([You, over an SSH tunnel])
     groq[[Groq LLM API]]
     visitor([Anyone with a run id])
@@ -37,6 +39,8 @@ flowchart LR
         sock[[docker.sock<br/>only with compose.fixes.yaml]]
     end
 
+    ci -. "optional, OIDC role" .-> ssm
+    ssm -. "deploy tested commit, verify Compose" .-> repo
     visitor --> vercel
     vercel -- "run reads, capped demo, accounts, HTTPS" --> proxy
     proxy -- "listed routes only" --> api

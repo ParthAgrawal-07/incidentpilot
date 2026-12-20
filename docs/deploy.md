@@ -20,7 +20,7 @@ and launch an instance with:
 | Key pair | your SSH key |
 | Security group | inbound SSH (port 22) from **My IP** only; nothing else needs to be reachable |
 | Storage | 30 GB gp3 |
-| IAM instance profile | none: the deploy calls no AWS API |
+| IAM instance profile | none for manual releases. [Automatic deployments](#automatic-ec2-deployments) use Systems Manager |
 | Advanced details, metadata | IMDSv2 only (**Metadata version: V2 only**), **response hop limit 1** |
 
 The hop limit of 1 keeps the containers from reaching the instance metadata service; the fix
@@ -161,6 +161,65 @@ make deploy-up FIXES=1
 
 With `FIXES=1` the API runs as your VM user and commits approved fixes in this checkout (or
 pushes them as draft PRs when the GitHub settings are set).
+
+## Automatic EC2 deployments
+
+[Deploy EC2](../.github/workflows/deploy-ec2.yml) runs after **CI** succeeds on a push
+to `main`. It skips pull requests, stale commits, and repositories without
+`EC2_DEPLOY_ROLE_ARN`. Vercel continues to deploy `web/` independently. These steps
+are for an existing, working VM deployment. Keep SSH restricted to your own IP.
+
+### One-time setup
+
+1. Verify the VM checkout is on `main`, `git status --porcelain` is empty, and the
+   deployment user can run Docker and fetch `origin` without a prompt. Keep the existing
+   ignored `.env` on the VM. Protect `main` and require review for changes to deployment
+   code. The deployment user has Docker access.
+2. In EC2, attach an instance profile with `AmazonSSMManagedInstanceCore` or equivalent
+   permissions. Ensure SSM Agent is running and the instance appears **Online** in Systems
+   Manager Fleet Manager. The agent needs outbound HTTPS to the regional Systems Manager
+   endpoints. Keep IMDSv2 required and the hop limit at 1.
+3. In IAM → Identity providers, add the OpenID Connect provider
+   `https://token.actions.githubusercontent.com` with audience `sts.amazonaws.com` if it
+   does not exist. The template defaults to this repository's [immutable GitHub subject](https://docs.github.com/en/actions/reference/security/oidc).
+   For a fork, supply its own `GitHubRepository` value in the form
+   `OWNER@OWNER_ID/REPO@REPO_ID` or `OWNER/REPO` for legacy subjects.
+4. From the repository root on an administrator's workstation, deploy the
+   [CloudFormation template](../deploy/ec2.yml) in the instance's region. Set
+   `AWS_REGION` and `EC2_INSTANCE_ID` first. Adjust the checkout and overlays to match
+   the current deployment. Use `Public=0` for a private stack. Use `Fixes=1` only on a VM
+   already configured for [fix proposals](#fix-proposals-optional).
+
+   ```bash
+   aws cloudformation deploy --region "$AWS_REGION" --stack-name incidentpilot-deploy \
+     --template-file deploy/ec2.yml --capabilities CAPABILITY_IAM \
+     --parameter-overrides InstanceId="$EC2_INSTANCE_ID" DeployUser=ubuntu \
+       Checkout=/home/ubuntu/incidentpilot Public=1 Fixes=0
+
+   aws cloudformation describe-stacks --region "$AWS_REGION" --stack-name incidentpilot-deploy \
+     --query 'Stacks[0].Outputs[?OutputKey==`DeployRoleArn`].OutputValue' --output text
+   ```
+
+5. In GitHub → Settings → Secrets and variables → Actions → **Variables**, add repository
+   variables `AWS_REGION`, `EC2_INSTANCE_ID`, and finally `EC2_DEPLOY_ROLE_ARN` with the
+   printed role ARN. The runner obtains temporary credentials via OIDC. Keep SSH keys,
+   AWS access keys and application credentials out of GitHub.
+
+### Verify and recover
+
+On the next merge, watch **Actions → CI** then **Deploy EC2**. To deploy an already
+merged revision after setup, re-run **all jobs** of the latest `main` **push** CI run.
+The workflow prints the SSM command ID. Use Systems Manager → Run Command → Command
+history to see remote output. Reapply CloudFormation when the template or VM settings
+change. Remove `EC2_DEPLOY_ROLE_ARN` to pause future deployments.
+
+The VM checks the current remote tip under a lock and fast-forwards to the tested SHA.
+A failed `make deploy-up` or `make deploy-smoke` triggers an attempt to restore the prior
+checkout, rebuild, and test it. The job remains failed even after successful recovery.
+Database migrations and volumes are left intact. Back up before schema changes and keep
+migrations compatible with the previous application release. If a job times out or is
+cancelled, check the SSM command and VM state before retrying. A remote command may
+continue after GitHub stops waiting.
 
 ## Update, stop, back up
 
