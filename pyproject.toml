@@ -98,6 +98,7 @@ select = [
 "tests/**" = ["S101", "S311"]  # pytest asserts; seeded randomness in tests
 "demo/**" = ["S311"]  # fault injection randomness, not cryptography
 "benchmark/stack.py" = ["S603", "S607"]  # fixed git/docker argument lists, never a shell
+"benchmark/offline.py" = ["S311"]  # seeded simulation, not cryptography
 
 [tool.ruff.lint.isort]
 known-first-party = ["incidentpilot", "demo", "benchmark", "tools", "tests"]

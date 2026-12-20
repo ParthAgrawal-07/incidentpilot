@@ -23,9 +23,18 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, computed_field
 
+from incidentpilot.domain.causal import Assessment, assess, insufficient
+from incidentpilot.domain.confidence import Certainty, calibrate
 from incidentpilot.domain.findings import CausalRole, Evidence, Finding, RootCauseCategory
 from incidentpilot.domain.graph import Step, TaskGraph
-from incidentpilot.domain.ranking import RankedCandidate, RankingContext, can_name_cause, rank
+from incidentpilot.domain.ranking import (
+    RankedCandidate,
+    RankingContext,
+    can_name_cause,
+    is_backed,
+    rank,
+)
+from incidentpilot.domain.telemetry import read
 
 CRITIC_ACTION = "critic"
 """Step action of the critic (both rounds)."""
@@ -37,6 +46,14 @@ PARTIAL_CONFIDENCE_FACTOR = 0.5
 """A partly supported claim keeps this share of its confidence."""
 
 TIMELINE_LIMIT = 20
+
+RECONCILE_SUPPORT = 0.7
+"""The telemetry must back its own category this strongly to correct a claim's (ADR-0043)."""
+
+FIX_CERTAINTY = frozenset({Certainty.HIGH, Certainty.MEDIUM})
+"""A patch is only proposed for a cause of high or medium certainty (ADR-0043); a person
+still approves it after the sandbox has run the tests."""
+GUIDANCE_CERTAINTY = frozenset({Certainty.HIGH, Certainty.MEDIUM})
 
 REVIEW_TIMEOUT_S = 240.0
 """A long review takes several calls, spaced out by the model's per-minute token limit."""
@@ -145,6 +162,17 @@ class RootCauseReport(BaseModel):
     timeline: tuple[TimelineEntry, ...] = ()
     ranking: tuple[RankedCandidate, ...] = ()
     """Every verified finding's score and the signals behind it, best first (ADR-0028)."""
+    certainty: Certainty | None = None
+    """How far to trust the named cause (ADR-0043). None in reports from before it existed."""
+    model_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    """What the model itself said about the top claim; ``confidence`` is the calibrated one."""
+    confidence_reasons: tuple[str, ...] = ()
+    insufficient_reasons: tuple[str, ...] = ()
+    """Why no cause is named, when none is."""
+    telemetry: Assessment | None = None
+    """What the metrics, logs and commits show on their own, without a model (ADR-0043)."""
+    adjustments: tuple[str, ...] = ()
+    """Changes made to the model's claims because the telemetry showed otherwise."""
 
     @property
     def verified(self) -> bool:
@@ -152,9 +180,36 @@ class RootCauseReport(BaseModel):
         return self.root_cause is not None
 
     @property
+    def may_propose_fix(self) -> bool:
+        """Only a highly certain code-change cause, backed by a commit, gets a patch.
+
+        A wrong patch costs more than no patch: it points the on-call engineer at the wrong
+        place and can be merged under pressure. So a low certainty, a cause the telemetry calls
+        a symptom or clearly places elsewhere, or a code-change claim with no commit behind it,
+        gets none.
+        """
+        if not self.verified or self.category is not RootCauseCategory.CODE_CHANGE:
+            return False
+        if self.certainty is not None and self.certainty not in FIX_CERTAINTY:
+            return False
+        if self.telemetry is not None:
+            if self.telemetry.is_symptom(self.service):
+                return False
+            lead = self.telemetry.top
+            if (
+                self.telemetry.decisive
+                and lead is not None
+                and not self.telemetry.agrees(self.service, self.category)
+            ):
+                return False
+        return any(e.source == "git" for e in self.evidence)
+
+    @property
     def configuration_guidance(self) -> str | None:
         """Configuration lives outside the editable source workspace."""
         if not self.verified or self.category is not RootCauseCategory.CONFIG:
+            return None
+        if self.certainty is not None and self.certainty not in GUIDANCE_CERTAINTY:
             return None
         return (
             "Compare the affected service's configuration with its last healthy revision. "
@@ -173,20 +228,23 @@ class RootCauseReport(BaseModel):
         lines = ["# Root cause report", ""]
         if self.root_cause is None and self.findings:
             lines += ["Insufficient evidence to identify the root cause.", ""]
+            lines += [f"- {r}" for r in self.insufficient_reasons]
+            if self.insufficient_reasons:
+                lines.append("")
         elif self.root_cause is None:
             lines += ["No claim survived review, so no root cause is named.", ""]
         else:
             category = self.category.value if self.category is not None else "unknown"
+            certainty = f" ({self.certainty.value} certainty)" if self.certainty else ""
             lines += [
                 f"**Root cause:** {self.root_cause}",
                 "",
                 f"- Service: {self.service or 'unknown'}",
                 f"- Category: {category}",
-                f"- Confidence: {self.confidence:.2f}",
-                "",
-                "## Supporting evidence",
-                "",
+                f"- Confidence: {self.confidence:.2f}{certainty}",
             ]
+            lines += [f"  - {r}" for r in self.confidence_reasons]
+            lines += ["", "## Supporting evidence", ""]
             lines += [_evidence_line(e) for e in self.evidence]
             lines.append("")
         if self.configuration_guidance:
@@ -195,6 +253,18 @@ class RootCauseReport(BaseModel):
         if others:
             lines += ["## Other verified findings", ""]
             lines += [f"- {f.claim} (confidence {f.confidence:.2f})" for f in others]
+            lines.append("")
+        if self.telemetry is not None and (self.telemetry.hypotheses or self.telemetry.notes):
+            lines += ["## What the metrics and logs show", ""]
+            lines += [
+                f"- {h.service}, {h.category.value} (support {h.support:.2f}): {h.reason}"
+                for h in self.telemetry.hypotheses
+            ]
+            lines += [f"- {note}" for note in self.telemetry.notes]
+            lines.append("")
+        if self.adjustments:
+            lines += ["## Corrections from the telemetry", ""]
+            lines += [f"- {a}" for a in self.adjustments]
             lines.append("")
         if self.ranking:
             lines += ["## Why this ranking", ""]
@@ -419,22 +489,86 @@ def evidence_quality(
     return EvidenceQuality(cited=len(cited), supported=len(supported), reviewed=report is not None)
 
 
+def reconcile(
+    findings: Iterable[Finding], assessment: Assessment | None
+) -> tuple[list[Finding], list[str]]:
+    """Correct a claim's category where the telemetry clearly shows another kind of fault.
+
+    The service is right more often than the category: a model that sees inventory's latency
+    rise calls it an application fault even when inventory's database queries are what slowed
+    down. Where the metrics back one category for the claim's own service at
+    ``RECONCILE_SUPPORT`` or more, the claim keeps its words and evidence and takes that
+    category, and the report says so.
+    """
+    kept: list[Finding] = []
+    notes: list[str] = []
+    for finding in findings:
+        hypothesis = assessment.for_service(finding.service) if assessment else None
+        if (
+            hypothesis is not None
+            and hypothesis.support >= RECONCILE_SUPPORT
+            and finding.category is not hypothesis.category
+        ):
+            before = finding.category.value if finding.category else "no category"
+            notes.append(
+                f"{finding.claim!r}: category {before} -> {hypothesis.category.value}, "
+                f"because {hypothesis.reason}"
+            )
+            finding = finding.model_copy(update={"category": hypothesis.category})
+        kept.append(finding)
+    return kept, notes
+
+
+def assess_evidence(
+    evidence: Iterable[Evidence], context: RankingContext | None
+) -> Assessment | None:
+    """What the run's metrics, logs and commits show on their own, or None without them."""
+    if context is None:
+        return None
+    telemetry = read(evidence, context.alert_start)
+    if not telemetry.signals:
+        return None
+    return assess(telemetry, context.alert_name, context.alert_service, context.dependencies)
+
+
 def build_report(
     verified: Iterable[Finding],
     rejected: Iterable[RejectedClaim],
     context: RankingContext | None = None,
+    evidence: Iterable[Evidence] = (),
 ) -> RootCauseReport:
     """The final report from the verified findings and the rejected claims.
 
-    Findings are ranked by causal evidence (``domain.ranking``, ADR-0028). The top one is the
-    root cause only if it is uncontradicted and eligible for that role;
-    otherwise the report keeps the evidence but names no cause.
+    Findings are ranked by causal evidence (``domain.ranking``, ADR-0028), checked against what
+    the run's own telemetry shows (``domain.causal``, ADR-0043) and given a calibrated
+    confidence (``domain.confidence``). The top one is the root cause only if it is
+    uncontradicted, eligible for that role and backed by enough evidence; otherwise the report
+    keeps the evidence, names no cause and says what is missing.
     """
-    ranked, scores = rank(verified, context)
+    assessment = assess_evidence(evidence, context)
+    findings, adjustments = reconcile(verified, assessment)
+    ranked, scores = rank(findings, context, assessment)
     rejected_claims = tuple(rejected)
     if not ranked:
-        return RootCauseReport(root_cause=None, rejected_claims=rejected_claims)
-    top = ranked[0] if can_name_cause(ranked[0]) else None
+        reason = insufficient(assessment, context.alert_service) if assessment and context else None
+        return RootCauseReport(
+            root_cause=None,
+            rejected_claims=rejected_claims,
+            certainty=Certainty.INSUFFICIENT,
+            insufficient_reasons=(reason,) if reason else (),
+            telemetry=assessment,
+        )
+    calibration = calibrate(list(zip(ranked, scores, strict=True)), assessment)
+    reasons: list[str] = []
+    if not (can_name_cause(ranked[0]) or is_backed(ranked[0], assessment)):
+        reasons.append("the best-ranked claim is disputed or the critic was unsure of its role")
+    if assessment is not None and context is not None:
+        thin = insufficient(assessment, context.alert_service)
+        if thin and not assessment.agrees(ranked[0].service, ranked[0].category):
+            reasons.append(thin)
+    if calibration.certainty is Certainty.INSUFFICIENT:
+        reasons.append("the evidence behind the best claim is too weak to name it")
+    top = None if reasons else ranked[0]
     seen: dict[str, Evidence] = {}
     for finding in ranked:
         for item in finding.evidence:
@@ -444,7 +578,7 @@ def build_report(
         root_cause=top.claim if top else None,
         service=top.service if top else None,
         category=top.category if top else None,
-        confidence=top.confidence if top else 0.0,
+        confidence=calibration.confidence if top else 0.0,
         evidence=top.evidence if top else (),
         findings=tuple(ranked),
         rejected_claims=rejected_claims,
@@ -453,6 +587,12 @@ def build_report(
             TimelineEntry(at=e.observed_at, source=e.source, summary=e.summary, evidence_id=e.id)
             for e in timeline[:TIMELINE_LIMIT]
         ),
+        certainty=calibration.certainty if top else Certainty.INSUFFICIENT,
+        model_confidence=ranked[0].confidence,
+        confidence_reasons=calibration.reasons,
+        insufficient_reasons=tuple(dict.fromkeys(reasons)),
+        telemetry=assessment,
+        adjustments=tuple(adjustments),
     )
 
 
@@ -468,11 +608,13 @@ __all__ = [
     "TimelineEntry",
     "Verdict",
     "apply_verdict",
+    "assess_evidence",
     "build_report",
     "check_citations",
     "evidence_quality",
     "plan_follow_ups",
     "recheck_id",
+    "reconcile",
     "review_step",
     "verdicts_by_claim",
     "with_review",

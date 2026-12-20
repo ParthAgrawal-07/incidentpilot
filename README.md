@@ -95,6 +95,23 @@ scenarios on the code before the review fixes, one repeat, Groq free tier
 | Median (p95) time per diagnosis | 84.9 s (388.8 s) | 152.0 s (271.4 s) |
 | Tokens and cost per diagnosis | 24,251, $0.0065 | 24,390, $0.0064 |
 
+**Offline, all 79 scenarios** (`make bench-offline`, 3 repeats, seconds, no stack or model;
+[ADR-0043](docs/adr/0043-telemetry-checks-the-diagnosis.md)). The run's metrics, logs and
+commits are simulated from how the demo behaves, so this scores the deterministic part of the
+diagnosis (signals, causes versus symptoms, ranking, calibration, abstaining), not the model:
+
+| Metric | Alert-only rule | Telemetry alone | Report before | Report after |
+| --- | ---: | ---: | ---: | ---: |
+| Top-1 / top-3 service accuracy | 68.4% / 68.4% | 94.9% / 95.8% | 64.6% / 76.8% | 95.4% / 97.0% |
+| Top-1 / top-3 root-cause accuracy | 44.3% / 67.1% | 95.8% / 96.6% | 45.1% / 51.9% | 94.5% / 96.2% |
+| No root cause named | 0% | 3.4% | 22.8% | 2.5% |
+| Brier score of the named cause (lower is better) | n/a | 0.041 | 0.286 | 0.046 |
+
+"Report before" and "after" build the critic's report from the same synthetic investigator
+claims (a stated noise model that often names the wrong kind of fault or a symptom), with the
+telemetry check off and on. The live table above is the one that counts; it needs a new
+`make bench` run with a Groq key.
+
 **Single vs multi-agent** (`make bench ARGS="--systems multi-agent,single-agent,alert-only"`):
 not run on the current code yet.
 
@@ -130,6 +147,7 @@ pipeline with a scripted model and Groq's base-plan rate limits simulated
 | The planner proposes, the domain validates; prompts are versioned files | [0013](docs/adr/0013-planner-and-versioned-prompts.md) |
 | Only grounded claims become findings; a separate critic reviews them | [0014](docs/adr/0014-investigator-agents-and-grounding.md), [0016](docs/adr/0016-separate-critic-and-evidence-precision.md) |
 | Rank causes by causal evidence, the model's confidence last | [0028](docs/adr/0028-rank-root-causes-by-causal-evidence.md) |
+| The run's own telemetry checks the cause, its category and its confidence | [0043](docs/adr/0043-telemetry-checks-the-diagnosis.md) |
 | Fixes tested in a locked-down container; only a person approves | [0017](docs/adr/0017-fix-sandbox-and-human-approval.md) |
 | Tool output screened and quoted against prompt injection | [0018](docs/adr/0018-guardrails-and-prompt-injection.md) |
 | Hybrid retrieval over runbooks and past incidents | [0019](docs/adr/0019-hybrid-retrieval-and-incident-memory.md) |
@@ -139,7 +157,7 @@ pipeline with a scripted model and Groq's base-plan rate limits simulated
 | The custom core compared with LangGraph | [0025](docs/adr/0025-langgraph-comparison.md) |
 | v2: named optimizations behind one flag; early exit; log templates; caching | [0031](docs/adr/0031-v2-optimizations-behind-one-flag.md), [0032](docs/adr/0032-early-exit-after-an-early-review.md), [0033](docs/adr/0033-log-template-mining.md), [0034](docs/adr/0034-cache-tool-results-and-model-replies.md) |
 
-All 40 are in [docs/adr](docs/adr/).
+All 43 are in [docs/adr](docs/adr/).
 
 ## Quick start
 

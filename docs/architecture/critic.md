@@ -37,16 +37,46 @@ classDiagram
         +RejectedClaim[] rejected_claims
         +TimelineEntry[] timeline
         +RankedCandidate[] ranking
+        +Certainty certainty
+        +float model_confidence
+        +str[] insufficient_reasons
+        +Assessment telemetry
+        +str[] adjustments
+        +may_propose_fix() bool
         +to_json() dict
         +to_markdown() str
+    }
+    class Telemetry {
+        +Signal[] signals
+        +Coverage coverage
+    }
+    class Assessment {
+        +Hypothesis[] hypotheses
+        +str[] symptoms
+        +str[] silent
+        +agrees(service, category) float
+        +is_symptom(service) bool
+    }
+    class Hypothesis {
+        +str service
+        +RootCauseCategory category
+        +float support
+        +str reason
+    }
+    class Calibration {
+        +float confidence
+        +Certainty certainty
+        +str[] reasons
     }
     class Critique {
         +ClaimVerdict[] verdicts
     }
     class RankingContext {
         +str alert_service
+        +str alert_name
         +datetime alert_start
         +set~str~ upstreams
+        +dict dependencies
     }
     class RankedCandidate {
         +str claim
@@ -61,6 +91,10 @@ classDiagram
     RootCauseReport o-- RejectedClaim
     RootCauseReport o-- RankedCandidate
     CriticAgent ..> RankingContext : reads from its step inputs
+    RootCauseReport ..> Telemetry : read from the evidence store
+    Telemetry ..> Assessment : causes vs symptoms (ADR-0043)
+    Assessment o-- Hypothesis
+    RootCauseReport ..> Calibration : confidence and certainty
 ```
 
 ## The review loop

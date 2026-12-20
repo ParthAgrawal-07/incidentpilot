@@ -161,7 +161,7 @@ class CriticAgent:
             else:
                 verified.append(kept)
         review = Review(verified=tuple(verified), rejected=tuple(rejected))
-        report = build_report(verified, rejected, _ranking(ctx))
+        report = build_report(verified, rejected, _ranking(ctx), store.values())
         settled = confirms(report.confidence, report.verified, plan)
         output: dict[str, JsonValue] = {
             "summary": _summary(review, len(findings))
@@ -207,7 +207,7 @@ class CriticAgent:
             "follow_ups": [s.id for s in new_steps if s.action != CRITIC_ACTION],
         }
         if not pending:
-            report = build_report(verified, rejected, _ranking(ctx))
+            report = build_report(verified, rejected, _ranking(ctx), store.values())
             output["report"] = report.to_json()
             new_steps += self._fix_step(ctx, report)
         return StepResult(output=output, evidence=tuple(store.values()), new_steps=new_steps)
@@ -254,7 +254,7 @@ class CriticAgent:
         await self._announce(ctx, still)
         rejected += still
         final = Review(verified=tuple(verified), rejected=tuple(rejected))
-        report = build_report(verified, rejected, _ranking(ctx))
+        report = build_report(verified, rejected, _ranking(ctx), store.values())
         return StepResult(
             output={
                 "summary": _summary(final, len(verified) + len(rejected)),
@@ -268,6 +268,13 @@ class CriticAgent:
     def _fix_step(self, ctx: StepContext, report: RootCauseReport) -> tuple[Step, ...]:
         """The fix step, when fixes are on and the verified root cause is a code change."""
         if not self.propose_fix or report.service is None or not is_fixable(report.category):
+            return ()
+        if not report.may_propose_fix:
+            logger.info(
+                "step %s: no fix proposed: %s certainty or no commit behind the cause",
+                ctx.step.id,
+                report.certainty.value if report.certainty else "unknown",
+            )
             return ()
         step = Step(
             id=fix_step_id(ctx.step.id),

@@ -9,6 +9,12 @@ All notable changes, newest first. The format follows
 The first complete release: six one-week sprints, 34 architecture decisions.
 
 ### Added
+- **Telemetry checks the diagnosis** (ADR-0043): the metrics agent also reads database query
+  time and failed calls by target and reason; the critic's report tells causes from symptoms
+  from the run's own metrics, logs and commits, corrects a claim's category where they clearly
+  show another, gives a calibrated confidence with a certainty level, names no cause when the
+  evidence is too thin (with the reasons), and proposes a fix only for a certain, commit-backed
+  code change. `make bench-offline` scores this on all 79 scenarios in seconds.
 - **v2 optimizations** behind `INCIDENTPILOT_OPTIMIZATIONS` (IP-24 to IP-27): `make bench-compare`
   (v1 vs v2 on the 15 nightly scenarios), `make profile` (py-spy flame graph), early exit after an
   early critic with tuned fan-out (`parallel_early_exit`), Drain-style log template mining

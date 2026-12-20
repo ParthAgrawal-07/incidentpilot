@@ -23,9 +23,11 @@ from incidentpilot.domain.early_exit import (
     early_exit_of,
     with_early_review,
 )
+from incidentpilot.domain.findings import Evidence
 from incidentpilot.domain.graph import Step, TaskGraph
 from incidentpilot.domain.llm import LLMTask
 from incidentpilot.domain.models import Alert, Severity
+from incidentpilot.domain.ranking import RankingContext
 from incidentpilot.domain.review import CRITIC_ACTION, RANKING_INPUT, review_step, with_review
 from incidentpilot.domain.run import RunStatus, StepResult, StepState, StepStatus
 from incidentpilot.orchestrator.budget_tracker import BudgetTracker
@@ -224,12 +226,32 @@ async def test_a_reused_result_cancels_again_on_resume() -> None:
 # ---------- the early critic ----------
 
 
-def early_context(plan: EarlyExit, confidence: float) -> StepContext:
-    store = (ev("log:1"),)
+DB_P95 = (
+    "histogram_quantile(0.95, sum by (le) "
+    '(rate(db_query_duration_seconds_bucket{service="payments"}[1m])))'
+)
+
+
+def early_context(plan: EarlyExit, confidence: float, telemetry: bool = True) -> StepContext:
+    """An early review of one payments finding. With ``telemetry``, the run also holds a
+    metric showing payments' database queries slowed down, which backs the claim (ADR-0043)."""
+    store = [ev("log:1")]
     found = finding("Pool exhausted", *store, confidence=confidence)
-    step_ = review_step(EARLY_CRITIC_ID, {LOGS.id}).model_copy(
-        update={"inputs": {"round": 1, EARLY_EXIT_INPUT: plan.model_dump(mode="json")}}
-    )
+    inputs: dict[str, JsonValue] = {"round": 1, EARLY_EXIT_INPUT: plan.model_dump(mode="json")}
+    if telemetry:
+        store.append(
+            Evidence(
+                id="metric:db",
+                source="prometheus",
+                query=DB_P95,
+                summary="{}: last 1.6, min 0.005, max 1.6, mean 0.8 over 40 points",
+                observed_at=NOW,
+            )
+        )
+        inputs[RANKING_INPUT] = RankingContext(
+            alert_service="payments", alert_start=NOW, alert_name="HighLatency"
+        ).model_dump(mode="json")
+    step_ = review_step(EARLY_CRITIC_ID, {LOGS.id}).model_copy(update={"inputs": inputs})
     return StepContext(
         run_id=uuid4(),
         incident_id=None,
@@ -240,8 +262,20 @@ def early_context(plan: EarlyExit, confidence: float) -> StepContext:
         budget=BudgetTracker(Budget(), Usage(), lambda: 0.0),
         upstream_steps={LOGS.id: LOGS},
         upstream_findings={LOGS.id: (found,)},
-        upstream_evidence={"log:1": store[0]},
+        upstream_evidence={e.id: e for e in store if e.id},
     )
+
+
+async def test_a_confident_model_alone_never_exits_early() -> None:
+    """The model's own 0.99 is not enough: with no metric to back the claim, the calibrated
+    confidence stays under the bar and the rest of the run goes on (ADR-0043)."""
+    llm = FakeLLM({LLMTask.CRITIQUE: [verdicts((0, "supported"))]})
+    plan = EarlyExit(threshold=0.85, cancel=("critic", "logs-orders"))
+
+    result = await CriticAgent(make_deps(llm))(early_context(plan, 0.99, telemetry=False))
+
+    assert result.cancel == frozenset()
+    assert result.output["early_exit"] is False
 
 
 async def test_a_confirmed_cause_writes_the_report_and_cancels_the_rest() -> None:
@@ -260,7 +294,7 @@ async def test_a_cause_below_the_bar_lets_the_run_go_on() -> None:
     llm = FakeLLM({LLMTask.CRITIQUE: [verdicts((0, "supported"))]})
     plan = EarlyExit(threshold=0.95, cancel=("critic",))
 
-    result = await CriticAgent(make_deps(llm))(early_context(plan, 0.9))
+    result = await CriticAgent(make_deps(llm))(early_context(plan, 0.9, telemetry=False))
 
     assert result.cancel == frozenset()
     assert result.output["early_exit"] is False
