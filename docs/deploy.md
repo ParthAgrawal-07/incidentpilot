@@ -221,13 +221,21 @@ migrations compatible with the previous application release. If a job times out 
 cancelled, check the SSM command and VM state before retrying. A remote command may
 continue after GitHub stops waiting.
 
+A successful deployment ends with `make deploy-clean`. A cleanup error is logged but does
+not fail the job.
+
 ## Update, stop, back up
 
 ```bash
 git pull && make deploy-up        # rebuilds what changed (add PUBLIC=1 if you use it)
+make deploy-clean                 # frees disk: untagged images, build cache above 1 GB
 make deploy-down                  # stops everything; the data volumes stay
 docker compose -f compose.yaml -f compose.deploy.yaml exec -T postgres \
   pg_dump -U incidentpilot incidentpilot > backup.sql
 ```
+
+Run `make deploy-clean` after a manual update. It removes untagged images from the whole
+machine and never touches volumes. Each container keeps at most 30 MB of logs. Do not use
+`docker system prune --volumes` or `docker compose down -v`: they can delete the database.
 
 For a whole-machine backup, take a snapshot of the instance's EBS volume in the EC2 console.

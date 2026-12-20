@@ -78,7 +78,7 @@ def vm(tmp_path: Path) -> Path:
     git(origin, "config", "user.email", "test@example.org")
     (origin / ".gitignore").write_text(".env\n")
     (origin / "Makefile").write_text(
-        "deploy-up deploy-smoke:\n"
+        "deploy-up deploy-smoke deploy-clean:\n"
         "\t@echo $@ $$(cat version) PUBLIC=$(PUBLIC) FIXES=$(FIXES) >> ../calls\n"
         '\t@test "$$(cat version):$@" != "new:$$(cat ../fail)"\n'
     )
@@ -124,6 +124,24 @@ def test_deploy_exact_commit_with_selected_overlays(vm: Path, public: str, fixes
     assert (vm.parent / "calls").read_text().splitlines() == [
         f"deploy-up new PUBLIC={public.strip('0')} FIXES={fixes.strip('0')}",
         "deploy-smoke new PUBLIC= FIXES=",
+        "deploy-clean new PUBLIC= FIXES=",
+    ]
+
+
+def test_failed_cleanup_does_not_fail_or_roll_back_a_good_release(vm: Path) -> None:
+    target = git(vm.parent / "origin", "rev-parse", "HEAD")
+    (vm.parent / "fail").write_text("deploy-clean")
+    assert deploy(vm, target) == 0
+    assert git(vm, "rev-parse", "HEAD") == target
+    assert (vm.parent / "calls").read_text().splitlines()[-1].startswith("deploy-clean new")
+
+
+def test_cleanup_never_removes_volumes_or_tagged_images() -> None:
+    makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+    recipe = makefile.split("\ndeploy-clean:", 1)[1].split("\n\n", 1)[0].splitlines()[1:]
+    assert recipe == [
+        "\tdocker image prune --force",
+        "\tdocker builder prune --all --force --max-used-space 1gb",
     ]
 
 

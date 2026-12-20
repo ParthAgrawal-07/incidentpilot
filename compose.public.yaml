@@ -20,6 +20,10 @@ services:
     depends_on:
       api: { condition: service_healthy }
     mem_limit: 128m
+    # The same limit as every service in compose.deploy.yaml.
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
     restart: unless-stopped
 
 volumes:

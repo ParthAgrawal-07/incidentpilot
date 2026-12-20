@@ -190,6 +190,15 @@ def test_memory_limits_fit_a_4_gb_vm_with_swap(deploy: dict[str, dict[str, Any]]
     assert total <= budget, f"memory limits add up to {total} MiB"
 
 
+def test_every_container_log_has_a_size_limit(deploy: dict[str, dict[str, Any]]) -> None:
+    public = _services(ROOT / "compose.public.yaml")
+    names = {name for path in BASE for name in _services(path)} | set(deploy) | {"proxy"}
+    limit = {"driver": "json-file", "options": {"max-size": "10m", "max-file": "3"}}
+    for name in names:
+        service = public[name] if name == "proxy" else deploy.get(name, {})
+        assert service.get("logging") == limit, f"{name} can fill the disk with logs"
+
+
 def test_image_runs_as_a_user_and_ships_its_data() -> None:
     dockerfile = (ROOT / "Dockerfile").read_text()
     assert re.search(r"^USER (?!root)\S+", dockerfile, re.MULTILINE)
