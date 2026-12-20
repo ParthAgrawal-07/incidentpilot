@@ -85,3 +85,18 @@ window, measured on 2026-12-19.
 
 This is the cache's best case. Live, a fresh alert's window ends "now", so tool calls rarely
 repeat; `GET /metrics` shows the real hit rate.
+
+## Follow-ups skipped once the cause is confirmed (ADR-0044)
+
+`uv run python -m tools.profile_run --runs 1 --simulate-groq --concurrency 4 --optimizations ""
+--doubt`: the scripted critic finds the two orders claims unsupported, as it often does for a
+symptom, while the metrics back the payments cause. Measured on 2026-12-20:
+
+| v1, one run | Before | After |
+| --- | ---: | ---: |
+| Model calls | 10 | 7 |
+| Steps | 9 | 6 |
+| Prompt tokens (estimated) | 21,184 | 14,383 |
+| Time under base-plan limits | 91.3 s | 48.0 s |
+
+With every v2 optimization on, the same run still exits early in 13.4 s.

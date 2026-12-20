@@ -124,15 +124,53 @@ def _logs(arguments: Mapping[str, JsonValue]) -> ToolResult:
     return ToolResult(tool="search_logs", source="loki", query=query, items=items, truncated=True)
 
 
+METRIC_SHAPES: dict[tuple[str, str], tuple[tuple[str, float, float], ...]] = {
+    # (service, series) -> (labels, before, after): payments fails, orders fails because of it
+    ("payments", "errors"): (("{}", 0.0, 0.42),),
+    ("orders", "errors"): (("{}", 0.0, 0.31),),
+    ("orders", "dependency"): (('{reason="error",target="payments"}', 0.0, 1.6),),
+}
+"""Series shaped like the demo's during a payments error incident (ADR-0043). Others are flat."""
+FLAT = {
+    "errors": 0.0,
+    "latency": 0.04,
+    "db": 0.005,
+    "memory": 7.2e7,
+    "up": 1.0,
+}
+
+
+def _series(query: str) -> str | None:
+    for marker, name in (
+        ("dependency_errors_total", "dependency"),
+        ("db_query_duration_seconds", "db"),
+        ("http_request_duration_seconds", "latency"),
+        ("http_requests_total", "errors"),
+        ("process_resident_memory_bytes", "memory"),
+        ("up{", "up"),
+    ):
+        if marker in query:
+            return name
+    return None
+
+
 def _metrics(arguments: Mapping[str, JsonValue]) -> ToolResult:
     query = str(arguments.get("promql", arguments.get("query", "")))
+    found = re.search(r'service="([^"]+)"', query)
+    service = found.group(1) if found else "payments"
+    series = _series(query) or "up"
+    shapes = METRIC_SHAPES.get((service, series))
+    if shapes is None:
+        flat = FLAT.get(series)
+        shapes = () if flat is None else (("{}", flat, flat),)
     items = tuple(
         ToolItem(
-            citation_id=f"metric:{abs(hash(query)) % 10**8:08d}:{i}",
+            citation_id=f"metric:{abs(hash((query, labels))) % 10**8:08d}",
             observed_at=STARTS,
-            summary=f"{query[:60]} rose from {0.4 + i / 10:.2f} to {5.5 + i:.2f} at the alert",
+            summary=f"{labels}: last {after:.4g}, min {min(before, after):.4g}, "
+            f"max {max(before, after):.4g}, mean {(before + after) / 2:.4g} over 100 points",
         )
-        for i in range(3)
+        for labels, before, after in shapes
     )
     return ToolResult(tool="query_metrics", source="prometheus", query=query or "q", items=items)
 
@@ -142,13 +180,19 @@ def _commits(arguments: Mapping[str, JsonValue]) -> ToolResult:
     items = tuple(
         ToolItem(
             citation_id=f"commit:{service}:{i}",
-            observed_at=STARTS - timedelta(hours=2 + i),
+            observed_at=STARTS - (timedelta(minutes=10) if i == 0 else timedelta(hours=2 + i)),
             summary=f"commit {i}abc: change fee handling in {service} ({i + 1} files)",
             data={"sha": f"{i}abc{service}"},
         )
         for i in range(5)
     )
-    return ToolResult(tool="recent_commits", source="git", query=service, items=items)
+    since = (STARTS - timedelta(days=7)).isoformat()
+    return ToolResult(
+        tool="recent_commits",
+        source="git",
+        query=f"commits to {service} since {since}",
+        items=items,
+    )
 
 
 def _diff(arguments: Mapping[str, JsonValue]) -> ToolResult:
@@ -203,8 +247,12 @@ def _data(request: LLMRequest[Any]) -> Any:
         return {}
 
 
-def respond(request: LLMRequest[Any]) -> dict[str, Any]:
-    """What a cooperative model would answer: cite the first evidence it was shown."""
+def respond(request: LLMRequest[Any], doubt: bool = False) -> dict[str, Any]:
+    """What a cooperative model would answer: cite the first evidence it was shown.
+
+    With ``doubt`` the critic finds claims about services other than the alerting one
+    unsupported, as it often does for a symptom, which sends them for a follow-up round.
+    """
     if request.task is LLMTask.PLAN:
         return PLAN
     data = _data(request)
@@ -215,7 +263,9 @@ def respond(request: LLMRequest[Any]) -> dict[str, Any]:
                 {
                     "claim_id": c["claim_id"],
                     "role": "cause",
-                    "verdict": "supported",
+                    "verdict": "unsupported"
+                    if doubt and c.get("service") not in (None, ALERT.service)
+                    else "supported",
                     "reason": "The cited lines show the failure.",
                     "citations": c.get("evidence", [])[:1],
                 }
@@ -226,15 +276,28 @@ def respond(request: LLMRequest[Any]) -> dict[str, Any]:
     ids = [e["id"] for e in shown if isinstance(e, dict) and "id" in e]
     templates = data.get("log_templates", []) if isinstance(data, dict) else []
     ids += [i for t in templates if isinstance(t, dict) for i in t.get("examples", [])]
+    service = _service_asked(request)
     claims = [
         {
-            "claim": "Charges fail validation: fee_fraction must be below 1.",
+            "claim": "Charges fail validation: fee_fraction must be below 1."
+            if service == ALERT.service
+            else f"{service} returns 500 because its calls to payments fail.",
             "citations": ids[:2],
             "confidence": 0.9,
-            "category": "code_change",
+            "category": "code_change" if service == ALERT.service else "application",
+            "service": service,
         }
     ]
     return {"summary": "Charges fail fee validation.", "claims": claims if ids else []}
+
+
+def _service_asked(request: LLMRequest[Any]) -> str:
+    """The service an investigator's prompt is about (its system prompt names it)."""
+    text = request.messages[0].content if request.messages else ""
+    for name in ("orders", "payments", "inventory", "gateway"):
+        if f"service {name}" in text:
+            return name
+    return ALERT.service
 
 
 class SimulatedGroq:
@@ -264,7 +327,12 @@ class MeasuredLLM:
 
     latency_s: float = 0.0
     groq: SimulatedGroq | None = None
-    fake: FakeLLM = field(default_factory=lambda: FakeLLM(responder=respond))
+    doubt: bool = False
+    fake: FakeLLM = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.fake = FakeLLM(responder=lambda request: respond(request, self.doubt))
+
     calls: int = 0
     prompt_chars: int = 0
 
@@ -286,6 +354,7 @@ class MeasuredLLM:
 class RunNumbers(BaseModel):
     seconds: float
     llm_calls: int
+    steps: int = 0
     prompt_chars: int
     prompt_tokens_est: int
     status: str
@@ -298,9 +367,10 @@ async def one_run(
     simulate: bool = False,
     limits_scale: float = 1.0,
     cache: InMemoryCache | None = None,
+    doubt: bool = False,
 ) -> RunNumbers:
     groq = SimulatedGroq(limits_scale) if simulate else None
-    llm = MeasuredLLM(latency_s=latency_s, groq=groq)
+    llm = MeasuredLLM(latency_s=latency_s, groq=groq, doubt=doubt)
     events = LoggingEventSink()
     clock = _Clock()
     started = time.perf_counter()
@@ -328,6 +398,7 @@ async def one_run(
         prompt_tokens_est=llm.prompt_chars // CHARS_PER_TOKEN,
         status=run.status.value,
         findings=len(run.findings()),
+        steps=len(run.graph.steps),
     )
 
 
@@ -341,6 +412,7 @@ def summary(runs: Sequence[RunNumbers]) -> dict[str, Any]:
         "runs": len(runs),
         "median_s": statistics.median(r.seconds for r in runs),
         "llm_calls": statistics.median(r.llm_calls for r in runs),
+        "steps": statistics.median(r.steps for r in runs),
         "prompt_tokens_est": statistics.median(r.prompt_tokens_est for r in runs),
         "statuses": sorted({r.status for r in runs}),
         "findings": statistics.median(r.findings for r in runs),
@@ -363,6 +435,7 @@ async def _main(args: argparse.Namespace) -> list[RunNumbers]:
             args.simulate_groq,
             args.limits_scale,
             cache if isinstance(cache, InMemoryCache) else None,
+            args.doubt,
         )
         for _ in range(args.runs)
     ]
@@ -381,6 +454,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--limits-scale", type=float, default=1.0, help="multiply the simulated rate limits"
+    )
+    parser.add_argument(
+        "--doubt",
+        action="store_true",
+        help="the critic finds claims about other services unsupported (sends follow-ups)",
     )
     parser.add_argument("--catalog", default="config/services.yaml")
     parser.add_argument("--json", action="store_true", help="print every run as JSON")

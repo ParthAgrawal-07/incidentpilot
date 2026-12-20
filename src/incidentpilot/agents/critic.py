@@ -6,6 +6,9 @@ The critic runs twice at most, as two join steps of the run's graph:
   finding whose citations are not in the run's evidence store (no model call), asks the model
   to judge the rest with a strict rubric, and for the unsupported ones adds one targeted
   follow-up investigation per original step, plus a round-2 step, to the running graph.
+  When the claims it verified already name a cause of high certainty that the run's metrics
+  back (ADR-0043), it adds no follow-ups: the doubtful claims are rejected and the report is
+  written at once (ADR-0044).
 - Round 2 (step ``critic-recheck``) judges the pending claims again with what the follow-ups
   found, plus any new claims the follow-ups made. Whatever is still unsupported is rejected;
   round 2 never adds more steps.
@@ -29,6 +32,7 @@ from pydantic import JsonValue, ValidationError
 
 from incidentpilot.agents.base import AgentDeps
 from incidentpilot.agents.quoting import quote_untrusted
+from incidentpilot.domain.confidence import Certainty
 from incidentpilot.domain.early_exit import EarlyExit, confirms, early_exit_of
 from incidentpilot.domain.events import ClaimRejected
 from incidentpilot.domain.findings import Evidence, Finding
@@ -196,6 +200,18 @@ class CriticAgent:
                 unsupported.append((finding, _why(verdict)))
             else:
                 verified.append(kept)
+        settled = build_report(verified, rejected, _ranking(ctx), store.values())
+        if unsupported and settles_without_follow_ups(settled):
+            # The metrics already confirm a verified cause, so another round of investigation
+            # for the doubtful claims would only cost time and tokens (ADR-0044).
+            why = (
+                f"not followed up: {settled.service} ({_category_name(settled)}) is already "
+                "confirmed by the metrics and the critic"
+            )
+            skipped = [_rejected(f, f"{reason}; {why}") for f, reason in unsupported]
+            await self._announce(ctx, skipped)
+            rejected += skipped
+            unsupported = []
         pending, given_up, new_steps = plan_follow_ups(ctx.step, unsupported, ctx.upstream_steps)
         rejected += list(given_up)
         await self._announce(ctx, given_up)
@@ -448,6 +464,21 @@ def _summary(review: Review, total: int) -> str:
         f"Reviewed {total} claim(s): {len(review.verified)} verified, "
         f"{len(review.pending)} sent for a follow-up, {len(review.rejected)} rejected."
     )
+
+
+def settles_without_follow_ups(report: RootCauseReport) -> bool:
+    """A first-round report good enough that follow-ups cannot change the answer: a named cause
+    of high certainty that the run's own telemetry backs (ADR-0043, ADR-0044)."""
+    return (
+        report.verified
+        and report.certainty is Certainty.HIGH
+        and report.telemetry is not None
+        and report.telemetry.agrees(report.service, report.category) > 0
+    )
+
+
+def _category_name(report: RootCauseReport) -> str:
+    return report.category.value if report.category is not None else "no category"
 
 
 def _ranking(ctx: StepContext) -> RankingContext | None:
