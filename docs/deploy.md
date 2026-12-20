@@ -92,10 +92,11 @@ make deploy-smoke   # API, worker, git checkout, webhook, Alertmanager, runbook 
 `make deploy-smoke` calls no LLM. It also indexes the runbooks; run `make deploy-index` again
 later to add resolved incidents to hybrid search.
 
-On Groq's free tier, also set `INCIDENTPILOT_MAX_EVIDENCE=20`,
-`INCIDENTPILOT_MAX_EVIDENCE_CHARS=12000` and
-`INCIDENTPILOT_OPTIMIZATIONS=parallel_early_exit,log_templates,cache` in `.env`; without them Groq
-refuses requests over 8,000 tokens and runs end as `partial`. At 16000 a few were still refused.
+On Groq's free tier, also set `INCIDENTPILOT_MAX_EVIDENCE=20` and
+`INCIDENTPILOT_MAX_EVIDENCE_CHARS=12000` in `.env`; without them Groq refuses requests over 8,000
+tokens and runs end as `partial`. The deploy turns on every v2 optimization
+(`parallel_early_exit,log_templates,cache`) unless `.env` sets `INCIDENTPILOT_OPTIMIZATIONS`;
+set it empty for v1 (ADR-0044). At 16000 a few were still refused.
 
 Long log lines keep both ends, because a Python traceback names the error on its last line. Raise
 `INCIDENTPILOT_OBS_MAX_LINE_CHARS` (500) and `INCIDENTPILOT_GUARD_MAX_CHARS` (1500) only if the

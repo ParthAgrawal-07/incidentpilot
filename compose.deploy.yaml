@@ -25,6 +25,9 @@ x-app: &app
     INCIDENTPILOT_OBS_PROMETHEUS_URL: http://prometheus:9090
     INCIDENTPILOT_OBS_LOKI_URL: http://loki:3100
     INCIDENTPILOT_OBS_ALERTMANAGER_URL: http://alertmanager:9093
+    # v2 by default on the VM (ADR-0044): parallel steps with an early stop once the metrics
+    # back the cause, log templates and caching. Set INCIDENTPILOT_OPTIMIZATIONS= in .env for v1.
+    INCIDENTPILOT_OPTIMIZATIONS: ${INCIDENTPILOT_OPTIMIZATIONS-parallel_early_exit,log_templates,cache}
     # One trace per run, viewed in Jaeger (ADR-0023).
     INCIDENTPILOT_OTEL_ENDPOINT: http://jaeger:4318
     # The checkout under investigation: this repo, read-only (compose.fixes.yaml makes it writable).

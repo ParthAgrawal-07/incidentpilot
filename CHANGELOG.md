@@ -9,6 +9,8 @@ All notable changes, newest first. The format follows
 The first complete release: six one-week sprints, 34 architecture decisions.
 
 ### Added
+- **Fewer rounds** (ADR-0044): no follow-up investigation once the metrics confirm a verified
+  cause (10 to 7 model calls in the offline profile), and the VM deploy runs v2 by default.
 - **Telemetry checks the diagnosis** (ADR-0043): the metrics agent also reads database query
   time and failed calls by target and reason; the critic's report tells causes from symptoms
   from the run's own metrics, logs and commits, corrects a claim's category where they clearly
