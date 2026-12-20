@@ -10,7 +10,7 @@ import pytest
 import yaml
 
 from incidentpilot.api.app import create_app
-from incidentpilot.config import Settings
+from incidentpilot.config import ALL_OPTIMIZATIONS, Optimization, Settings
 from incidentpilot.mcp_servers.observability.settings import ObservabilitySettings
 from incidentpilot.mcp_servers.repo_runbook.settings import RepoSettings
 
@@ -206,3 +206,12 @@ def test_image_runs_as_a_user_and_ships_its_data() -> None:
     for directory in ("config", "runbooks"):
         assert f"COPY {directory} ./{directory}" in dockerfile
     assert ".env" in (ROOT / ".dockerignore").read_text().split()
+
+
+def test_the_vm_runs_v2_unless_env_says_otherwise() -> None:
+    """ADR-0044: the deploy turns every v2 optimization on, and an empty value in .env is v1."""
+    for name in APP_SERVICES:
+        value = _services(DEPLOY)[name]["environment"]["INCIDENTPILOT_OPTIMIZATIONS"]
+        default = re.fullmatch(r"\$\{INCIDENTPILOT_OPTIMIZATIONS-([a-z_,]+)\}", value)
+        assert default is not None, value  # "-", not ":-": a set but empty value keeps v1
+        assert {Optimization(name) for name in default.group(1).split(",")} == ALL_OPTIMIZATIONS
