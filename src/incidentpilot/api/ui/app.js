@@ -142,7 +142,8 @@ function headline(report) {
   if (root) {
     return {
       state: report.reviewed ? "verified" : "preliminary",
-      label: report.reviewed ? "Root cause, verified by the critic" : "Preliminary: review pending",
+      label: report.reviewed ? "Root cause, verified by the critic"
+        : report.complete ? "Unreviewed finding" : "Preliminary: review pending",
       claim: root.claim,
       meta: [root.service, root.category && root.category.replace("_", " "), root.role]
         .filter(Boolean).join(" · "),
@@ -162,17 +163,17 @@ function headline(report) {
 
 function alternatives(report) {
   // The other verified findings, best first, with the critic's role and the ranking's reasons.
-  const rootClaim = report.root_cause?.claim;
-  const ranking = new Map((report.verified?.ranking || []).map((r) => [r.claim, r]));
+  const offset = report.root_cause ? 1 : 0;
+  const ranking = report.verified?.ranking || [];
   const findings = report.reviewed ? (report.verified?.findings || []) : (report.findings || []);
   return findings
-    .filter((f) => f.claim !== rootClaim)
-    .map((f) => ({
+    .slice(offset)
+    .map((f, i) => ({
       claim: f.claim,
       role: f.role || "",
       meta: [f.service, f.category && f.category.replace("_", " ")].filter(Boolean).join(" · "),
-      score: ranking.get(f.claim)?.score ?? null,
-      signals: ranking.get(f.claim)?.signals || [],
+      score: ranking[i + offset]?.score ?? null,
+      signals: ranking[i + offset]?.signals || [],
       cites: (f.evidence || []).map((e) => e.id || `${e.source}:${e.query}:${e.summary}`),
     }));
 }
@@ -192,7 +193,13 @@ function incidentTimeline(report, index) {
   const story = entries.map((e) => ({ ...e, mark: "" }));
   const change = story.filter((e) => e.source === "git").sort(byTime)[0];
   if (change) change.mark = "Code change";
-  const symptom = story.filter((e) => e.source !== "git").sort(byTime)[0];
+  const relevant = new Set((report.verified?.findings || report.findings || [])
+    .filter((f) => f.role === "symptom" &&
+      (f.service === report.alert?.service || f.service === report.root_cause?.service))
+    .flatMap((f) => (f.evidence || []).map((item) => item.id)));
+  for (const item of report.root_cause?.evidence || []) relevant.add(item.id);
+  const symptom = story.filter((e) => (e.source === "loki" || e.source === "prometheus")
+    && e.key && relevant.has(e.key)).sort(byTime)[0];
   if (symptom) symptom.mark = "First symptom";
   if (report.alert?.starts_at) {
     story.push({ at: report.alert.starts_at, source: "alert", key: null, mark: "Alert fired",

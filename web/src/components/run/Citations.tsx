@@ -5,7 +5,7 @@ import type { CitedEvidence } from "@/lib/report";
 interface CitationsProps {
   keys: string[];
   index: Map<string, CitedEvidence>;
-  onOpen: (anchor: string) => void;
+  onOpen: (key: string) => void;
 }
 
 /** Links to the evidence behind a claim. Following one opens it and moves focus there. */
@@ -19,7 +19,7 @@ export function Citations({ keys, index, onOpen }: CitationsProps) {
         className="cite-link"
         href={`#${item.anchor}`}
         title={item.id ?? item.source}
-        onClick={() => onOpen(item.anchor)}
+        onClick={() => onOpen(item.key)}
       >
         Evidence {item.number}
       </a>

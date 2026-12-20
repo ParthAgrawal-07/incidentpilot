@@ -15,73 +15,126 @@ export interface LiveRun {
   connection: Connection;
 }
 
+const INITIAL: LiveRun = { run: null, report: null, events: [], connection: "connecting" };
 const REFRESH_MS = 300;
+const RETRY_MS = 4000;
+const ENDED = new Set(["succeeded", "partial", "failed"]);
 
-/** Follows a run over server-sent events and reloads its report as things happen. */
+/** Keep a single pair of requests in flight. Events during a load require one trailing read. */
 export function useRun(runId: string): LiveRun {
-  const [state, setState] = useState<LiveRun>({
-    run: null,
-    report: null,
-    events: [],
-    connection: "connecting",
-  });
+  const [state, setState] = useState<LiveRun>(INITIAL);
 
   useEffect(() => {
+    setState(INITIAL);
     const base = `/v1/runs/${encodeURIComponent(runId)}`;
     const source = new EventSource(`${base}/events`);
+    const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let loading = false;
+    let dirty = false;
     let stopped = false;
-    const patch = (change: Partial<LiveRun>) => {
+    let complete = false;
+    let stream: Connection = "connecting";
+
+    function patch(change: Partial<LiveRun>) {
       if (!stopped) setState((before) => ({ ...before, ...change }));
-    };
+    }
+
+    function refresh(delay = REFRESH_MS) {
+      if (stopped || complete) return;
+      if (loading) {
+        dirty = true;
+        return;
+      }
+      if (timer === undefined) timer = setTimeout(load, delay);
+    }
+
+    function stop() {
+      stopped = true;
+      controller.abort();
+      clearTimeout(timer);
+      source.close();
+    }
 
     async function load() {
       timer = undefined;
+      loading = true;
+      dirty = false;
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]);
       const [run, report] = await Promise.all([
-        callApi<Run>(base),
-        callApi<Report>(`${base}/report`),
+        callApi<Run>(base, undefined, signal),
+        callApi<Report>(`${base}/report`, undefined, signal),
       ]);
-      if (run.data && report.data) patch({ run: run.data, report: report.data });
-      else if (run.status === 404 || run.status === 422) {
-        source.close();
-        patch({ connection: "missing" });
-      } else patch({ connection: "offline" });
+      loading = false;
+      if (stopped) return;
+      if (run.status === 404 || run.status === 422) {
+        patch({ ...INITIAL, connection: "missing" });
+        stop();
+        return;
+      }
+      if (!run.data || !report.data) {
+        patch({ connection: "offline" });
+        refresh(dirty ? REFRESH_MS : RETRY_MS);
+        return;
+      }
+      // The two endpoints can straddle the final checkpoint. Never pair a finished
+      // run with an older report or show "Finished" solely because the stream ended.
+      const ended = ENDED.has(run.data.status);
+      if (ended !== report.data.complete) {
+        refresh(dirty ? REFRESH_MS : RETRY_MS);
+        return;
+      }
+      complete = ended;
+      patch({ run: run.data, report: report.data, connection: ended ? "ended" : stream });
+      if (dirty) refresh();
+      else if (!ended && stream !== "live") refresh(RETRY_MS);
     }
-    const refresh = () => {
-      timer ??= setTimeout(() => void load(), REFRESH_MS); // events come in bursts
-    };
 
     source.onopen = () => {
-      // The server sends every event again after a reconnect without a last id.
-      patch({ connection: "live" });
-      refresh();
+      if (complete) return;
+      stream = "live";
+      patch({ connection: stream });
+      if (!loading) {
+        clearTimeout(timer);
+        timer = undefined;
+        refresh();
+      }
     };
     source.onerror = () => {
-      patch({ connection: source.readyState === EventSource.CLOSED ? "offline" : "reconnecting" });
+      if (complete) {
+        source.close();
+        return;
+      }
+      stream = "reconnecting";
+      patch({ connection: stream });
+      refresh(RETRY_MS);
     };
     const seen = new Set<string>();
     for (const kind of EVENT_KINDS) {
       source.addEventListener(kind, (message: MessageEvent<string>) => {
         const id = message.lastEventId || message.data;
         if (stopped || seen.has(id)) return;
+        let event: RunEvent;
+        try {
+          event = JSON.parse(message.data) as RunEvent;
+          if (event?.kind !== kind || !Number.isFinite(Date.parse(event.at))) return;
+        } catch {
+          return;
+        }
         seen.add(id);
-        const event = JSON.parse(message.data) as RunEvent;
         setState((before) => ({ ...before, events: [...before.events, event] }));
         refresh();
       });
     }
     source.addEventListener("end", () => {
       source.close();
-      patch({ connection: "ended" });
-      refresh();
+      stream = "reconnecting";
+      clearTimeout(timer);
+      timer = undefined;
+      refresh(0);
     });
     void load();
-
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-      source.close();
-    };
+    return stop;
   }, [runId]);
 
   return state;

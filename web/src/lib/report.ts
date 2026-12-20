@@ -55,7 +55,9 @@ export function headline(report: Report): Headline {
   if (root) {
     return {
       state: report.reviewed ? "verified" : "preliminary",
-      label: report.reviewed ? "Root cause, verified by the critic" : "Preliminary: review pending",
+      label: report.reviewed
+        ? "Likely cause · reviewed"
+        : report.complete ? "Unreviewed finding" : "Preliminary · review pending",
       claim: root.claim,
       meta: [root.service, root.category && words(root.category)].filter(Boolean).join(", "),
       confidence: root.confidence ?? null,
@@ -69,7 +71,9 @@ export function headline(report: Report): Headline {
       ...nothing,
       state: "none",
       label: "No root cause named",
-      claim: "Not enough evidence to name a root cause.",
+      claim: report.reviewed
+        ? "Not enough evidence to name a root cause."
+        : "The investigation ended without a review.",
     };
   }
   return { ...nothing, state: "pending", label: "Investigating", claim: "Looking for the root cause…" };
@@ -84,18 +88,20 @@ export interface Alternative {
 
 /** The other findings, best first. */
 export function alternatives(report: Report): Alternative[] {
-  const ranking = new Map((report.verified?.ranking ?? []).map((r) => [r.claim, r]));
+  const ranking = report.verified?.ranking ?? [];
   const findings: Finding[] = report.reviewed ? (report.verified?.findings ?? []) : report.findings;
   return findings
-    .filter((f) => f.claim !== report.root_cause?.claim)
-    .map((f) => {
-      const score = ranking.get(f.claim)?.score;
+    .slice(report.root_cause ? 1 : 0)
+    .map((f, i) => {
+      // Rankings and findings have the same order. Different services can share claim text.
+      const ranked = ranking[i + (report.root_cause ? 1 : 0)];
+      const score = ranked?.score;
       const meta = [f.role, f.service, f.category && words(f.category)];
       if (score !== undefined) meta.push(`score ${score.toFixed(2)}`);
       return {
         claim: f.claim,
         meta: meta.filter(Boolean).join(", "),
-        signals: ranking.get(f.claim)?.signals ?? [],
+        signals: ranked?.signals ?? [],
         cites: (f.evidence ?? []).map(keyOf),
       };
     });
@@ -124,7 +130,16 @@ export function story(report: Report, index: Map<string, CitedEvidence>): StoryE
   entries.sort(byTime);
   const change = entries.find((e) => e.source === "git");
   if (change) change.mark = "Code change";
-  const symptom = entries.find((e) => e.source !== "git");
+  const relevant = new Set(
+    (report.verified?.findings ?? report.findings)
+      .filter((f) => f.role === "symptom" &&
+      (f.service === report.alert?.service || f.service === report.root_cause?.service))
+      .flatMap((f) => (f.evidence ?? []).map(keyOf)),
+  );
+  for (const item of report.root_cause?.evidence ?? []) relevant.add(keyOf(item));
+  const symptom = entries.find((e) =>
+    (e.source === "loki" || e.source === "prometheus") && e.key && relevant.has(e.key)
+  );
   if (symptom) symptom.mark = "First symptom";
   const alert = report.alert;
   if (alert?.starts_at) {

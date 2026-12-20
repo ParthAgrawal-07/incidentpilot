@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { LocalTime } from "@/components/common/LocalTime";
 import { describeEvent, levels, meters } from "@/lib/report";
@@ -14,17 +14,27 @@ interface ProgressProps {
 }
 
 export function Progress({ run, events, markdown }: ProgressProps) {
-  const [text, setText] = useState(markdown ?? "");
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
 
-  async function load(open: boolean) {
+  useEffect(() => {
     if (!open || markdown !== undefined) return;
-    try {
-      const response = await fetch(`/v1/runs/${encodeURIComponent(run.id)}/report.md`);
-      setText(response.ok ? await response.text() : "The report could not load.");
-    } catch {
-      setText("The report could not load.");
+    const request = new AbortController();
+    async function load() {
+      try {
+        const response = await fetch(`/v1/runs/${encodeURIComponent(run.id)}/report.md`, {
+          signal: request.signal,
+          cache: "no-store",
+        });
+        const body = response.ok ? await response.text() : "The report could not load.";
+        if (!request.signal.aborted) setText(body);
+      } catch {
+        if (!request.signal.aborted) setText("The report could not load.");
+      }
     }
-  }
+    void load();
+    return () => request.abort();
+  }, [open, markdown, run]);
 
   return (
     <section id="progress" aria-labelledby="run-title">
@@ -68,9 +78,9 @@ export function Progress({ run, events, markdown }: ProgressProps) {
           </div>
         ))}
       </div>
-      <details onToggle={(event) => void load(event.currentTarget.open)}>
+      <details onToggle={(event) => setOpen(event.currentTarget.open)}>
         <summary>Full report (Markdown)</summary>
-        <pre>{text}</pre>
+        <pre>{markdown ?? (text || "Loading report…")}</pre>
       </details>
       {events.length > 0 && (
         <>

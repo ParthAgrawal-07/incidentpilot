@@ -9,7 +9,7 @@ import type { Report } from "@/lib/types";
 interface ReportPartProps {
   report: Report;
   index: Map<string, CitedEvidence>;
-  onOpen: (anchor: string) => void;
+  onOpen: (key: string) => void;
 }
 
 export function Headline({ report, index, onOpen }: ReportPartProps) {
@@ -19,25 +19,26 @@ export function Headline({ report, index, onOpen }: ReportPartProps) {
       <p className="verdict">
         <span className={`badge ${view.state}`}>{view.label}</span>
       </p>
-      <h3>{view.claim}</h3>
+      <h2>{view.claim}</h2>
       {view.meta && <p className="meta">{view.meta}</p>}
       {view.confidence !== null && (
         <p className="confidence">
-          <label htmlFor="confidence">Confidence</label>
+          <label htmlFor="confidence">Model confidence</label>
           <meter id="confidence" min={0} max={1} low={0.4} high={0.7} optimum={1} value={view.confidence} />
           <span>{Math.round(view.confidence * 100)}%</span>
         </p>
       )}
-      {view.why.length > 0 && (
-        <ul className="why" aria-label="Why this is ranked first">
-          {view.why.map((signal) => (
-            <li key={signal}>{signal}</li>
-          ))}
-        </ul>
-      )}
-      <p className="citations">
+      <div className="headline-links">
         <Citations keys={view.cites} index={index} onOpen={onOpen} />
-      </p>
+        {view.why.length > 0 && (
+          <details>
+            <summary>Why this ranked first</summary>
+            <ul className="why">
+              {view.why.map((signal) => <li key={signal}>{signal}</li>)}
+            </ul>
+          </details>
+        )}
+      </div>
       {report.configuration_guidance && <p className="guidance">{report.configuration_guidance}</p>}
     </article>
   );
@@ -45,14 +46,15 @@ export function Headline({ report, index, onOpen }: ReportPartProps) {
 
 export function Story({ report, index, onOpen }: ReportPartProps) {
   return (
-    <section aria-labelledby="story-title">
-      <h2 id="story-title">What happened</h2>
+    <section id="story" aria-labelledby="story-title">
+      <h2 id="story-title">Incident timeline</h2>
       <ol className="story">
         {story(report, index).map((entry, i) => (
           <li key={`${entry.at}-${entry.key ?? i}`}>
             <LocalTime at={entry.at} />
-            {entry.mark && <strong className="mark">{entry.mark}</strong>}
-            <span className="source">{sourceName(entry.source)}</span>
+            <span className="source">
+              {entry.mark ? <strong className="mark">{entry.mark}</strong> : sourceName(entry.source)}
+            </span>
             <span className="what">{readable(entry.source, entry.summary)}</span>
             {entry.key && <Citations keys={[entry.key]} index={index} onOpen={onOpen} />}
           </li>
@@ -64,24 +66,36 @@ export function Story({ report, index, onOpen }: ReportPartProps) {
 
 interface EvidenceListProps extends Omit<ReportPartProps, "onOpen"> {
   opened: ReadonlySet<string>;
-  onToggle: (anchor: string, open: boolean) => void;
+  onToggle: (key: string, open: boolean) => void;
+  search: string;
+  onSearch: (value: string) => void;
 }
 
-export function EvidenceList({ report, index, opened, onToggle }: EvidenceListProps) {
+export function EvidenceList({ report, index, opened, onToggle, search, onSearch }: EvidenceListProps) {
+  const query = search.trim().toLowerCase();
+  const items = [...index.values()].filter((item) =>
+    !query || [item.source, sourceName(item.source), item.id, item.query, item.summary, ...item.citedBy]
+      .some((text) => text?.toLowerCase().includes(query)),
+  );
   return (
-    <section aria-labelledby="evidence-title">
-      <h2 id="evidence-title">Evidence</h2>
-      <p>
-        {report.reviewed
-          ? "Reviewed by the critic."
-          : report.complete
-            ? "Finished without review."
-            : "Preliminary findings. Review pending."}
+    <section id="evidence" aria-labelledby="evidence-title">
+      <div className="evidence-tools">
+        <h2 id="evidence-title">Evidence</h2>
+        {index.size > 0 && (
+          <input type="search" aria-label="Search evidence" placeholder="Search logs, queries, claims…"
+            value={search} onChange={(event) => onSearch(event.target.value)} />
+        )}
+      </div>
+      <p role="status">
+        {!index.size ? (report.complete ? "No evidence was cited." : "Waiting for evidence…")
+          : query ? `${items.length} of ${index.size} observations match.`
+          : `${index.size} cited. Open an observation to inspect the original data and query.`}
       </p>
+      {query && <button className="link" onClick={() => onSearch("")}>Clear search</button>}
       <ol className="evidence-list">
-        {[...index.values()].map((item) => (
+        {items.map((item) => (
           <li key={item.key}>
-            <EvidenceItem item={item} open={opened.has(item.anchor)} onToggle={onToggle} />
+            <EvidenceItem item={item} open={opened.has(item.key)} onToggle={onToggle} />
           </li>
         ))}
       </ol>
@@ -93,10 +107,10 @@ export function Alternatives({ report, index, onOpen }: ReportPartProps) {
   const others = alternatives(report);
   const rejected = report.verified?.rejected_claims ?? [];
   return (
-    <section aria-labelledby="alternatives-title">
-      <h2 id="alternatives-title">Alternative hypotheses</h2>
+    <section id="alternatives" aria-labelledby="alternatives-title">
+      <h2 id="alternatives-title">Other findings</h2>
       <ol className="alternatives">
-        {others.length === 0 && <li className="empty">None.</li>}
+        {others.length === 0 && <li className="no-items">None.</li>}
         {others.map((other, i) => (
           <li key={`${i}-${other.claim}`}>
             <div className="claim">{other.claim}</div>
@@ -110,7 +124,7 @@ export function Alternatives({ report, index, onOpen }: ReportPartProps) {
       </ol>
       <h3>Rejected by the critic</h3>
       <ul className="rejected">
-        {rejected.length === 0 && <li className="empty">None.</li>}
+        {rejected.length === 0 && <li className="no-items">None.</li>}
         {rejected.map((item, i) => (
           <li key={`${i}-${item.claim}`}>
             <div className="claim">{item.claim}</div>

@@ -159,3 +159,18 @@ test("without the network, the page keeps the last loaded run and says it is off
   assert.deepEqual(plain(reloaded.drawn), ["succeeded"]);
   assert.match(node("live").textContent, /^Offline: showing the run as last loaded at /);
 });
+
+test("a different service can report the same words as the leading finding", () => {
+  const report = reviewedReport();
+  const other = { ...SYMPTOM, claim: CAUSE.claim };
+  report.verified.findings = [CAUSE, other];
+  report.verified.ranking[1].claim = CAUSE.claim;
+  const [alternative] = load().alternatives(report);
+  assert.equal(alternative.score, 2.4);
+  assert.match(alternative.meta, /orders/);
+});
+
+test("an unreviewed final finding does not promise a future review", () => {
+  const report = { ...reviewedReport(), reviewed: false, verified: null };
+  assert.equal(load().headline(report).label, "Unreviewed finding");
+});

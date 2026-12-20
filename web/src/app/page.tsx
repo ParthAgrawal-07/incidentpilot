@@ -7,6 +7,7 @@ import { Shot } from "@/components/common/Shot";
 import { SiteHeader } from "@/components/common/SiteHeader";
 import { Traces } from "@/components/common/Traces";
 import { LiveDemo } from "@/components/demo/LiveDemo";
+import examples from "@/data/examples/index.json";
 import { currentAccount } from "@/lib/session";
 
 const REPO = "https://github.com/ParthAgrawal-07/incidentpilot";
@@ -30,7 +31,7 @@ export default async function Home() {
         <SiteHeader />
         <div className="stage wrap">
           <div>
-            <h1>Find out why production broke</h1>
+            <h1>Find out why production broke<span>.</span></h1>
             <p className="lead">
               When an alert fires, IncidentPilot reads your metrics, logs and code, then names the likely
               cause and shows the evidence for it.
@@ -39,19 +40,28 @@ export default async function Home() {
               <a className="button" href="#demo">
                 Run a live demo
               </a>
-              <a className="button plain" href="#examples">
-                Read a report
-              </a>
+              <Link className="button plain" href="/run?example=orders-time-out">
+                Open sample report
+              </Link>
             </div>
           </div>
-          <Traces />
+          <figure className="trace-panel">
+            <figcaption><strong>Service error rates</strong><span>Example incident</span></figcaption>
+            <Traces />
+            <p>Inventory errors rise first, followed by orders and the gateway.</p>
+          </figure>
         </div>
-        <Shot
-          eager
-          className="product wrap"
-          name="report"
-          alt="An IncidentPilot report. The root cause is highlighted in yellow: orders timed out because inventory did not respond in time. Confidence is 80 percent, with a link to the evidence."
-        />
+        <nav className="quick-reports wrap" aria-label="Recorded investigations">
+          <h2>Recorded investigations</h2>
+          {examples.map((example) => (
+            <Link key={example.id} href={`/run?example=${example.id}`}>
+              {example.title}
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path d="M4 16 16 4M5 4h11v11" stroke="currentColor" strokeWidth="1.6" />
+              </svg>
+            </Link>
+          ))}
+        </nav>
       </div>
 
       <main>
