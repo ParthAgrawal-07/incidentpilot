@@ -42,6 +42,8 @@ classDiagram
         +str[] insufficient_reasons
         +Assessment telemetry
         +str[] adjustments
+        +Recurrence recurrence
+        +PlainSummary plain
         +may_propose_fix() bool
         +to_json() dict
         +to_markdown() str
@@ -95,6 +97,19 @@ classDiagram
     Telemetry ..> Assessment : causes vs symptoms (ADR-0043)
     Assessment o-- Hypothesis
     RootCauseReport ..> Calibration : confidence and certainty
+    class Recurrence {
+        +Precedent[] same
+        +Precedent[] related
+        +recurring() bool
+    }
+    class PlainSummary {
+        +str what_happened
+        +str what_to_do
+        +str how_sure
+        +str seen_before
+    }
+    RootCauseReport o-- Recurrence : vs past incidents (ADR-0045)
+    RootCauseReport o-- PlainSummary
 ```
 
 ## The review loop

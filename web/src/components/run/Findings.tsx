@@ -12,6 +12,31 @@ interface ReportPartProps {
   onOpen: (key: string) => void;
 }
 
+/** The report in plain words, for someone who is not an expert (ADR-0045). */
+export function InShort({ report }: { report: Report }) {
+  const plain = report.reviewed ? report.verified?.plain : null;
+  if (!plain) return null;
+  return (
+    <section className="in-short" aria-labelledby="in-short-title">
+      <h2 id="in-short-title">In short</h2>
+      <dl>
+        <dt>What happened</dt>
+        <dd>{plain.what_happened}</dd>
+        <dt>What to do</dt>
+        <dd>{plain.what_to_do}</dd>
+        <dt>How sure</dt>
+        <dd>{plain.how_sure}</dd>
+        {plain.seen_before && (
+          <>
+            <dt>Seen before</dt>
+            <dd>{plain.seen_before}</dd>
+          </>
+        )}
+      </dl>
+    </section>
+  );
+}
+
 export function Headline({ report, index, onOpen }: ReportPartProps) {
   const view = headline(report);
   return (
@@ -21,9 +46,14 @@ export function Headline({ report, index, onOpen }: ReportPartProps) {
       </p>
       <h2>{view.claim}</h2>
       {view.meta && <p className="meta">{view.meta}</p>}
+      {view.missing.length > 0 && (
+        <ul className="missing">
+          {view.missing.map((reason) => <li key={reason}>{reason}</li>)}
+        </ul>
+      )}
       {view.confidence !== null && (
         <p className="confidence">
-          <label htmlFor="confidence">Model confidence</label>
+          <label htmlFor="confidence">{view.confidenceLabel}</label>
           <meter id="confidence" min={0} max={1} low={0.4} high={0.7} optimum={1} value={view.confidence} />
           <span>{Math.round(view.confidence * 100)}%</span>
         </p>

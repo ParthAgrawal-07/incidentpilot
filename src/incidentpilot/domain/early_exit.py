@@ -14,7 +14,7 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
 from incidentpilot.domain.graph import Step, StepId, TaskGraph
-from incidentpilot.domain.review import CRITIC_ACTION, RANKING_INPUT
+from incidentpilot.domain.review import CARRIED_INPUTS, CRITIC_ACTION
 
 EARLY_EXIT_INPUT = "early_exit"
 """The early critic's input: its threshold and the steps an exit cancels."""
@@ -92,8 +92,9 @@ def with_early_review(graph: TaskGraph, service: str, threshold: float) -> TaskG
         "round": 1,
         EARLY_EXIT_INPUT: plan.model_dump(mode="json"),
     }
-    if RANKING_INPUT in final.inputs:
-        inputs[RANKING_INPUT] = final.inputs[RANKING_INPUT]
+    for carried in CARRIED_INPUTS:
+        if carried in final.inputs:
+            inputs[carried] = final.inputs[carried]
     early = Step(
         id=_free_id(graph),
         action=CRITIC_ACTION,

@@ -133,3 +133,39 @@
     dl { grid-template-columns: max-content minmax(0, 1fr); }
   }
 }
+
+/* The report in plain words (ADR-0045). */
+.in-short {
+  border: 1px solid var(--line, #d0d7de);
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+}
+.in-short h2 {
+  font-size: 1rem;
+  margin: 0 0 0.5rem;
+}
+.in-short dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.35rem 1rem;
+  margin: 0;
+}
+.in-short dt {
+  font-weight: 600;
+}
+.in-short dd {
+  margin: 0;
+}
+@media (max-width: 560px) {
+  .in-short dl {
+    grid-template-columns: 1fr;
+  }
+  .in-short dd {
+    margin-bottom: 0.4rem;
+  }
+}
+.headline .missing {
+  margin: 0.25rem 0 0.5rem;
+  padding-left: 1.2rem;
+}

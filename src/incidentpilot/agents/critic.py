@@ -40,8 +40,10 @@ from incidentpilot.domain.fix import FIX_ACTION, fix_step_id, is_fixable
 from incidentpilot.domain.graph import Step
 from incidentpilot.domain.llm import LLMError, LLMRequest, LLMTask, Message
 from incidentpilot.domain.ranking import RankingContext
+from incidentpilot.domain.recurrence import Precedent
 from incidentpilot.domain.review import (
     CRITIC_ACTION,
+    PAST_INPUT,
     RANKING_INPUT,
     ClaimVerdict,
     Critique,
@@ -165,7 +167,7 @@ class CriticAgent:
             else:
                 verified.append(kept)
         review = Review(verified=tuple(verified), rejected=tuple(rejected))
-        report = build_report(verified, rejected, _ranking(ctx), store.values())
+        report = build_report(verified, rejected, _ranking(ctx), store.values(), _past(ctx))
         settled = confirms(report.confidence, report.verified, plan)
         output: dict[str, JsonValue] = {
             "summary": _summary(review, len(findings))
@@ -200,7 +202,7 @@ class CriticAgent:
                 unsupported.append((finding, _why(verdict)))
             else:
                 verified.append(kept)
-        settled = build_report(verified, rejected, _ranking(ctx), store.values())
+        settled = build_report(verified, rejected, _ranking(ctx), store.values(), _past(ctx))
         if unsupported and settles_without_follow_ups(settled):
             # The metrics already confirm a verified cause, so another round of investigation
             # for the doubtful claims would only cost time and tokens (ADR-0044).
@@ -223,7 +225,7 @@ class CriticAgent:
             "follow_ups": [s.id for s in new_steps if s.action != CRITIC_ACTION],
         }
         if not pending:
-            report = build_report(verified, rejected, _ranking(ctx), store.values())
+            report = build_report(verified, rejected, _ranking(ctx), store.values(), _past(ctx))
             output["report"] = report.to_json()
             new_steps += self._fix_step(ctx, report)
         return StepResult(output=output, evidence=tuple(store.values()), new_steps=new_steps)
@@ -270,7 +272,7 @@ class CriticAgent:
         await self._announce(ctx, still)
         rejected += still
         final = Review(verified=tuple(verified), rejected=tuple(rejected))
-        report = build_report(verified, rejected, _ranking(ctx), store.values())
+        report = build_report(verified, rejected, _ranking(ctx), store.values(), _past(ctx))
         return StepResult(
             output={
                 "summary": _summary(final, len(verified) + len(rejected)),
@@ -479,6 +481,21 @@ def settles_without_follow_ups(report: RootCauseReport) -> bool:
 
 def _category_name(report: RootCauseReport) -> str:
     return report.category.value if report.category is not None else "no category"
+
+
+def _past(ctx: StepContext) -> list[Precedent]:
+    """The past incidents the planner put on this critic step (ADR-0045); unreadable ones are
+    left out, since they are only there to compare with."""
+    raw = ctx.step.inputs.get(PAST_INPUT)
+    if not isinstance(raw, list):
+        return []
+    found: list[Precedent] = []
+    for item in raw:
+        try:
+            found.append(Precedent.model_validate(item))
+        except ValidationError:
+            logger.warning("step %s: unreadable past incident left out", ctx.step.id)
+    return found
 
 
 def _ranking(ctx: StepContext) -> RankingContext | None:

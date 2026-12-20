@@ -2,7 +2,7 @@
 
 import { useMemo, useState, type ReactNode } from "react";
 
-import { Alternatives, EvidenceList, Headline, Story } from "@/components/run/Findings";
+import { Alternatives, EvidenceList, Headline, InShort, Story } from "@/components/run/Findings";
 import { Progress } from "@/components/run/Progress";
 import { evidenceIndex } from "@/lib/report";
 import type { Report, Run, RunEvent } from "@/lib/types";
@@ -79,6 +79,7 @@ export function Investigation({ run, report, state, events = [], markdown, answe
         </aside>
       )}
       <section id="incident" aria-label="Investigation summary">
+        <InShort report={report} />
         <Headline {...parts} onOpen={follow} />
         {answer && (
           <aside className="answer">

@@ -32,3 +32,21 @@ it("filters observations by query and preserves their original citation numbers"
   await user.click(screen.getByRole("button", { name: "Clear search" }));
   expect(rows()).toHaveLength(total);
 });
+
+it("puts the plain summary first for someone who is not an expert", () => {
+  const plain = {
+    what_happened: "Orders' calls to inventory are timing out.",
+    what_to_do: "Check the connection from orders to inventory.",
+    how_sure: "Confident: the metrics and the investigation agree.",
+    seen_before: "The same kind of fault in orders has happened once before.",
+  };
+  render(<Investigation run={run} report={{ ...report, verified: { ...report.verified, plain } }} state="Finished" />);
+  const short = screen.getByRole("region", { name: "In short" });
+  expect(within(short).getByText(plain.what_to_do)).toBeTruthy();
+  expect(within(short).getByText("Seen before")).toBeTruthy();
+});
+
+it("shows no plain summary before the critic has reviewed the run", () => {
+  render(<Investigation run={run} report={{ ...report, reviewed: false }} state="Finished" />);
+  expect(screen.queryByRole("region", { name: "In short" })).toBeNull();
+});

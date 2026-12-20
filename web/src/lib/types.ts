@@ -23,11 +23,28 @@ export interface Ranked {
   signals: string[];
 }
 
+export interface PlainSummary {
+  what_happened: string;
+  what_to_do: string;
+  how_sure: string;
+  seen_before?: string | null;
+}
+
+export type Certainty = "high" | "medium" | "low" | "insufficient_evidence";
+
 export interface Verified {
   findings?: Finding[];
   ranking?: Ranked[];
   rejected_claims?: { claim: string; reason: string }[];
   timeline?: { at: string; source: string; summary: string; evidence_id?: string | null }[];
+  /** Calibrated from the evidence (ADR-0043); the model's own number is model_confidence. */
+  confidence?: number | null;
+  certainty?: Certainty | null;
+  model_confidence?: number | null;
+  insufficient_reasons?: string[];
+  adjustments?: string[];
+  /** What happened, what to do and how sure, in plain words (ADR-0045). */
+  plain?: PlainSummary | null;
 }
 
 export interface Alert {
