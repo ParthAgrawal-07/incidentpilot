@@ -16,7 +16,8 @@ check() { printf '%-58s' "$1"; }
 ok() { echo "ok${1:+ ($1)}"; }
 
 check "API health on $API"
-curl -fsS "$API/healthz" >/dev/null && ok
+curl -fsS --max-time 10 "$API/healthz" >/dev/null
+ok
 
 check "worker running and not restarting"
 sleep "${SETTLE_S:-10}"

@@ -1,0 +1,98 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Deploy a tested IncidentPilot main commit to one existing SSM-managed EC2 instance.
+Parameters:
+  InstanceId:
+    Type: AWS::EC2::Instance::Id
+  GitHubRepository:
+    Type: String
+    Description: Repository portion of the GitHub OIDC subject, including immutable IDs.
+    Default: ParthAgrawal-07@179509071/incidentpilot@1497188814
+    AllowedPattern: '[a-zA-Z0-9_.-]+(@[0-9]+)?/[a-zA-Z0-9_.-]+(@[0-9]+)?'
+  DeployUser:
+    Type: String
+    Default: ubuntu
+    AllowedPattern: '[a-z_][a-z0-9_-]*'
+  Checkout:
+    Type: String
+    Default: /home/ubuntu/incidentpilot
+    AllowedPattern: '/[a-zA-Z0-9_./-]+'
+  Public:
+    Type: String
+    Default: '1'
+    AllowedValues: ['0', '1']
+  Fixes:
+    Type: String
+    Default: '0'
+    AllowedValues: ['0', '1']
+
+Resources:
+  DeployDocument:
+    Type: AWS::SSM::Document
+    Properties:
+      Name: IncidentPilotDeployMain
+      DocumentType: Command
+      UpdateMethod: NewVersion
+      Content:
+        schemaVersion: '2.2'
+        description: Fast-forward the existing VM checkout and verify the Compose deployment.
+        parameters:
+          Commit:
+            type: String
+            allowedPattern: '^[0-9a-f]{40}$'
+        mainSteps:
+          - action: aws:runShellScript
+            name: deploy
+            inputs:
+              timeoutSeconds: '2100'
+              runCommand:
+                - !Sub |
+                    exec runuser -u ${DeployUser} -- bash -se <<'DEPLOY'
+                    set -euo pipefail
+                    cd '${Checkout}'
+                    export GIT_TERMINAL_PROMPT=0
+                    exec 9>.git/incidentpilot-deploy.lock
+                    flock -w 60 9
+                    git fetch --no-tags origin refs/heads/main
+                    target='{{ Commit }}'
+                    if [[ $(git rev-parse FETCH_HEAD) != "$target" ]]; then
+                      echo "main moved since CI completed. Refusing a stale deployment." >&2
+                      exit 1
+                    fi
+                    # Bootstrap from the tested commit even on the first deployment.
+                    git show "$target:scripts/deploy_ec2.sh" | bash -s -- "$target" '${Public}' '${Fixes}'
+                    DEPLOY
+
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub repo:${GitHubRepository}:ref:refs/heads/main
+      Policies:
+        - PolicyName: DeployOneInstance
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ssm:SendCommand
+                Resource:
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:document/${DeployDocument}
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${InstanceId}
+              # GetCommandInvocation does not support resource-level permissions.
+              - Effect: Allow
+                Action: ssm:GetCommandInvocation
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: !Ref AWS::Region
+Outputs:
+  DeployRoleArn:
+    Value: !GetAtt DeployRole.Arn
