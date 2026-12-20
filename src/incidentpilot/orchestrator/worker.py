@@ -14,7 +14,9 @@ import time
 from collections.abc import Awaitable, Callable
 
 from incidentpilot.domain.memory import past_incident
+from incidentpilot.domain.notify import notice_of
 from incidentpilot.domain.ports.incident_memory import IncidentMemory
+from incidentpilot.domain.ports.notifier import Notifier
 from incidentpilot.domain.ports.run_queue import Claim, RunQueue
 from incidentpilot.domain.ports.state_store import DurableStateStore, StaleClaimError, StateStore
 from incidentpilot.domain.run import Run, RunStatus
@@ -47,6 +49,8 @@ class Worker:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         monotonic: Callable[[], float] = time.monotonic,
         memory: IncidentMemory | None = None,
+        notifier: Notifier | None = None,
+        public_url: str | None = None,
     ) -> None:
         renew = lease_ttl_s / 3 if renew_every_s is None else renew_every_s
         if lease_ttl_s <= 0:
@@ -67,6 +71,8 @@ class Worker:
         self.sleep = sleep
         self.monotonic = monotonic
         self.memory = memory
+        self.notifier = notifier
+        self.public_url = public_url
 
     async def submit(self, run: Run) -> None:
         """Checkpoint a new run, then queue it. Saving first means a queued id always loads."""
@@ -121,6 +127,7 @@ class Worker:
                 failed = latest.move_to(RunStatus.FAILED, f"worker failure: {type(exc).__name__}")
                 await self.store.save_run(failed)
                 await self.queue.complete(claim)
+                await self._notify(failed)
             else:
                 await self.store.save_run(latest)
                 await self.queue.release(claim)
@@ -128,6 +135,7 @@ class Worker:
         if not await self.queue.complete(claim):
             logger.warning("run %s finished after its lease expired", run.id)
         await self._remember(finished)
+        await self._notify(finished)
         return finished
 
     async def _remember(self, run: Run) -> None:
@@ -140,6 +148,16 @@ class Worker:
             await self.memory.remember(incident)
         except Exception:
             logger.warning("could not remember run %s in incident memory", run.id, exc_info=True)
+
+    async def _notify(self, run: Run) -> None:
+        """Tell the team the run stopped (ADR-0047). Logged, never raised, like ``_remember``."""
+        notice = notice_of(run, self.public_url) if self.notifier is not None else None
+        if notice is None or self.notifier is None:
+            return
+        try:
+            await self.notifier.notify(notice)
+        except Exception:
+            logger.warning("could not send the notice for run %s", run.id, exc_info=True)
 
     async def run_forever(self, stop: asyncio.Event) -> int:
         """Work until ``stop`` is set; return how many runs this worker finished.

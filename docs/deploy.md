@@ -147,6 +147,21 @@ their demos, so back up Postgres.
 
 A run's page is then `https://<project>.vercel.app/run?run=<run id>`.
 
+## Slack and PagerDuty (optional)
+
+Each finished run can be announced ([ADR-0047](adr/0047-slack-and-pagerduty-notifications.md)).
+In `.env`, set either or both, then `make deploy-up` again:
+
+- `INCIDENTPILOT_SLACK_WEBHOOK_URL`: in Slack, create an app with an incoming webhook for the
+  channel, and paste its `https://hooks.slack.com/services/...` address.
+- `INCIDENTPILOT_PAGERDUTY_ROUTING_KEY`: in PagerDuty, add an "Events API v2" integration to a
+  service and paste its integration key. Only critical alerts page by default
+  (`INCIDENTPILOT_PAGERDUTY_MIN_SEVERITY`).
+- `INCIDENTPILOT_PUBLIC_URL`: the address you open the app at, so notices link to the run.
+
+Both are free on their free plans. Notices carry the cause and the plain summary, never log
+lines.
+
 ## Fix proposals (optional)
 
 Fix proposals (IP-16) need the sandbox image, an approval token and, for draft PRs, a GitHub

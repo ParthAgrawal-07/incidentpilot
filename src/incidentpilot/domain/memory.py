@@ -56,7 +56,8 @@ def alert_query(alert: Alert) -> str:
     return f"{alert.name} on {alert.service}. {alert.summary}".strip()
 
 
-def _alert_of(run: Run) -> Alert | None:
+def alert_of(run: Run) -> Alert | None:
+    """The alert a run investigates, from its steps' inputs."""
     for step in run.graph.steps:
         raw = step.inputs.get("alert")
         if isinstance(raw, dict):
@@ -67,7 +68,8 @@ def _alert_of(run: Run) -> Alert | None:
     return None
 
 
-def _report_of(run: Run) -> RootCauseReport | None:
+def report_of(run: Run) -> RootCauseReport | None:
+    """The critic's report in a run, if one was written."""
     for state in run.steps.values():
         raw = state.output.get("report")
         if isinstance(raw, dict):
@@ -82,7 +84,7 @@ def past_incident(run: Run) -> PastIncident | None:
     """The run as a past incident, or None when it is not resolved with a verified root cause."""
     if run.status not in RESOLVED:
         return None
-    alert, report = _alert_of(run), _report_of(run)
+    alert, report = alert_of(run), report_of(run)
     if alert is None or report is None or report.root_cause is None:
         return None
     return PastIncident(

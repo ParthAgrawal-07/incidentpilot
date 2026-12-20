@@ -21,6 +21,7 @@ to later stories.
 | [Fix and approval](fix-and-approval.md) | class, sequence | fix agent, Docker sandbox, approve and reject, change requests (IP-16) |
 | [Guardrails](guardrails.md) | class, sequence | guardrail chain on tool output, Prompt Guard, quoting (IP-17) |
 | [Retrieval](retrieval.md) | class, sequence | hybrid search, reciprocal rank fusion, incident memory (IP-18) |
+| [Notifications](notifications.md) | class, sequence | Slack and PagerDuty notices when a run stops (ADR-0047) |
 | [HTTP API](api.md) | class, sequence, flow | routes, idempotent run creation, webhook auth (IP-14) |
 | [Tracing](tracing.md) | component, flow | one OpenTelemetry trace per run, span tree, Jaeger (IP-21) |
 | [Live run events](live-events.md) | class, sequence | shared event log, server-sent events, the run page (IP-22) |
