@@ -27,6 +27,7 @@ from incidentpilot.domain.causal import Assessment, assess, insufficient
 from incidentpilot.domain.confidence import Certainty, calibrate
 from incidentpilot.domain.findings import CausalRole, Evidence, Finding, RootCauseCategory
 from incidentpilot.domain.graph import Step, TaskGraph
+from incidentpilot.domain.plain import PlainSummary, explain
 from incidentpilot.domain.ranking import (
     RankedCandidate,
     RankingContext,
@@ -34,6 +35,7 @@ from incidentpilot.domain.ranking import (
     is_backed,
     rank,
 )
+from incidentpilot.domain.recurrence import Precedent, Recurrence, compare
 from incidentpilot.domain.telemetry import read
 
 CRITIC_ACTION = "critic"
@@ -173,6 +175,10 @@ class RootCauseReport(BaseModel):
     """What the metrics, logs and commits show on their own, without a model (ADR-0043)."""
     adjustments: tuple[str, ...] = ()
     """Changes made to the model's claims because the telemetry showed otherwise."""
+    recurrence: Recurrence | None = None
+    """How the cause compares with the past incidents the planner found (ADR-0045)."""
+    plain: PlainSummary | None = None
+    """What happened, what to do and how sure, in plain words (ADR-0045)."""
 
     @property
     def verified(self) -> bool:
@@ -226,6 +232,17 @@ class RootCauseReport(BaseModel):
     def to_markdown(self) -> str:
         """The report as Markdown, for a person (or a ticket)."""
         lines = ["# Root cause report", ""]
+        if self.plain is not None:
+            lines += [
+                "## In short",
+                "",
+                f"- **What happened:** {self.plain.what_happened}",
+                f"- **What to do:** {self.plain.what_to_do}",
+                f"- **How sure:** {self.plain.how_sure}",
+            ]
+            if self.plain.seen_before:
+                lines.append(f"- **Seen before:** {self.plain.seen_before}")
+            lines.append("")
         if self.root_cause is None and self.findings:
             lines += ["Insufficient evidence to identify the root cause.", ""]
             lines += [f"- {r}" for r in self.insufficient_reasons]
@@ -353,13 +370,26 @@ RANKING_INPUT = "ranking"
 """The critic step's input with the run's ``RankingContext``."""
 
 
+PAST_INPUT = "past_incidents"
+"""The critic step's input with the past incidents the planner found (ADR-0045)."""
+
+CARRIED_INPUTS = (RANKING_INPUT, PAST_INPUT)
+"""Inputs every round of the critic keeps: the incident's facts and its precedents."""
+
+
 def review_step(
-    step_id: str, depends_on: Iterable[str], context: RankingContext | None = None
+    step_id: str,
+    depends_on: Iterable[str],
+    context: RankingContext | None = None,
+    past: Iterable[Precedent] = (),
 ) -> Step:
     """The critic's first round: a join step after every investigation step."""
     inputs: dict[str, JsonValue] = {"round": 1}
     if context is not None:
         inputs[RANKING_INPUT] = context.model_dump(mode="json")
+    precedents = [p.model_dump(mode="json") for p in past]
+    if precedents:
+        inputs[PAST_INPUT] = list(precedents)
     return Step(
         id=step_id,
         action=CRITIC_ACTION,
@@ -370,14 +400,16 @@ def review_step(
     )
 
 
-def with_review(graph: TaskGraph, context: RankingContext | None = None) -> TaskGraph:
+def with_review(
+    graph: TaskGraph, context: RankingContext | None = None, past: Iterable[Precedent] = ()
+) -> TaskGraph:
     """The graph plus a critic step that reviews everything the other steps find."""
     step_id = "critic"
     n = 1
     while step_id in graph.ids:
         n += 1
         step_id = f"critic-{n}"
-    return graph.extended((review_step(step_id, graph.ids, context),))
+    return graph.extended((review_step(step_id, graph.ids, context, past),))
 
 
 def _follow_up_id(critic_id: str, n: int) -> str:
@@ -443,7 +475,7 @@ def plan_follow_ups(
                 inputs={
                     "round": 2,
                     "review_of": critic.id,
-                    **{k: v for k, v in critic.inputs.items() if k == RANKING_INPUT},
+                    **{k: v for k, v in critic.inputs.items() if k in CARRIED_INPUTS},
                 },
                 join=True,
                 timeout_s=critic.timeout_s,
@@ -536,6 +568,7 @@ def build_report(
     rejected: Iterable[RejectedClaim],
     context: RankingContext | None = None,
     evidence: Iterable[Evidence] = (),
+    past: Iterable[Precedent] = (),
 ) -> RootCauseReport:
     """The final report from the verified findings and the rejected claims.
 
@@ -549,14 +582,17 @@ def build_report(
     findings, adjustments = reconcile(verified, assessment)
     ranked, scores = rank(findings, context, assessment)
     rejected_claims = tuple(rejected)
+    precedents = tuple(past)
     if not ranked:
         reason = insufficient(assessment, context.alert_service) if assessment and context else None
+        missing: tuple[str, ...] = (reason,) if reason else ()
         return RootCauseReport(
             root_cause=None,
             rejected_claims=rejected_claims,
             certainty=Certainty.INSUFFICIENT,
-            insufficient_reasons=(reason,) if reason else (),
+            insufficient_reasons=missing,
             telemetry=assessment,
+            plain=explain(None, None, Certainty.INSUFFICIENT, insufficient=missing),
         )
     calibration = calibrate(list(zip(ranked, scores, strict=True)), assessment)
     reasons: list[str] = []
@@ -574,6 +610,10 @@ def build_report(
         for item in finding.evidence:
             seen.setdefault(item.id or f"{item.source}:{item.query}:{item.summary}", item)
     timeline = sorted(seen.values(), key=lambda e: (e.observed_at, e.source, e.summary))
+    certainty = calibration.certainty if top else Certainty.INSUFFICIENT
+    recurrence = compare(top.service, top.category, precedents) if top and precedents else None
+    seen_before = recurrence.sentence(top.service) if recurrence is not None and top else None
+    why = tuple(dict.fromkeys(reasons))
     return RootCauseReport(
         root_cause=top.claim if top else None,
         service=top.service if top else None,
@@ -587,17 +627,26 @@ def build_report(
             TimelineEntry(at=e.observed_at, source=e.source, summary=e.summary, evidence_id=e.id)
             for e in timeline[:TIMELINE_LIMIT]
         ),
-        certainty=calibration.certainty if top else Certainty.INSUFFICIENT,
+        certainty=certainty,
         model_confidence=ranked[0].confidence,
         confidence_reasons=calibration.reasons,
-        insufficient_reasons=tuple(dict.fromkeys(reasons)),
+        insufficient_reasons=why,
         telemetry=assessment,
         adjustments=tuple(adjustments),
+        recurrence=recurrence,
+        plain=explain(
+            top.service if top else None,
+            top.category if top else None,
+            certainty,
+            insufficient=why,
+            seen_before=seen_before,
+        ),
     )
 
 
 __all__ = [
     "CRITIC_ACTION",
+    "PAST_INPUT",
     "ClaimVerdict",
     "Critique",
     "EvidenceQuality",

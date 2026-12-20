@@ -205,7 +205,7 @@ class Planner:
                 ]
                 continue
             return Plan(
-                graph=self._finish(graph, alert, catalog),
+                graph=self._finish(graph, alert, catalog, similar),
                 source=source,
                 prompt=prompt.ref,
                 rationale=spec.rationale,
@@ -221,7 +221,7 @@ class Planner:
         fallback = default_plan(alert, catalog, self._max_steps)
         return Plan(
             graph=self._finish(
-                build_graph(fallback, alert, catalog, self._max_steps), alert, catalog
+                build_graph(fallback, alert, catalog, self._max_steps), alert, catalog, similar
             ),
             source=PlanSource.FALLBACK,
             prompt=prompt.ref,
@@ -241,12 +241,21 @@ class Planner:
             logger.warning("planner: incident memory failed for %s", alert.name, exc_info=True)
             return []
 
-    def _finish(self, graph: TaskGraph, alert: Alert, catalog: ServiceCatalog) -> TaskGraph:
+    def _finish(
+        self,
+        graph: TaskGraph,
+        alert: Alert,
+        catalog: ServiceCatalog,
+        similar: Sequence[PastIncident] = (),
+    ) -> TaskGraph:
         """The investigation graph, plus the critic's review step unless review is off. The
-        review step carries what the ranking needs about this incident (ADR-0028)."""
+        review step carries what the ranking needs about this incident (ADR-0028) and the past
+        incidents its report is compared with (ADR-0045)."""
         if not self._review:
             return graph
-        reviewed = with_review(graph, RankingContext.of(alert, catalog))
+        reviewed = with_review(
+            graph, RankingContext.of(alert, catalog), [p.precedent() for p in similar]
+        )
         if self._early_exit_confidence is None:
             return reviewed
         return with_early_review(reviewed, alert.service, self._early_exit_confidence)

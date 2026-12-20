@@ -128,3 +128,10 @@ header :focus-visible { outline-color: var(--on-bar); }
   .evidence summary .what { grid-column: 1 / -1; order: 3; }
   dl { grid-template-columns: max-content minmax(0, 1fr); }
 }
+
+/* The report in plain words (ADR-0045). */
+.in-short { display: grid; grid-template-columns: max-content 1fr; gap: .3rem 1rem;
+  border-top: 1px solid var(--line, #d0d7de); padding-top: .6rem; margin-top: .6rem; }
+.in-short dt { font-weight: 600; }
+.in-short dd { margin: 0; }
+.in-short[hidden] { display: none; }

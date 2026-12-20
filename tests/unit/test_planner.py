@@ -20,7 +20,8 @@ from incidentpilot.domain.memory import PastIncident
 from incidentpilot.domain.models import Alert, Severity
 from incidentpilot.domain.plan import PlanSpec, default_plan
 from incidentpilot.domain.ranking import RankingContext
-from incidentpilot.domain.review import RANKING_INPUT
+from incidentpilot.domain.recurrence import Precedent
+from incidentpilot.domain.review import PAST_INPUT, RANKING_INPUT
 from incidentpilot.domain.run import RunStatus
 
 NOW = datetime(2026, 12, 15, 20, 5, tzinfo=UTC)
@@ -338,3 +339,15 @@ async def test_template_route_avoids_planning_call() -> None:
     assert not llm.requests
     assert plan.source is PlanSource.TEMPLATE
     assert "critic" in plan.graph.ids
+
+
+async def test_the_review_step_carries_the_similar_incidents_to_compare_with() -> None:
+    """ADR-0045: the critic's report is compared with the incidents the planner found."""
+    for llm in (
+        FakeLLM({LLMTask.PLAN: [GOOD]}),
+        FakeLLM({LLMTask.PLAN: [LLMUnavailableError("x")]}),
+    ):
+        plan = await Planner(llm, PromptRegistry(), memory=StubMemory([PAST])).plan(ALERT, CATALOG)
+        raw = plan.graph.step("critic").inputs[PAST_INPUT]
+        assert isinstance(raw, list)
+        assert [Precedent.model_validate(p) for p in raw] == [PAST.precedent()]
