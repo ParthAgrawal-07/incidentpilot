@@ -16,12 +16,14 @@ import pytest
 from incidentpilot.adapters.sandbox import (
     BOOT,
     FILES_ENV,
+    MAX_LOG_BYTES,
     MAX_PAYLOAD_CHARS,
     NOBODY,
     DockerSandbox,
     SandboxUnavailableError,
     container_spec,
     demux,
+    isolation_problems,
     pack,
 )
 from incidentpilot.domain.fix import MAX_OUTPUT_CHARS, SandboxJob, SandboxLimits
@@ -51,6 +53,11 @@ class FakeDocker:
     logs: bytes = field(default_factory=lambda: frame(1, "1 passed\n"))
     calls: list[str] = field(default_factory=list)
     spec: dict[str, Any] = field(default_factory=dict)
+    host_changes: dict[str, Any] = field(default_factory=dict)
+    """What the daemon changed on the container it created (ADR-0046)."""
+    mounts: list[dict[str, Any]] = field(
+        default_factory=lambda: [{"Type": "tmpfs", "Destination": "/work"}]
+    )
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -78,7 +85,12 @@ class FakeDocker:
         if path.endswith("/kill"):
             return httpx.Response(204)
         if path.endswith("/json"):
-            return httpx.Response(200, json={"State": {"OOMKilled": self.oom}})
+            created = {
+                "HostConfig": {**self.spec.get("HostConfig", {}), **self.host_changes},
+                "Config": {"User": self.spec.get("User")},
+                "Mounts": self.mounts,
+            }
+            return httpx.Response(200, json={"State": {"OOMKilled": self.oom}, **created})
         if path.endswith("/logs"):
             return httpx.Response(200, content=self.logs)
         if request.method == "DELETE":
@@ -225,3 +237,75 @@ async def test_missing_pid_controller_refuses_before_creation() -> None:
     with pytest.raises(SandboxUnavailableError, match="PidsLimit"):
         await sandbox(docker).run(JOB)
     assert docker.calls == ["GET /info"]
+
+
+# ---- hardening (ADR-0046) ------------------------------------------------------------------------
+
+
+def test_the_container_has_its_own_namespaces_and_dies_first() -> None:
+    host = container_spec(JOB, "img:1")["HostConfig"]
+    assert host["IpcMode"] == "none"
+    assert host["CgroupnsMode"] == "private"
+    assert host["Init"] is True
+    assert host["OomScoreAdj"] == 1000
+    assert host["LogConfig"]["Config"] == {"max-size": str(MAX_LOG_BYTES), "max-file": "1"}
+
+
+@pytest.mark.parametrize(
+    ("changes", "mounts", "problem"),
+    [
+        ({"NetworkMode": "bridge"}, None, "NetworkMode"),
+        ({"ReadonlyRootfs": False}, None, "ReadonlyRootfs"),
+        ({"Privileged": True}, None, "Privileged"),
+        ({"Memory": 0}, None, "Memory"),
+        ({"PidsLimit": 0}, None, "PidsLimit"),
+        ({"CapDrop": []}, None, "capability"),
+        ({"CapAdd": ["SYS_ADMIN"]}, None, "capabilities were added"),
+        ({"SecurityOpt": []}, None, "no-new-privileges"),
+        ({"SecurityOpt": ["no-new-privileges", "seccomp=unconfined"]}, None, "unconfined"),
+        ({"Binds": ["/:/host"]}, None, "mounted"),
+        ({}, [{"Type": "bind", "Source": "/var/run/docker.sock"}], "mounted"),
+        ({"Devices": [{"PathOnHost": "/dev/kvm"}]}, None, "device"),
+        ({"PidMode": "host"}, None, "PidMode"),
+    ],
+)
+async def test_a_less_isolated_container_is_never_started(
+    changes: dict[str, Any], mounts: list[dict[str, Any]] | None, problem: str
+) -> None:
+    docker = FakeDocker(host_changes=changes)
+    if mounts is not None:
+        docker.mounts = mounts
+    with pytest.raises(SandboxUnavailableError, match=problem):
+        await sandbox(docker).run(JOB)
+    assert not any(c.endswith("/start") for c in docker.calls)
+    assert docker.removed
+
+
+def test_the_user_is_checked_on_the_created_container() -> None:
+    spec = container_spec(JOB, "img:1")
+    created = {"HostConfig": spec["HostConfig"], "Config": {"User": "0:0"}}
+    assert any("User" in p for p in isolation_problems(created, spec))
+    assert (
+        isolation_problems({"HostConfig": spec["HostConfig"], "Config": {"User": NOBODY}}, spec)
+        == []
+    )
+
+
+async def test_a_container_that_cannot_be_inspected_is_not_started() -> None:
+    docker = FakeDocker()
+
+    def broken(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/json"):
+            return httpx.Response(500)
+        return docker(request)
+
+    box = DockerSandbox(transport=httpx.MockTransport(broken), clock=lambda: 0.0)
+    with pytest.raises(SandboxUnavailableError, match="cannot inspect"):
+        await box.run(JOB)
+    assert not any(c.endswith("/start") for c in docker.calls)
+
+
+async def test_endless_output_is_cut_at_the_cap() -> None:
+    docker = FakeDocker(logs=frame(1, "x" * (3 * MAX_LOG_BYTES)))
+    result = await sandbox(docker).run(JOB)
+    assert len(result.output) <= MAX_OUTPUT_CHARS + 100

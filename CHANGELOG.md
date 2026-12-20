@@ -9,6 +9,9 @@ All notable changes, newest first. The format follows
 The first complete release: six one-week sprints, 34 architecture decisions.
 
 ### Added
+- **Sandbox checks** (ADR-0046): the fix sandbox inspects the container Docker created and refuses
+  to start one that is less isolated than asked, caps test output at 1 MiB, and runs with its own
+  IPC and cgroup namespaces, an init process and the highest out-of-memory score.
 - **Seen before, in plain words** (ADR-0045): the report says when the same fault in the same
   service has happened before, and opens with what happened, what to do and how sure, in fixed
   plain wording, on the run pages too.
