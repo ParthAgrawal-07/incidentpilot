@@ -102,3 +102,21 @@ it("keeps separate findings with identical text and different services", () => {
   expect(result).toHaveLength(1);
   expect(result[0]?.signals).toEqual(["inventory"]);
 });
+
+it("shows the calibrated confidence and certainty once the report is reviewed", () => {
+  const verified = { ...report.verified, confidence: 0.82, certainty: "high" as const, model_confidence: 0.95 };
+  const view = headline({ ...report, verified });
+  expect(view.confidence).toBe(0.82);
+  expect(view.confidenceLabel).toBe("Confidence");
+  expect(view.label).toBe("Likely cause · high certainty");
+  expect(headline({ ...report, verified: { ...verified, certainty: null } }).confidenceLabel).toBe(
+    "Model confidence",
+  );
+});
+
+it("says why no cause is named", () => {
+  const verified = { insufficient_reasons: ["payments has no metrics or logs"] };
+  const view = headline({ ...EMPTY, complete: true, reviewed: true, verified });
+  expect(view.state).toBe("none");
+  expect(view.missing).toEqual(["payments has no metrics or logs"]);
+});

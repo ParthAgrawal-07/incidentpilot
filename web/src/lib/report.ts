@@ -46,26 +46,44 @@ export interface Headline {
   claim: string;
   meta: string;
   confidence: number | null;
+  /** "Confidence" when calibrated from the evidence, "Model confidence" otherwise. */
+  confidenceLabel: string;
   why: string[];
   cites: string[];
+  /** Why no cause is named, when none is. */
+  missing: string[];
 }
+
+const CERTAINTY: Record<string, string> = {
+  high: "Likely cause · high certainty",
+  medium: "Likely cause · check before acting",
+  low: "Possible cause · low certainty",
+};
 
 export function headline(report: Report): Headline {
   const root = report.root_cause;
+  const verified = report.reviewed ? report.verified : null;
   if (root) {
+    const calibrated = verified?.confidence ?? null;
+    const certainty = verified?.certainty ? CERTAINTY[verified.certainty] : undefined;
     return {
       state: report.reviewed ? "verified" : "preliminary",
       label: report.reviewed
-        ? "Likely cause · reviewed"
+        ? certainty ?? "Likely cause · reviewed"
         : report.complete ? "Unreviewed finding" : "Preliminary · review pending",
       claim: root.claim,
+      // The report's category may have been corrected by the telemetry (ADR-0043).
       meta: [root.service, root.category && words(root.category)].filter(Boolean).join(", "),
-      confidence: root.confidence ?? null,
+      confidence: calibrated ?? root.confidence ?? null,
+      confidenceLabel: calibrated !== null && verified?.certainty ? "Confidence" : "Model confidence",
       why: report.verified?.ranking?.find((r) => r.claim === root.claim)?.signals ?? [],
       cites: (root.evidence ?? []).map(keyOf),
+      missing: [],
     };
   }
-  const nothing = { meta: "", confidence: null, why: [], cites: [] };
+  const nothing = {
+    meta: "", confidence: null, confidenceLabel: "Model confidence", why: [], cites: [], missing: [],
+  };
   if (report.reviewed || report.complete) {
     return {
       ...nothing,
@@ -74,6 +92,7 @@ export function headline(report: Report): Headline {
       claim: report.reviewed
         ? "Not enough evidence to name a root cause."
         : "The investigation ended without a review.",
+      missing: verified?.insufficient_reasons ?? [],
     };
   }
   return { ...nothing, state: "pending", label: "Investigating", claim: "Looking for the root cause…" };

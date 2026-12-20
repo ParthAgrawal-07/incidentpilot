@@ -1,5 +1,11 @@
 # Root cause report
 
+## In short
+
+- **What happened:** Payments started failing after a recent change to its code.
+- **What to do:** Look at the recent change to payments and roll it back if it matches.
+- **How sure:** Fairly sure: check the evidence before acting.
+
 **Root cause:** Commit abc123 removed the database pool timeout an hour before the alert.
 
 - Service: payments

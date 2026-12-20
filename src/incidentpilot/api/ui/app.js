@@ -147,7 +147,8 @@ function headline(report) {
       claim: root.claim,
       meta: [root.service, root.category && root.category.replace("_", " "), root.role]
         .filter(Boolean).join(" · "),
-      confidence: root.confidence ?? null,
+      // Calibrated from the evidence once reviewed (ADR-0043); the model's own number before.
+      confidence: (report.reviewed ? report.verified?.confidence : null) ?? root.confidence ?? null,
       why,
       cites: (root.evidence || []).map((e) => e.id || `${e.source}:${e.query}:${e.summary}`),
     };
@@ -159,6 +160,21 @@ function headline(report) {
   }
   return { state: "pending", label: "Investigating", claim: "Looking for the root cause…",
     meta: "", confidence: null, why: [], cites: [] };
+}
+
+function drawInShort(report) {
+  // The report in plain words (ADR-0045), only once the critic has reviewed it.
+  const plain = report.reviewed ? report.verified?.plain : null;
+  const box = $("in-short");
+  box.hidden = !plain;
+  clear(box);
+  if (!plain) return;
+  const rows = [["What happened", plain.what_happened], ["What to do", plain.what_to_do],
+    ["How sure", plain.how_sure], ["Seen before", plain.seen_before]];
+  for (const [label, text] of rows) {
+    if (!text) continue;
+    box.append(el("dt", null, label), el("dd", null, text));
+  }
 }
 
 function alternatives(report) {
@@ -273,6 +289,7 @@ function drawHeadline(report, index) {
   for (const link of citationLinks(view.cites, index)) cites.append(link, document.createTextNode(" "));
   $("guidance").hidden = !report.configuration_guidance;
   $("guidance").textContent = report.configuration_guidance || "";
+  drawInShort(report);
   const alert = report.alert;
   $("incident-line").textContent = alert
     ? `${alert.name} on ${alert.service}` + (alert.summary ? `: ${alert.summary}` : "")

@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from incidentpilot.domain.fix import Decision
 from incidentpilot.domain.models import Alert
+from incidentpilot.domain.recurrence import Precedent
 from incidentpilot.domain.review import RootCauseReport
 from incidentpilot.domain.run import Run, RunStatus
 
@@ -33,6 +34,17 @@ class PastIncident(BaseModel):
     category: str | None = None
     provenance: Literal["critic", "human", "resolution"] = "critic"
     score: float = Field(default=0.0, description="How similar it is to the query, if found.")
+
+    def precedent(self) -> Precedent:
+        """The incident as a precedent the critic's report is compared with (ADR-0045)."""
+        return Precedent(
+            id=self.id,
+            service=self.service,
+            category=self.category,
+            root_cause=self.root_cause[:500],
+            provenance=self.provenance,
+            score=self.score,
+        )
 
     def search_text(self) -> str:
         """What a new alert is matched against."""

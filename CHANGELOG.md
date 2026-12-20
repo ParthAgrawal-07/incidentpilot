@@ -9,6 +9,9 @@ All notable changes, newest first. The format follows
 The first complete release: six one-week sprints, 34 architecture decisions.
 
 ### Added
+- **Seen before, in plain words** (ADR-0045): the report says when the same fault in the same
+  service has happened before, and opens with what happened, what to do and how sure, in fixed
+  plain wording, on the run pages too.
 - **Fewer rounds** (ADR-0044): no follow-up investigation once the metrics confirm a verified
   cause (10 to 7 model calls in the offline profile), and the VM deploy runs v2 by default.
 - **Telemetry checks the diagnosis** (ADR-0043): the metrics agent also reads database query
