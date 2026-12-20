@@ -13,6 +13,8 @@ from pydantic import SecretStr
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from incidentpilot.adapters.access_file import load_access
+from incidentpilot.adapters.audit import InMemoryAuditLog
 from incidentpilot.adapters.cache import InMemoryCache
 from incidentpilot.adapters.catalog import load_service_catalog
 from incidentpilot.adapters.change_request import GitHubChangeRequest, LocalGitChangeRequest
@@ -42,6 +44,7 @@ from incidentpilot.adapters.postgres import (
     migrate,
 )
 from incidentpilot.adapters.postgres.accounts import PostgresAccountStore
+from incidentpilot.adapters.postgres.audit import PostgresAuditLog
 from incidentpilot.adapters.redis_cache import RedisCache
 from incidentpilot.adapters.redis_event_log import RedisRunEventLog
 from incidentpilot.adapters.redis_idempotency import RedisIdempotencyStore
@@ -63,6 +66,7 @@ from incidentpilot.api.service import OwnKeys
 from incidentpilot.config import Optimization, Settings
 from incidentpilot.domain.budget import Budget
 from incidentpilot.domain.memory import RESOLVED, past_incident
+from incidentpilot.domain.ports.audit_log import AuditLog
 from incidentpilot.domain.ports.cache import Cache
 from incidentpilot.domain.ports.change_request import ChangeRequestPort
 from incidentpilot.domain.ports.clock import Clock
@@ -407,6 +411,7 @@ async def api_runtime(
             events = FanOutEventSink([LoggingEventSink(), log])
             store, queue = InMemoryStateStore(), InMemoryRunQueue()
             memory = incident_memory(None, resolved)
+            audit: AuditLog = InMemoryAuditLog(resolved.audit_max_events)
             idempotency = InMemoryIdempotencyStore()
             cache = run_cache(resolved)
             port = tools if tools is not None else await stack.enter_async_context(tool_port())
@@ -438,6 +443,7 @@ async def api_runtime(
             stack.push_async_callback(redis.aclose)
             await migrate(engine)
             store, queue = PostgresStateStore(engine), RedisRunQueue(redis)
+            audit = PostgresAuditLog(engine)
             idempotency = RedisIdempotencyStore(redis)
             keys = run_keys(resolved, redis) if resolved.demo_enabled else None
             log = event_log(redis, resolved)
@@ -480,6 +486,7 @@ async def api_runtime(
             cache=cache,
             alerts_start_runs=not resolved.demo_enabled,
             own_keys=own_keys,
+            audit=audit,
         )
 
 
@@ -568,6 +575,7 @@ def create_api(
         webhook_secret=resolved.webhook_secret,
         approval_token=resolved.approval_token,
         lifespan=lifespan,
+        access=load_access(resolved.access_file) if resolved.access_file is not None else None,
     )
 
 

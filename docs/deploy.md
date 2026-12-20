@@ -147,6 +147,25 @@ their demos, so back up Postgres.
 
 A run's page is then `https://<project>.vercel.app/run?run=<run id>`.
 
+## Team access and audit log (optional)
+
+Give each person their own key instead of sharing the approval token
+([ADR-0048](adr/0048-team-access-roles-and-audit-log.md)). On the VM, in the repo folder:
+
+```bash
+make access-key NAME=parth ROLE=admin TEAM=platform
+```
+
+It prints the key once (hand it over privately) and a line to put in `access.json`:
+
+```json
+{"members": [{"name": "parth", "role": "admin", "team": "platform", "key_sha256": "..."}]}
+```
+
+Set `INCIDENTPILOT_ACCESS_FILE=/repo/access.json` in `.env` and `make deploy-up` again. Roles:
+viewer, responder (start runs), approver (decide fixes), admin (read `GET /v1/audit`). To remove
+someone, delete their line and restart the API. `access.json` is git-ignored.
+
 ## Slack and PagerDuty (optional)
 
 Each finished run can be announced ([ADR-0047](adr/0047-slack-and-pagerduty-notifications.md)).

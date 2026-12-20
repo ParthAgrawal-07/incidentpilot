@@ -20,6 +20,7 @@ from incidentpilot.domain.events import FixDecided
 from incidentpilot.domain.fix import Decision
 from incidentpilot.domain.memory import past_incident
 from incidentpilot.domain.models import Alert, Severity
+from incidentpilot.domain.ports.audit_log import AuditLog
 from incidentpilot.domain.ports.cache import Cache
 from incidentpilot.domain.ports.clock import Clock
 from incidentpilot.domain.ports.event_log import RunEventLog
@@ -83,6 +84,7 @@ class RunService:
         cache: Cache | None = None,
         alerts_start_runs: bool = True,
         own_keys: OwnKeys | None = None,
+        audit: AuditLog | None = None,
     ) -> None:
         self.planner = planner
         self.catalog = catalog
@@ -100,6 +102,8 @@ class RunService:
         self.cache = cache
         """The cache optimization's store, whose counters ``GET /metrics`` exports (IP-27)."""
         self.own_keys = own_keys
+        self.audit = audit
+        """Who started runs and decided fixes (ADR-0048); None records nothing."""
         self.alerts_start_runs = alerts_start_runs
         """False on a public demo server: each demo raises its own alert (ADR-0036)."""
 

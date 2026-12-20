@@ -22,6 +22,7 @@ ALLOWED = {
     "functools",
     "heapq",
     "hashlib",
+    "hmac",  # constant-time comparison of key hashes (ADR-0048); pure, no I/O
     "json",
     "contextlib",
     "itertools",

@@ -588,7 +588,7 @@ function follow(runId, demo) {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
         body: JSON.stringify({
-          approver: $("approver").value,
+          approver: $("approver").value || null,
           comment: $("comment").value || null,
         }),
       });
