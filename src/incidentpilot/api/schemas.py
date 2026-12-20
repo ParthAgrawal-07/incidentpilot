@@ -238,5 +238,15 @@ class WebhookResult(BaseModel):
     alerts: list[AlertOutcome]
 
 
+class Readiness(BaseModel):
+    """GET /readyz: whether this API process can serve, and how many workers are alive."""
+
+    status: Literal["ready", "not_ready"]
+    checks: dict[str, str] = Field(description="Each store: ok, or the kind of error.")
+    workers: list[str] | None = Field(
+        default=None, description="Workers with a live heartbeat, if heartbeats are kept."
+    )
+
+
 class Health(BaseModel):
     status: Literal["ok"] = "ok"

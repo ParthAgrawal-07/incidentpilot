@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
@@ -24,6 +24,7 @@ from incidentpilot.domain.ports.audit_log import AuditLog
 from incidentpilot.domain.ports.cache import Cache
 from incidentpilot.domain.ports.clock import Clock
 from incidentpilot.domain.ports.event_log import RunEventLog
+from incidentpilot.domain.ports.heartbeat import Heartbeats
 from incidentpilot.domain.ports.idempotency import IdempotencyStore
 from incidentpilot.domain.ports.incident_memory import IncidentMemory
 from incidentpilot.domain.ports.run_keys import RunKeyStore
@@ -33,6 +34,9 @@ from incidentpilot.domain.run import Run
 from incidentpilot.orchestrator.tracing import run_span
 
 logger = logging.getLogger(__name__)
+
+Probe = Callable[[], Awaitable[object]]
+"""Raises when a store this API needs does not answer (ADR-0049)."""
 
 
 class RunNotFoundError(LookupError):
@@ -85,6 +89,8 @@ class RunService:
         alerts_start_runs: bool = True,
         own_keys: OwnKeys | None = None,
         audit: AuditLog | None = None,
+        probes: Mapping[str, Probe] | None = None,
+        heartbeats: Heartbeats | None = None,
     ) -> None:
         self.planner = planner
         self.catalog = catalog
@@ -103,6 +109,10 @@ class RunService:
         """The cache optimization's store, whose counters ``GET /metrics`` exports (IP-27)."""
         self.own_keys = own_keys
         self.audit = audit
+        self.probes: Mapping[str, Probe] = probes or {}
+        """Checks that the stores this API needs answer, for ``GET /readyz`` (ADR-0049)."""
+        self.heartbeats = heartbeats
+        """Which workers are alive, reported by ``GET /readyz``."""
         """Who started runs and decided fixes (ADR-0048); None records nothing."""
         self.alerts_start_runs = alerts_start_runs
         """False on a public demo server: each demo raises its own alert (ADR-0036)."""

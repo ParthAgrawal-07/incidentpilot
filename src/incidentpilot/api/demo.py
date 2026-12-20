@@ -9,10 +9,7 @@ each one spends LLM quota.
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import hmac
 import logging
-import secrets
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -21,6 +18,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
+from incidentpilot.api.salt import salted
 from incidentpilot.api.service import RunNotFoundError, RunService
 from incidentpilot.domain.models import Alert, Severity
 from incidentpilot.domain.ports.demo_environment import DemoEnvironment
@@ -174,7 +172,6 @@ class DemoService:
         self._max_run_s = max_run_s
         self._timings = timings or DemoTimings()
         self._sleep = sleep
-        self._salt = secrets.token_bytes(32)
         self._current: DemoRun | None = None
         self._error: str | None = None
         self._task: asyncio.Task[None] | None = None
@@ -212,7 +209,7 @@ class DemoService:
         taken: list[str] = []
         try:
             day = self._runs.clock.now().date().isoformat()
-            person = self._hash(visitor)
+            person = await self._hash(visitor)
             if model_key is None:
                 key = f"demo:{day}:visitor:{person}"
                 taken.append(await self._take(key, self._visitor_limit, token))
@@ -245,9 +242,10 @@ class DemoService:
         if self._task is not None:
             await self._task
 
-    def _hash(self, visitor: str) -> str:
-        """Visitors' addresses are never stored, only a hash that a restart makes useless."""
-        return hmac.new(self._salt, visitor.encode(), hashlib.sha256).hexdigest()[:32]
+    async def _hash(self, visitor: str) -> str:
+        """Visitors' addresses are never stored, only a hash with a salt that changes daily
+        and is the same in every API process (ADR-0049)."""
+        return await salted(self._runs.idempotency, "demo", self._runs.clock.now(), visitor)
 
     async def _take(self, prefix: str, limit: int, token: str) -> str:
         for n in range(limit):

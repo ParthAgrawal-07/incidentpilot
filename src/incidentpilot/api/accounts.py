@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import hmac
 import secrets
 from datetime import datetime, timedelta
 from uuid import UUID, uuid4
@@ -12,6 +11,7 @@ from pydantic import BaseModel, Field, SecretStr
 
 from incidentpilot.api.demo import PRESETS
 from incidentpilot.api.report import build_report
+from incidentpilot.api.salt import salted
 from incidentpilot.api.service import RunNotFoundError, RunService
 from incidentpilot.domain.accounts import Account, StartedRun
 from incidentpilot.domain.ports.account_store import AccountStore
@@ -49,11 +49,10 @@ class AccountService:
         self._store = store
         self._runs = runs
         self._limits = {"visitor": attempts_per_visitor, "email": attempts_per_email}
-        self._salt = secrets.token_bytes(32)
 
     async def _count(self, kind: str, who: str) -> None:
         """Count one attempt in this quarter of an hour; raise once there are too many."""
-        hashed = hmac.new(self._salt, who.encode(), hashlib.sha256).hexdigest()[:32]
+        hashed = await salted(self._runs.idempotency, "auth", self._runs.clock.now(), who)
         window = int(self._runs.clock.now().timestamp() // WINDOW_S)
         for n in range(self._limits[kind]):
             key = f"auth:{kind}:{window}:{hashed}:{n}"

@@ -63,6 +63,9 @@ services:
     <<: *app
     command: ["python", "-m", "incidentpilot", "worker"]
     healthcheck: { disable: true }
+    # On stop, the current run gets INCIDENTPILOT_WORKER_DRAIN_S (25 s) to finish, then goes
+    # back to the queue for another worker (ADR-0049). More workers: make deploy-up WORKERS=2.
+    stop_grace_period: 40s
     # The API applies the database migrations at startup; the worker waits for it.
     depends_on:
       api: { condition: service_healthy }

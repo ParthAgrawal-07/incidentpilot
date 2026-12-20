@@ -215,3 +215,14 @@ def test_the_vm_runs_v2_unless_env_says_otherwise() -> None:
         default = re.fullmatch(r"\$\{INCIDENTPILOT_OPTIMIZATIONS-([a-z_,]+)\}", value)
         assert default is not None, value  # "-", not ":-": a set but empty value keeps v1
         assert {Optimization(name) for name in default.group(1).split(",")} == ALL_OPTIMIZATIONS
+
+
+def test_a_stopping_worker_has_time_to_hand_its_run_back(
+    deploy: dict[str, dict[str, Any]],
+) -> None:
+    # ADR-0049: the drain must end, and the run go back to the queue, before Docker kills it.
+    from incidentpilot.config import Settings
+
+    grace = str(deploy["worker"]["stop_grace_period"])
+    assert grace.endswith("s")
+    assert int(grace[:-1]) >= Settings(_env_file=None).worker_drain_s + 10

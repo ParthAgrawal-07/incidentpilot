@@ -6,11 +6,13 @@ import signal
 from collections.abc import AsyncIterator, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
+from functools import partial
 
 import httpx
 from fastapi import FastAPI
 from pydantic import SecretStr
 from redis.asyncio import Redis
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from incidentpilot.adapters.access_file import load_access
@@ -27,6 +29,7 @@ from incidentpilot.adapters.fixed_temperature import FixedTemperatureLLM
 from incidentpilot.adapters.groq import DEFAULT_CATALOG, GroqLLMClient
 from incidentpilot.adapters.groq.key_check import GroqKeyCheck
 from incidentpilot.adapters.groq.prompt_guard import GroqPromptGuard
+from incidentpilot.adapters.heartbeats import InMemoryHeartbeats, RedisHeartbeats
 from incidentpilot.adapters.incident_memory import RetrievalIncidentMemory
 from incidentpilot.adapters.mcp import McpToolPort, stdio_server
 from incidentpilot.adapters.memory import (
@@ -62,7 +65,7 @@ from incidentpilot.api import RunService, create_app
 from incidentpilot.api.accounts import AccountService
 from incidentpilot.api.approvals import FixReview
 from incidentpilot.api.demo import DemoService
-from incidentpilot.api.service import OwnKeys
+from incidentpilot.api.service import OwnKeys, Probe
 from incidentpilot.config import Optimization, Settings
 from incidentpilot.domain.budget import Budget
 from incidentpilot.domain.memory import RESOLVED, past_incident
@@ -72,6 +75,7 @@ from incidentpilot.domain.ports.change_request import ChangeRequestPort
 from incidentpilot.domain.ports.clock import Clock
 from incidentpilot.domain.ports.event_log import RunEventLog
 from incidentpilot.domain.ports.event_sink import EventSink
+from incidentpilot.domain.ports.heartbeat import Heartbeats
 from incidentpilot.domain.ports.idempotency import IdempotencyStore
 from incidentpilot.domain.ports.incident_memory import IncidentMemory
 from incidentpilot.domain.ports.injection_classifier import InjectionClassifier
@@ -189,10 +193,17 @@ async def worker_runtime(
                 memory=incident_memory(engine, resolved),
                 notifier=notify,
                 public_url=resolved.public_url,
+                heartbeats=RedisHeartbeats(redis),
             )
     finally:
         await redis.aclose()
         await engine.dispose()
+
+
+async def ping_postgres(engine: AsyncEngine) -> None:
+    """One round trip to the database, for ``GET /readyz``."""
+    async with engine.connect() as connection:
+        await connection.execute(text("SELECT 1"))
 
 
 def notifications(settings: Settings, http: httpx.AsyncClient) -> Notifications | None:
@@ -412,6 +423,8 @@ async def api_runtime(
             store, queue = InMemoryStateStore(), InMemoryRunQueue()
             memory = incident_memory(None, resolved)
             audit: AuditLog = InMemoryAuditLog(resolved.audit_max_events)
+            beats: Heartbeats = InMemoryHeartbeats()
+            probes: dict[str, Probe] = {}
             idempotency = InMemoryIdempotencyStore()
             cache = run_cache(resolved)
             port = tools if tools is not None else await stack.enter_async_context(tool_port())
@@ -431,6 +444,7 @@ async def api_runtime(
                 memory=memory,
                 notifier=await stack.enter_async_context(notifier(resolved)),
                 public_url=resolved.public_url,
+                heartbeats=beats,
             )
             stop = asyncio.Event()
             task = asyncio.create_task(worker.run_forever(stop), name="local-worker")
@@ -444,6 +458,8 @@ async def api_runtime(
             await migrate(engine)
             store, queue = PostgresStateStore(engine), RedisRunQueue(redis)
             audit = PostgresAuditLog(engine)
+            beats = RedisHeartbeats(redis)
+            probes = {"postgres": partial(ping_postgres, engine), "redis": redis.ping}
             idempotency = RedisIdempotencyStore(redis)
             keys = run_keys(resolved, redis) if resolved.demo_enabled else None
             log = event_log(redis, resolved)
@@ -487,6 +503,8 @@ async def api_runtime(
             alerts_start_runs=not resolved.demo_enabled,
             own_keys=own_keys,
             audit=audit,
+            probes=probes,
+            heartbeats=beats,
         )
 
 
@@ -633,4 +651,4 @@ async def _serve(
     async with worker_runtime(
         handlers, resolved, events=events, concurrency=resolved.step_concurrency()
     ) as worker:
-        return await worker.run_forever(stop)
+        return await worker.run_forever(stop, drain_s=resolved.worker_drain_s)
