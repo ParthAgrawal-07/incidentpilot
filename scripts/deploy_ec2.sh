@@ -28,6 +28,8 @@ deploy() {
 
 if deploy; then
   echo "Deployed $target"
+  # The release is live and tested, so a failed cleanup must not fail the job.
+  make deploy-clean || echo "Disk cleanup failed. Check free space with df -h /." >&2
   exit 0
 fi
 

@@ -7,7 +7,7 @@ SRC := src tests demo tools benchmark comparisons
 	test-gui test-load test-stress test-mutation test-stack test-live \
 	up down demo-up demo-down demo-load demo-smoke dashboards obs-check obs-smoke \
 	bench-list bench-one bench-all bench bench-compare profile bench-generate bench-check clean api worker e2e eval-retrieval index \
-	deploy-up deploy-down deploy-logs deploy-index deploy-smoke
+	deploy-up deploy-down deploy-logs deploy-index deploy-smoke deploy-clean
 COMPOSE := docker compose -f demo/docker-compose.yml
 # One-VM deploy (docs/deploy.md). FIXES=1 adds fix proposals and gives the worker Docker;
 # PUBLIC=1 adds the read-only public proxy (ADR-0035).
@@ -132,6 +132,10 @@ deploy-index: ## Index runbooks and resolved incidents in the one-VM deploy's Po
 
 deploy-smoke: ## Check the running one-VM deploy: API, worker, git checkout, webhook, index
 	./scripts/deploy_smoke.sh
+
+deploy-clean: ## Free disk after a deploy: untagged images, and build cache above 1 GB (keeps volumes)
+	docker image prune --force
+	docker builder prune --all --force --max-used-space 1gb
 
 dashboards: ## Regenerate Grafana dashboards from tools/gen_dashboards.py
 	uv run python tools/gen_dashboards.py
