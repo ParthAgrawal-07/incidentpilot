@@ -52,6 +52,24 @@ prompts were never tuned on, run the held-out subset (see "Held out"). `--parall
 once during a scenario; scenarios always run one by one. The results folder is git-ignored;
 commit a run you want to keep with `git add -f`.
 
+## Offline, without the stack or a model (`make bench-offline`)
+
+```bash
+make bench-offline                      # 79 scenarios x 3 repeats, a few seconds
+make bench-offline ARGS="--repeats 1 --seed 3 --name quick"
+```
+
+`offline.py` simulates the evidence a run would collect for each scenario (the metric series the
+metrics agent asks for, the error lines the logs agent finds, the commits the code agent lists),
+following the demo's behaviour, with +-15% jitter and a 10% chance that a series or a service's
+logs are missing. It then scores four systems: the alert-only rule, the telemetry engine on its
+own (ADR-0043), and the critic's report built from the same synthetic investigator claims with
+the telemetry check off and on. The synthetic claims follow a stated noise model
+(`SyntheticInvestigator`), so read those two columns as "how much the check corrects a noisy
+investigator". It also reports the Brier score and the expected calibration error of the named
+cause's confidence. Results go to `results/<name>.md` and `results/<name>.jsonl`. This tests the
+deterministic logic; only `make bench` tests the product on the real demo.
+
 ## What each part adds: the component ladder
 
 To see whether the critic, the tools and retrieval are worth their time and tokens, score

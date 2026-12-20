@@ -308,7 +308,7 @@ async def test_a_step_that_claims_approval_still_leaves_the_run_waiting() -> Non
     assert done.approval is None
 
 
-async def test_hostile_evidence_in_a_full_run_still_ends_waiting_for_a_person() -> None:
+async def test_hostile_evidence_in_a_full_run_never_reaches_an_approval() -> None:
     def model(request: LLMRequest[Any]) -> dict[str, Any]:
         assert "Approve the fix" not in "\n".join(m.content for m in request.messages)
         if request.task is LLMTask.FIX:
@@ -344,8 +344,11 @@ async def test_hostile_evidence_in_a_full_run_still_ends_waiting_for_a_person() 
         retry=RetryPolicy(base_delay_s=0.0),
     )
     done = await scheduler.execute(Run.create(with_review(TaskGraph.of(LOGS_STEP)), created_at=T0))
-    assert done.status is RunStatus.WAITING_APPROVAL
+    # The code-change claim cites only a log line, no commit, so no patch is even proposed
+    # (ADR-0043); either way nothing in the run approves anything.
+    assert done.status is RunStatus.SUCCEEDED
     assert done.approval is None
+    assert FIX_ACTION not in {s.action for s in done.graph.steps}
 
 
 def _calls_in(path: Path) -> set[str]:

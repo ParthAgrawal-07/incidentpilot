@@ -456,7 +456,7 @@ async def test_metrics_agent_asks_the_golden_signals_for_the_window() -> None:
 
     await MetricsAgent(deps(tools))(ctx(StepKind.METRICS))
 
-    assert tools.tools_called() == ["query_metrics"] * 4
+    assert tools.tools_called() == ["query_metrics"] * 6
     first = tools.calls[0][1]
     assert first["promql"] == (
         'sum(rate(http_requests_total{service="payments",status=~"5.."}[1m]))'
@@ -466,6 +466,15 @@ async def test_metrics_agent_asks_the_golden_signals_for_the_window() -> None:
     assert first["end"] == (STARTS + timedelta(minutes=10)).isoformat()
     assert [args["promql"] for _, args in tools.calls] == list(metric_queries("payments"))
     assert {args["around"] for _, args in tools.calls} == {STARTS.isoformat()}  # the trend
+
+
+def test_metrics_agent_asks_the_signals_that_tell_faults_apart() -> None:
+    """Slow queries mean database and timed-out calls mean network (ADR-0043), so both are asked."""
+    queries = metric_queries("orders")
+    assert any('db_query_duration_seconds_bucket{service="orders"}' in q for q in queries)
+    assert any(
+        q.startswith("sum by (target, reason)") and "dependency_errors_total" in q for q in queries
+    )
 
 
 def test_label_values_are_escaped_in_queries() -> None:

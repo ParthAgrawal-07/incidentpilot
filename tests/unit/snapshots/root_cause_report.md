@@ -4,7 +4,9 @@
 
 - Service: payments
 - Category: code_change
-- Confidence: 0.90
+- Confidence: 0.62 (medium certainty)
+  - no metric or log signal was found to check the claim against
+  - 2 independent sources back it
 
 ## Supporting evidence
 

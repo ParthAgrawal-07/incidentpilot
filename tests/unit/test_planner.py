@@ -211,7 +211,11 @@ async def test_the_review_step_carries_what_the_ranking_needs_about_the_incident
         plan = await Planner(llm, PromptRegistry(), max_steps=5).plan(ALERT, CATALOG)
         raw = plan.graph.step("critic").inputs[RANKING_INPUT]
         assert RankingContext.model_validate(raw) == RankingContext(
-            alert_service="orders", alert_start=ALERT.starts_at, upstreams=frozenset({"payments"})
+            alert_service="orders",
+            alert_start=ALERT.starts_at,
+            upstreams=frozenset({"payments"}),
+            alert_name=ALERT.name,
+            dependencies={name: CATALOG.dependencies(name) for name in CATALOG.names},
         )
 
 

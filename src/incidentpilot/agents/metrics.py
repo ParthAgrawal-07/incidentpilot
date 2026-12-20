@@ -1,4 +1,5 @@
-"""MetricsAgent: what the service's error rate, latency, memory and health did around the alert."""
+"""MetricsAgent: what the service's error rate, latency, memory, health, database queries and
+calls to other services did around the alert."""
 
 from __future__ import annotations
 
@@ -14,7 +15,8 @@ def _label(value: str) -> str:
 
 
 def metric_queries(service: str) -> tuple[str, ...]:
-    """The RED and saturation queries asked for every service (golden signals)."""
+    """The RED and saturation queries asked for every service (golden signals), then the
+    database and dependency queries that separate one kind of fault from another."""
     s = f'service="{_label(service)}"'
     return (
         f'sum(rate(http_requests_total{{{s},status=~"5.."}}[1m]))'
@@ -23,6 +25,11 @@ def metric_queries(service: str) -> tuple[str, ...]:
         f"(rate(http_request_duration_seconds_bucket{{{s}}}[1m])))",
         f"process_resident_memory_bytes{{{s}}}",
         f"up{{{s}}}",
+        # Signals that tell kinds of fault apart (ADR-0043): slow database queries point at the
+        # database, calls that time out at the network, calls that fail at a dependency.
+        "histogram_quantile(0.95, sum by (le) "
+        f"(rate(db_query_duration_seconds_bucket{{{s}}}[1m])))",
+        f"sum by (target, reason) (rate(dependency_errors_total{{{s}}}[1m]))",
     )
 
 

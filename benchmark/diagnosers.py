@@ -79,6 +79,9 @@ def from_report(
 ) -> Diagnosis:
     """The diagnosis in an IncidentPilot report: its findings, ranked, and what it cost."""
     quality = report.citation_validity or report.evidence_quality
+    # A claim the critic was unsure of can still be the named cause when the telemetry backs it
+    # (ADR-0043), so the named one always counts as a candidate.
+    named = report.verified.root_cause if report.verified is not None else None
     return Diagnosis(
         system=system,
         scenario_id=scenario.scenario_id,
@@ -92,7 +95,8 @@ def from_report(
                 claim=f.claim,
             )
             for f in report.findings
-            if can_name_cause(f) and (not report.reviewed or report.root_cause is not None)
+            if (can_name_cause(f) or f.claim == named)
+            and (not report.reviewed or report.root_cause is not None)
         ],
         cited_evidence=quality.cited,
         supported_evidence=quality.supported,

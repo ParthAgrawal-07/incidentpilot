@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from incidentpilot.domain.confidence import Certainty
 from incidentpilot.domain.findings import CausalRole, Evidence, Finding, RootCauseCategory
 from incidentpilot.domain.graph import Step, TaskGraph
 from incidentpilot.domain.ranking import RankingContext
@@ -244,7 +245,9 @@ def test_the_root_cause_is_the_most_confident_finding_with_a_category() -> None:
     assert report.verified
     assert report.category is RootCauseCategory.CODE_CHANGE
     assert report.service == "payments"
-    assert report.confidence == 0.9
+    assert report.model_confidence == 0.9  # the model's own number is kept beside ...
+    assert report.confidence < report.model_confidence  # ... a calibrated one (ADR-0043)
+    assert report.certainty is Certainty.MEDIUM  # no metric or log signal to check it with
     assert [e.id for e in report.evidence] == ["commit:abc123", "deploy:42"]
     assert [f.step_id for f in report.findings] == [
         "code-payments",

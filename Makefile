@@ -6,7 +6,7 @@ SRC := src tests demo tools benchmark comparisons
 	test-unit test-blackbox test-whitebox test-property coverage test-system gui-install \
 	test-gui test-load test-stress test-mutation test-stack test-live \
 	up down demo-up demo-down demo-load demo-smoke dashboards obs-check obs-smoke \
-	bench-list bench-one bench-all bench bench-compare profile bench-generate bench-check clean api worker e2e eval-retrieval index \
+	bench-list bench-one bench-all bench bench-compare bench-offline profile bench-generate bench-check clean api worker e2e eval-retrieval index \
 	deploy-up deploy-down deploy-logs deploy-index deploy-smoke deploy-clean
 COMPOSE := docker compose -f demo/docker-compose.yml
 # One-VM deploy (docs/deploy.md). FIXES=1 adds fix proposals and gives the worker Docker;
@@ -202,6 +202,9 @@ bench-compare: ## v1 vs v2 on the 15 nightly scenarios, one repeat, then the bef
 profile: ## py-spy flame graph of offline runs (scripted model and tools) -> docs/perf/$(PROFILE).svg
 	uv run --group perf py-spy record --rate 250 --subprocesses --format flamegraph \
 		--output docs/perf/$${PROFILE:-v1}.svg -- python -m tools.profile_run $(ARGS)
+
+bench-offline: ## Score the deterministic diagnosis on all 79 scenarios, simulated telemetry, no stack or model (seconds)
+	uv run python -m benchmark.offline $(ARGS)
 
 bench-generate: ## Rewrite benchmark/scenarios.yaml (50+ labelled variants) from faults.yaml
 	uv run python -m benchmark.generate
