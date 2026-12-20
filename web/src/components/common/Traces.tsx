@@ -32,6 +32,10 @@ export function Traces() {
       role="img"
       aria-label="Illustration: error rates of four services. Inventory rises first, then orders and the gateway. Payments stays flat. Inventory is marked as the cause."
     >
+      <g className="grid">
+        {[124, 204, 284, 364, 444, 524, 604].map((x) => <line key={x} x1={x} x2={x} y1="18" y2="337" />)}
+        {TRACES.map(({ y }) => <line key={y} x1="124" x2="636" y1={y - 5} y2={y - 5} />)}
+      </g>
       {TRACES.map(({ name, y, path }) => (
         <g key={name}>
           <text x="0" y={y} className={name === CAUSE ? "named" : undefined}>
@@ -41,6 +45,7 @@ export function Traces() {
         </g>
       ))}
       <g className="flag">
+        <circle cx="404" cy="245" r="6" fill="var(--mark)" />
         <path d="M404 262V214" />
         <rect x="250" y="176" width="156" height="40" rx="5" />
         <text x="328" y="203" textAnchor="middle">

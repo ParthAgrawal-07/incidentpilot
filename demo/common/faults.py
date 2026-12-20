@@ -7,12 +7,14 @@ logs or exports which fault is active, so IncidentPilot has to find it from the 
 
 from __future__ import annotations
 
+import math
 import random
 import time
 from collections.abc import Callable
 from enum import StrEnum
+from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class FaultType(StrEnum):
@@ -53,6 +55,25 @@ class FaultSpec(BaseModel):
     params: dict[str, float | str] = Field(default_factory=dict)
     duration_s: float = Field(default=300.0, gt=0, le=3600)
 
+    @model_validator(mode="after")
+    def validate_params(self) -> Self:
+        """Reject bad controls at injection time, before they can affect healthy requests."""
+        defaults = DEFAULT_PARAMS[self.type]
+        for key, value in self.params.items():
+            if key not in defaults:
+                raise ValueError(f"unknown parameter for {self.type}: {key}")
+            if isinstance(defaults[key], float):
+                number = float(value)
+                if not math.isfinite(number) or number < 0:
+                    raise ValueError(f"{key} must be finite and non-negative")
+                if key == "rate" and number > 1:
+                    raise ValueError("rate must be between 0 and 1")
+                if key == "mb_per_request" and number > 256:
+                    raise ValueError("one allocation cannot exceed the demo container's 256 MiB")
+            elif key != "value" and (not isinstance(value, str) or not value.strip()):
+                raise ValueError(f"{key} must be non-empty text")
+        return self
+
 
 class ActiveFault(BaseModel):
     model_config = ConfigDict(frozen=True)
@@ -74,8 +95,10 @@ class FaultInjector:
         self._rng = rng or random.Random()
         self._faults: dict[FaultType, ActiveFault] = {}
         self._leaked: list[bytearray] = []
+        self._leaked_bytes = 0
 
     def inject(self, spec: FaultSpec) -> ActiveFault:
+        self._get(spec.type)  # expire any previous leak before replacing it
         params = {**DEFAULT_PARAMS[spec.type], **spec.params}
         fault = ActiveFault(
             type=spec.type, params=params, expires_at=self._clock() + spec.duration_s
@@ -85,18 +108,29 @@ class FaultInjector:
 
     def clear(self) -> None:
         self._faults.clear()
+        self._free_memory()
+
+    def _free_memory(self) -> None:
         self._leaked.clear()
+        self._leaked_bytes = 0
 
     def active(self) -> list[ActiveFault]:
         now = self._clock()
-        for fault_type in [t for t, f in self._faults.items() if f.expires_at <= now]:
-            del self._faults[fault_type]
-            if fault_type is FaultType.MEMORY_LEAK:
-                self._leaked.clear()
+        for kind in tuple(self._faults):
+            self._lookup(kind, now)
         return list(self._faults.values())
 
+    def _lookup(self, kind: FaultType, now: float) -> ActiveFault | None:
+        fault = self._faults.get(kind)
+        if fault and fault.expires_at <= now:
+            del self._faults[kind]
+            if kind is FaultType.MEMORY_LEAK:
+                self._free_memory()
+            return None
+        return fault
+
     def _get(self, fault_type: FaultType) -> ActiveFault | None:
-        return next((f for f in self.active() if f.type is fault_type), None)
+        return self._lookup(fault_type, self._clock())
 
     def _number(self, fault_type: FaultType, key: str) -> float:
         fault = self._get(fault_type)
@@ -112,9 +146,11 @@ class FaultInjector:
     def leak_memory(self) -> int:
         """Allocate and keep memory for this request; return total leaked bytes."""
         megabytes = self._number(FaultType.MEMORY_LEAK, "mb_per_request")
-        if megabytes > 0:
-            self._leaked.append(bytearray(int(megabytes * 1024 * 1024)))
-        return sum(len(chunk) for chunk in self._leaked)
+        size = int(megabytes * 1024 * 1024)
+        if size:
+            self._leaked.append(bytearray(size))
+            self._leaked_bytes += size
+        return self._leaked_bytes
 
     def config_override(self) -> tuple[str, str] | None:
         fault = self._get(FaultType.BAD_CONFIG)

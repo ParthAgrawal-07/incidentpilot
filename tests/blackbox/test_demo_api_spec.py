@@ -71,3 +71,26 @@ def test_checkout_outcome_decision_table(
         if fault is not None:
             assert demo.clients[service].post("/inject-fault", json=fault).status_code == 200
     assert demo.clients["gateway"].get("/checkout").status_code == expected
+
+
+@pytest.mark.parametrize(
+    ("fault", "params"),
+    [
+        ("error_rate", {"rate": "not a probability"}),
+        ("error_rate", {"rate": 1.01}),
+        ("log_noise", {"rate": -0.1}),
+        ("latency", {"ms": "NaN"}),
+        ("slow_query", {"ms": "inf"}),
+        ("latency", {"seconds": 0.1}),
+        ("memory_leak", {"mb_per_request": 257}),
+        ("dependency_timeout", {"target": " "}),
+    ],
+)
+def test_invalid_fault_controls_leave_the_shop_healthy(
+    demo: Demo, fault: str, params: dict[str, object]
+) -> None:
+    response = demo.clients["payments"].post(
+        "/inject-fault", json={"type": fault, "params": params}
+    )
+    assert response.status_code == 422
+    assert demo.clients["gateway"].get("/checkout").status_code == 200

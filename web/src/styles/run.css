@@ -1,5 +1,4 @@
-/* One investigation. The same look as the API's own run page (src/incidentpilot/api/ui/app.css),
-   which people who host IncidentPilot themselves use without this site. */
+/* Shared by live investigations and recorded examples. */
 .run {
   --bg: var(--canvas); --panel: var(--surface); --text: var(--ink); --muted: var(--soft);
   --ok: #7fd6ad; --bad: #ff9a85; --wait: #f0c463; --run: #d5dad8; --answer: #1d2021;
@@ -9,20 +8,34 @@
   display: flex;
   flex-direction: column;
 
-  /* While it works, the progress comes right after the incident; afterwards, last. */
-  &.working > section { order: 2; }
-  &.working > #incident { order: 0; }
-  &.working > #progress { order: 1; }
-
+  section, .evidence { scroll-margin-top: 1rem; }
+  .incident-header { padding-top: 1.2rem; }
+  .run-meta, .evidence-tools { display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; gap: .45rem 1rem; }
+  .run-meta { color: var(--muted); font-size: .9rem; }
+  .run-meta > span:first-child { text-transform: uppercase; font-size: .74rem; font-weight: 700;
+    letter-spacing: .12em; }
+  h1 { font-size: clamp(1.8rem, 4vw, 2.8rem); line-height: 1.1; margin: .45rem 0; overflow-wrap: anywhere; }
+  h1 span, .incident-header p, #evidence > p { color: var(--muted); }
+  .incident-header nav { display: flex; flex-wrap: wrap; gap: 0 1.5rem; margin-top: 1rem;
+    border-bottom: 1px solid var(--line); }
+  .incident-header a { text-decoration: none; color: var(--muted); font-size: .94rem;
+    font-weight: 600; padding-block: .65rem; border-bottom: 2px solid transparent; }
+  .incident-header a:hover, .incident-header a:focus-visible { color: var(--ink); border-color: currentColor; }
+  .run-notice { margin-top: 1rem; border-left: .2rem solid var(--wait); background: var(--raised);
+    padding: .8rem 1rem; overflow-wrap: anywhere; }
+  .run-notice strong { color: var(--wait); }
+  .run-notice a { margin-left: .4rem; }
   section { background: var(--panel); border-radius: 14px;
-    padding: 1.2rem 1.7rem 1.7rem; margin-top: 1rem; }
+    padding: clamp(1rem, 3vw, 1.7rem); margin-top: 1rem; border: 1px solid var(--line); }
   h2 { font-size: 1.25rem; font-weight: 750; letter-spacing: -.01em; margin: .3rem 0 .6rem; }
   dl { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; margin: 0; }
   dt { color: var(--muted); }
   dd { margin: 0; overflow-wrap: anywhere; }
-  input, button { font: inherit; padding: .35rem .5rem; border-radius: 6px;
+  input { font: inherit; padding: .55rem .8rem; width: min(20rem, 100%); border-radius: 6px;
     border: 1px solid var(--line); background: var(--bg); color: var(--text); }
-  button { cursor: pointer; }
+  .evidence-tools { margin-bottom: .6rem; }
+  #evidence > p { font-size: .92rem; }
   .badge { padding: .1rem .5rem; border-radius: 999px; border: 1px solid currentColor;
     font-size: .85rem; }
   .succeeded { color: var(--ok); }
@@ -31,7 +44,7 @@
   .running { color: var(--run); }
   .pending { color: var(--muted); }
   .dag { display: flex; flex-wrap: wrap; gap: 1rem; }
-  .level { display: flex; flex-direction: column; gap: .5rem; flex: 1 1 10.5rem; max-width: 18rem; }
+  .level { min-width: 0; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: .5rem; flex: 1 1 10.5rem; max-width: 18rem; }
   .step { border: 1px solid var(--line); border-left: 4px solid currentColor; border-radius: 6px;
     padding: .4rem .6rem; background: var(--bg); }
   .step .name { font-weight: 600; color: var(--text); }
@@ -47,23 +60,28 @@
   details { margin: .65rem 0; overflow-wrap: anywhere; }
   summary { cursor: pointer; color: var(--run); }
   .evidence { padding: .7rem 1rem; background: var(--bg); border-radius: 10px; margin: .5rem 0; }
-  .evidence summary { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr) auto; gap: .2rem 1rem;
+  .evidence summary { display: grid; grid-template-columns: 8rem minmax(0, 1fr) auto; gap: .2rem 1rem;
     align-items: baseline; color: var(--text); }
   .evidence summary .source, .evidence summary time { color: var(--muted); font-size: .92rem; }
   .evidence summary .what { font-weight: 550; overflow-wrap: anywhere; }
   .evidence summary:hover .what { text-decoration: underline; }
   .evidence pre { background: var(--panel); padding: .8rem 1rem; font-size: .85rem; }
 
-  .incident-line { font-weight: 600; margin: .25rem 0; overflow-wrap: anywhere; }
-  .live-state { color: var(--muted); font-size: .85rem; margin: 0 0 .5rem; }
-  .headline { border-left: 0; padding: .25rem 0 .5rem; }
-  .answer { background: var(--answer); color: #fff; }
-  .answer p { margin: 0; max-width: 46rem; }
-  .headline h3 { font-size: clamp(1.4rem, 3.4vw, 2.1rem); line-height: 1.25; letter-spacing: -.02em;
-    font-weight: 750; margin: .6rem 0; overflow-wrap: anywhere; }
-  .headline:has(.verified) h3 { display: inline; background: var(--mark); color: var(--on-mark);
-    padding: .05em .2em; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
-  .verdict { margin-bottom: .8rem; }
+  .headline { display: grid; grid-template-columns: 1fr auto; gap: .65rem 1rem; align-items: center; }
+  .headline > * { grid-column: 1 / -1; }
+  .headline .verdict { grid-column: 1; }
+  .headline .confidence { grid-area: 1 / 2; font-variant-numeric: tabular-nums; font-size: .9rem; }
+  .headline meter { width: 5rem; }
+  .headline h2 { font-size: clamp(1.32rem, 2.45vw, 1.85rem); line-height: 1.28; letter-spacing: -.015em;
+    max-width: 48em; font-weight: 650; margin: .25rem 0; overflow-wrap: anywhere; text-wrap: pretty; }
+  #incident:has(.verified) { border-top: 3px solid var(--mark); }
+  .headline-links { display: flex; flex-wrap: wrap; gap: .6rem 1.25rem; align-items: baseline; }
+  .headline-links details { margin: 0; font-size: .93rem; }
+  .headline-links .cite-link { color: var(--mark); border-color: #796c2e; }
+  .headline-links .cite-link:hover { background: var(--mark); color: var(--on-mark); }
+  .answer { border-top: 1px solid var(--line); padding-top: 1rem; margin-top: 1.25rem; }
+  .answer h2 { font-size: 1rem; margin: 0 0 .35rem; }
+  .answer p { max-width: 55rem; color: var(--muted); }
   section > h3 { margin: 1.2rem 0 .5rem; }
   section > p + ol { margin-top: .8rem; }
   .headline .meta { color: var(--muted); margin: .2rem 0; }
@@ -77,7 +95,10 @@
     border: 1px solid var(--line); color: var(--run); text-decoration: none; overflow-wrap: anywhere; }
   .cite-link:hover { border-color: var(--run); }
   .guidance { border-left: 3px solid var(--wait); padding-left: .6rem; }
-  .story li { margin: .3rem 0; display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; }
+  .story li { display: grid; grid-template-columns: 6.7rem 7.4rem 1fr auto; padding: .8rem 0;
+    border-bottom: 1px solid var(--line); gap: .35rem .8rem; align-items: baseline; }
+  .story li:last-child { border-bottom: 0; }
+  .story li:has(.mark) .what { font-weight: 650; }
   .story time { color: var(--muted); min-width: 6.5rem; font-variant-numeric: tabular-nums; }
   .story .mark { color: var(--run); }
   .story .source { color: var(--muted); font-size: .85rem; }
@@ -87,17 +108,26 @@
   .evidence-list { padding-left: 0; list-style: none; }
   .evidence[open] { outline: 1px solid var(--line); }
   .evidence:target { outline: 3px solid var(--mark); }
-  .evidence:target summary { background: var(--mark); color: var(--on-mark); }
+  .evidence:target summary .what { color: var(--mark); }
   .alternatives > li, .rejected > li { margin: .6rem 0; overflow-wrap: anywhere; }
   .alternatives .meta, .rejected .meta, .signals { color: var(--muted); font-size: .85rem; }
-  .empty { color: var(--muted); }
+  .no-items { color: var(--muted); }
   .budget { display: grid; gap: .3rem; margin: .75rem 0; }
   .meter-row { display: flex; gap: .6rem; align-items: center; }
   .meter-label { min-width: 4rem; color: var(--muted); }
   .meter-row meter { flex: 1 1 0; min-width: 0; width: 0; max-width: 12rem; }
   .meter-text { white-space: nowrap; }
-  @media (max-width: 38rem) {
-      .timeline { padding-left: 1.3rem; }
+  @media (max-width: 46rem) {
+    .incident-header nav { gap: 0 1rem; }
+    .headline { display: flex; flex-direction: column; align-items: start; gap: .45rem; }
+    .headline h2 { width: 100%; }
+    .story li { grid-template-columns: 1fr auto; }
+    .story .what { grid-column: 1 / -1; -webkit-line-clamp: 4; }
+    .story .cite-link { justify-self: start; }
+    .meter-row { flex-wrap: wrap; }
+    .meter-text { white-space: normal; }
+    .confidence { flex-wrap: wrap; }
+    .timeline { padding-left: 1.3rem; }
     .evidence summary { grid-template-columns: minmax(0, 1fr) auto; }
     .evidence summary .what { grid-column: 1 / -1; order: 3; }
     dl { grid-template-columns: max-content minmax(0, 1fr); }

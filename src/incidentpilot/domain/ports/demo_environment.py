@@ -17,6 +17,6 @@ class DemoEnvironment(Protocol):
         """Inject a fault. It ends by itself after ``duration_s``, even if nobody restores."""
         ...
 
-    async def restore(self) -> None:
-        """Clear every fault on every service."""
+    async def restore(self) -> bool:
+        """Attempt every service. Return true only when all confirmed the reset."""
         ...

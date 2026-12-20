@@ -125,6 +125,11 @@ def is_clear_cause(finding: Finding) -> bool:
     return finding.role is CausalRole.CAUSE and not finding.contradicted_by
 
 
+def can_name_cause(finding: Finding) -> bool:
+    """Keep legacy role-less findings eligible, but never promote a disputed claim."""
+    return finding.role in (None, CausalRole.CAUSE) and not finding.contradicted_by
+
+
 def rank(
     findings: Iterable[Finding], context: RankingContext | None
 ) -> tuple[list[Finding], list[RankedCandidate]]:

@@ -81,3 +81,24 @@ describe("log lines and metrics in words", () => {
     expect(readable("git", "abc fix: x")).toBe("abc fix: x");
   });
 });
+
+it("does not tell users to wait for review after a run ended", () => {
+  expect(headline({ ...report, reviewed: false }).label).toBe("Unreviewed finding");
+});
+
+it("does not mark an unrelated service's earlier log as the incident symptom", () => {
+  const index = evidenceIndex(report);
+  const first = story(report, index).find((entry) => entry.mark === "First symptom");
+  expect(first?.key).toBeDefined();
+  expect(index.get(first?.key ?? "")?.query).toContain("orders");
+});
+
+it("keeps separate findings with identical text and different services", () => {
+  const root = { claim: "Slow query", service: "orders" };
+  const other = { ...root, service: "inventory" };
+  const findings = [root, other];
+  const ranking = [root, other].map((f, i) => ({ ...f, score: 8 - i, signals: [f.service] }));
+  const result = alternatives({ ...report, root_cause: root, findings, verified: { findings, ranking } });
+  expect(result).toHaveLength(1);
+  expect(result[0]?.signals).toEqual(["inventory"]);
+});

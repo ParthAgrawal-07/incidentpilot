@@ -235,6 +235,8 @@ class DemoService:
     async def aclose(self) -> None:
         """Stop the demo in progress and put the shop back."""
         if self._task is not None:
+            # A task cancelled before its first turn cannot run its cleanup block.
+            await asyncio.sleep(0)
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
 
@@ -256,7 +258,11 @@ class DemoService:
 
     async def _release(self, keys: list[str], token: str) -> None:
         for key in keys:
-            await self._runs.idempotency.forget(key, token)
+            try:
+                await self._runs.idempotency.forget(key, token)
+            except Exception:
+                # The TTL will release this slot. Still attempt the others and restore the shop.
+                logger.exception("could not release a demo slot")
 
     async def _play(
         self,
@@ -267,6 +273,7 @@ class DemoService:
         owner: UUID | None,
     ) -> None:
         started = False
+        cooldown_s = self._timings.cooldown_s
         try:
             async with self._environment.traffic():
                 await self._sleep(self._timings.warmup_s)
@@ -282,8 +289,8 @@ class DemoService:
                     )
                 ).run
                 started = True
-                await self._tell(owner, run.id, preset)
                 self._stage(preset, DemoStage.INVESTIGATING, run.id)
+                await self._tell(owner, run.id, preset)
                 await self._follow(run.id)
         except Exception:
             logger.exception("the live demo %s failed", preset.id)
@@ -291,22 +298,36 @@ class DemoService:
                 self._error = "The last demo could not start its investigation."
                 await self._release(taken, token)
         except asyncio.CancelledError:  # the server is stopping: no time to cool down
-            await self._reset(preset, token, cooldown_s=0)
+            cooldown_s = 0
             raise
-        await self._reset(preset, token, cooldown_s=self._timings.cooldown_s)
+        finally:
+            await self._reset(preset, token, cooldown_s=cooldown_s)
 
     async def _reset(self, preset: DemoPreset, token: str, *, cooldown_s: float) -> None:
         run_id = self._current.run_id if self._current else None
+        self._stage(preset, DemoStage.RESETTING, run_id)
+        restored = False
         try:
             if run_id is not None and self._runs.own_keys is not None:
-                await self._runs.own_keys.store.forget(run_id)
-            await self._environment.restore()
-            self._stage(preset, DemoStage.RESETTING, run_id)
-            if cooldown_s:
+                try:
+                    await self._runs.own_keys.store.forget(run_id)
+                except Exception:
+                    logger.exception("could not remove the demo run key")
+            try:
+                restored = await self._environment.restore()
+                if not restored:
+                    restored = await self._environment.restore()
+            except Exception:
+                logger.exception("could not restore the demo shop")
+            if not restored:
+                # The lock outlasts the injected fault. Don't mix two incidents.
+                self._error = "Shop reset could not be confirmed. Please try again later."
+            elif cooldown_s:
                 await self._sleep(cooldown_s)
         finally:
             self._current = None
-            await self._release([LOCK_KEY], token)
+            if restored:
+                await self._release([LOCK_KEY], token)
 
     async def _tell(self, owner: UUID | None, run_id: UUID, preset: DemoPreset) -> None:
         if owner is None or self._on_started is None:

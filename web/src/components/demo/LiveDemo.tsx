@@ -32,8 +32,8 @@ export function LiveDemo() {
     (next: DemoStatus) => {
       setOffline(false);
       setStatus(next);
-      if (next.current) setPreset(next.current.preset);
-      else started.current = false;
+      if (!next.current) started.current = false;
+      else if (next.current.stage !== "resetting") setPreset(next.current.preset);
       setMine(started.current);
       if (started.current && next.current?.run_id) {
         started.current = false;
@@ -46,20 +46,27 @@ export function LiveDemo() {
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
+    let polling = false;
     async function poll() {
+      if (polling || stopped || document.hidden) return;
+      polling = true;
       clearTimeout(timer);
       const before = starts.current;
-      const answer = await callApi<DemoStatus>("/v1/demo");
+      const answer = await callApi<DemoStatus>("/v1/demo", undefined, AbortSignal.timeout(10000));
+      polling = false;
       if (stopped) return;
       // An answer from before this visitor's own start would say that no demo is running.
-      if (answer.data && before === starts.current) show(answer.data);
-      else if (!answer.data) setOffline(true);
+      if (before === starts.current) {
+        if (answer.data) show(answer.data);
+        else setOffline(true);
+      }
       if (!document.hidden) {
         timer = setTimeout(poll, busy ? BUSY_POLL_MS : IDLE_POLL_MS);
       }
     }
     const wake = () => {
-      if (!document.hidden) void poll();
+      if (document.hidden) clearTimeout(timer);
+      else void poll();
     };
     timer = setTimeout(poll, busy ? BUSY_POLL_MS : 0);
     document.addEventListener("visibilitychange", wake);
@@ -107,7 +114,7 @@ export function LiveDemo() {
   const service = PRESETS.find((option) => option.id === preset)?.service ?? "";
   return (
     <form id="demo" className="demo" onSubmit={start} aria-labelledby="demo-title">
-      <fieldset disabled={view.stage !== null}>
+      <fieldset disabled={sending || view.stage !== null}>
         <legend id="demo-title">What should go wrong?</legend>
         {PRESETS.map((option) => (
           <label key={option.id} className="choice">
@@ -145,9 +152,12 @@ export function LiveDemo() {
         )}
         <div className="go">
           <button type="submit" disabled={sending || offline || view.disabled}>
-            {view.button}
+            {sending ? "Starting demo…" : view.button}
           </button>
-          <p role="status">{offline ? OFFLINE : (!view.stage && message) || view.note}</p>
+          <p role="status">
+            {offline ? OFFLINE : (!view.stage && message) || view.note}
+            {offline && <> <a href="#examples">See recorded reports</a></>}
+          </p>
         </div>
       </div>
     </form>

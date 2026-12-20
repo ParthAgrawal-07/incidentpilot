@@ -214,30 +214,38 @@ class CriticAgent:
 
     async def _recheck(self, ctx: StepContext, store: dict[str, Evidence]) -> StepResult:
         review = _earlier_review(ctx)
-        extra: dict[str, list[Evidence]] = {}
-        new_findings: list[Finding] = []
-        for pending in review.pending:
-            found = ctx.upstream_findings.get(pending.follow_up, ())
-            extra.setdefault(pending.follow_up, [e for f in found for e in f.evidence])
-        for follow_up in extra:
-            new_findings += ctx.upstream_findings.get(follow_up, ())
-        cited_new, rejected = await self._check(ctx, new_findings, store)
-        rejected = [*review.rejected, *rejected]
-        to_judge: list[tuple[Finding, tuple[Evidence, ...]]] = []
+        # A follow-up can cover several claims. Validate it once, before using any of
+        # its observations to reconsider a different claim.
+        extra: dict[str, dict[str | None, Evidence]] = {}
+        cited_new: list[Finding] = []
+        rejected = list(review.rejected)
+        for follow_up in dict.fromkeys(p.follow_up for p in review.pending):
+            found = ctx.upstream_findings.get(follow_up, ())
+            valid, invalid = await self._check(ctx, found, store)
+            cited_new.extend(valid)
+            rejected.extend(invalid)
+            extra[follow_up] = {e.id: e for f in valid for e in f.evidence}
+
+        to_judge: list[Claimed] = []
         nothing_new: list[RejectedClaim] = []
         for pending in review.pending:
-            more = tuple(e for e in extra[pending.follow_up] if e not in pending.finding.evidence)
+            original = pending.finding.evidence
+            known = {e.id for e in original}
+            more = [e for cid, e in extra[pending.follow_up].items() if cid not in known]
             if not more:
                 nothing_new.append(
                     _rejected(pending.finding, f"{pending.reason}; the follow-up found no more")
                 )
                 continue
-            to_judge.append((pending.finding, (*pending.finding.evidence, *more)))
+            # Even when the original filled the prompt, show at least one new observation.
+            keep = original[: self.max_evidence_per_claim - 1]
+            to_judge.append((pending.finding, (*keep, *more)))
         judge_new = [(f, f.evidence) for f in cited_new]
-        verdicts = await self._judge(ctx, [*to_judge, *judge_new])
+        to_judge.extend(judge_new)
+        verdicts = await self._judge(ctx, to_judge)
         verified = list(review.verified)
         still: list[RejectedClaim] = list(nothing_new)
-        for (finding, _), verdict in zip([*to_judge, *judge_new], verdicts, strict=True):
+        for (finding, _), verdict in zip(to_judge, verdicts, strict=True):
             kept = apply_verdict(finding, verdict, store)
             if kept is not None:
                 verified.append(kept)
@@ -249,7 +257,7 @@ class CriticAgent:
         report = build_report(verified, rejected, _ranking(ctx))
         return StepResult(
             output={
-                "summary": _summary(final, len(review.verified) + len(to_judge) + len(judge_new)),
+                "summary": _summary(final, len(verified) + len(rejected)),
                 "prompt": self._prompt_ref(),
                 "review": final.model_dump(mode="json"),
                 "report": report.to_json(),

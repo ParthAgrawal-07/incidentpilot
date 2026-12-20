@@ -8,6 +8,11 @@ export async function SiteHeader() {
   return (
     <header className="top wrap">
       <Link className="brand" href="/">
+        <svg width="30" height="30" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect width="32" height="32" rx="8" fill="currentColor" />
+          <path d="M5 20h8l3-11 4 14 2-3h5" stroke="var(--canvas)" strokeWidth="2.4"
+            strokeLinejoin="round" strokeLinecap="round" />
+        </svg>
         IncidentPilot
       </Link>
       <nav aria-label="Main">
