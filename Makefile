@@ -6,7 +6,7 @@ SRC := src tests demo tools benchmark comparisons
 	test-unit test-blackbox test-whitebox test-property coverage test-system gui-install \
 	test-gui test-load test-stress test-mutation test-stack test-live \
 	up down demo-up demo-down demo-load demo-smoke dashboards obs-check obs-smoke \
-	bench-list bench-one bench-all bench bench-compare bench-offline profile bench-generate bench-check clean api worker e2e eval-retrieval index \
+	access-key bench-list bench-one bench-all bench bench-compare bench-offline profile bench-generate bench-check clean api worker e2e eval-retrieval index \
 	deploy-up deploy-down deploy-logs deploy-index deploy-smoke deploy-clean
 COMPOSE := docker compose -f demo/docker-compose.yml
 # One-VM deploy (docs/deploy.md). FIXES=1 adds fix proposals and gives the worker Docker;
@@ -108,6 +108,9 @@ check: lint typecheck arch test ## Everything CI runs
 docs-check: ## Parse every Mermaid UML diagram in docs/ (needs Node 20+)
 	cd tools/mermaid-check && npm ci --silent
 	node tools/mermaid-check/check.mjs $$(grep -rl '```mermaid' docs README.md)
+
+access-key: ## Make an access key (ADR-0048): make access-key NAME=parth ROLE=approver [TEAM=platform]
+	uv run python -m incidentpilot.adapters.access_file "$(NAME)" "$(ROLE)" --team "$(or $(TEAM),default)"
 
 sandbox-image: ## Build the fix sandbox image (IP-16): Python, demo deps and pytest only
 	docker build -f sandbox/Dockerfile -t incidentpilot-sandbox:latest .

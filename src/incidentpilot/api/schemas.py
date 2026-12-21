@@ -54,7 +54,13 @@ class DecideFix(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    approver: str = Field(min_length=1, max_length=100, description="Who made the decision.")
+    approver: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=100,
+        description="Who made the decision. Needed with the shared approval token; with an"
+        " access key the key's name is used instead (ADR-0048).",
+    )
     comment: str | None = Field(default=None, max_length=2000)
 
 

@@ -11,10 +11,11 @@ from typing import Annotated
 from uuid import UUID
 
 import httpx
-from fastapi import Depends, FastAPI, Header, Request, Response, status
+from fastapi import Depends, FastAPI, Header, Query, Request, Response, status
 from fastapi.responses import PlainTextResponse, RedirectResponse, StreamingResponse
 from pydantic import SecretStr, ValidationError
 
+from incidentpilot.api.access import audit, member_for, require
 from incidentpilot.api.account_routes import VISITOR, Session, router
 from incidentpilot.api.accounts import AccountService
 from incidentpilot.api.approvals import (
@@ -50,6 +51,8 @@ from incidentpilot.api.service import (
     RunService,
 )
 from incidentpilot.api.webhook import SIGNATURE_HEADER, authorized, bearer_matches
+from incidentpilot.domain.access import AccessList, Action
+from incidentpilot.domain.audit import ALERTMANAGER, AuditEvent, Outcome
 from incidentpilot.domain.fix import Decision
 from incidentpilot.domain.run import Run, RunStatus
 from incidentpilot.orchestrator.caching import prometheus_text
@@ -120,11 +123,15 @@ def create_app(
     demo: DemoService | None = None,
     accounts: AccountService | None = None,
     lifespan: Lifespan | None = None,
+    access: AccessList | None = None,
 ) -> FastAPI:
     """The API. Pass ``service`` directly (tests) or set ``app.state.service`` in ``lifespan``.
 
     The webhook refuses every request (503) when no ``webhook_secret`` is configured, and the
     approve and reject routes refuse every request when no ``approval_token`` is configured.
+    With an ``access`` list (ADR-0048), starting runs and deciding fixes need a member's key
+    with a role that allows it, the shared approval token is no longer accepted, and the
+    audit log can be read by admins.
     """
     app = FastAPI(
         title="IncidentPilot API",
@@ -168,8 +175,13 @@ def create_app(
                 description="Unique per request; a retry with the same key returns the same run.",
             ),
         ] = None,
+        authorization: Annotated[str | None, Header()] = None,
     ) -> RunView:
-        """Plan an investigation of the alert and queue it. Safe to retry with the same key."""
+        """Plan an investigation of the alert and queue it. Safe to retry with the same key.
+
+        With an access list, needs a key with the responder role or higher."""
+        target = f"alert:{body.alert.name}:{body.alert.service}"
+        member = await require(svc, access, authorization, Action.START_RUNS, target)
         key = (idempotency_key or "").strip()
         if not key or len(key) > MAX_KEY_LENGTH:
             raise ProblemError(
@@ -193,6 +205,15 @@ def create_app(
                 headers={"Retry-After": "1"},
             ) from exc
         response.headers["Location"] = f"/v1/runs/{started.run.id}"
+        if started.created:
+            await audit(
+                svc,
+                Action.START_RUNS,
+                Outcome.ALLOWED,
+                member=member,
+                target=f"run:{started.run.id}",
+                detail=target,
+            )
         if not started.created:
             response.status_code = status.HTTP_200_OK
             response.headers["Idempotent-Replayed"] = "true"
@@ -384,7 +405,17 @@ def create_app(
                 "The request is not valid",
                 f"not an Alertmanager webhook payload: {exc.error_count()} error(s)",
             ) from exc
-        return WebhookResult(alerts=await svc.from_alertmanager(payload))
+        result = WebhookResult(alerts=await svc.from_alertmanager(payload))
+        for alert in result.alerts:
+            if alert.run_id is not None and not alert.duplicate:
+                await audit(
+                    svc,
+                    Action.START_RUNS,
+                    Outcome.ALLOWED,
+                    actor=ALERTMANAGER,
+                    target=f"run:{alert.run_id}",
+                )
+        return result
 
     async def decide_fix(
         run_id: UUID,
@@ -393,23 +424,36 @@ def create_app(
         authorization: str | None,
         decision: Decision,
     ) -> RunView:
-        if approval_token is None or not approval_token.get_secret_value():
-            raise ProblemError(
-                503,
-                "approvals-disabled",
-                "Approvals are not configured",
-                "set INCIDENTPILOT_APPROVAL_TOKEN to let people approve or reject fixes",
-            )
-        if not bearer_matches(authorization, approval_token):
-            raise ProblemError(
-                401,
-                "unauthorized",
-                "Missing or wrong approval token",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
+        target = f"run:{run_id}"
+        action = f"fixes:{'approve' if decision is Decision.APPROVED else 'reject'}"
+        if access is not None:
+            member = await member_for(svc, access, authorization, Action.DECIDE_FIXES, target)
+            approver = member.name
+        else:
+            member = None
+            if approval_token is None or not approval_token.get_secret_value():
+                raise ProblemError(
+                    503,
+                    "approvals-disabled",
+                    "Approvals are not configured",
+                    "set INCIDENTPILOT_APPROVAL_TOKEN to let people approve or reject fixes",
+                )
+            if not bearer_matches(authorization, approval_token):
+                await audit(svc, action, Outcome.DENIED, target=target, detail="wrong token")
+                raise ProblemError(
+                    401,
+                    "unauthorized",
+                    "Missing or wrong approval token",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+            if not body.approver:
+                raise ProblemError(
+                    422, "approver-required", "Say who decides", "send approver with your name"
+                )
+            approver = body.approver
         await _load(svc, run_id)
         try:
-            run = await svc.decide(run_id, decision, body.approver, body.comment)
+            run = await svc.decide(run_id, decision, approver, body.comment)
         except NotWaitingError as exc:
             raise ProblemError(
                 409, "not-waiting", "The run is not waiting for a decision", str(exc)
@@ -419,12 +463,51 @@ def create_app(
                 503, "fixes-disabled", "Approving fixes is not configured", str(exc)
             ) from exc
         except ChangeRequestFailedError as exc:
+            await audit(
+                svc,
+                action,
+                Outcome.FAILED,
+                member=member,
+                actor=approver,
+                target=target,
+                detail=str(exc),
+            )
             raise ProblemError(
                 502, "change-request-failed", "The fix could not be put on a branch", str(exc)
             ) from exc
+        await audit(
+            svc,
+            action,
+            Outcome.ALLOWED,
+            member=member,
+            actor=None if member else f"{approver} (shared approval token)",
+            target=target,
+            detail=body.comment,
+        )
         return RunView.of(run)
 
-    decide_responses = problem_responses(401, 404, 409, 422, 502, 503)
+    decide_responses = problem_responses(401, 403, 404, 409, 422, 502, 503)
+
+    @app.get("/v1/audit", tags=["audit"], responses=problem_responses(401, 403, 503))
+    async def read_audit(
+        svc: Service,
+        limit: Annotated[int, Query(ge=1, le=500)] = 100,
+        actor: Annotated[str | None, Query(max_length=100)] = None,
+        action: Annotated[str | None, Query(max_length=50)] = None,
+        authorization: Annotated[str | None, Header()] = None,
+    ) -> list[AuditEvent]:
+        """Who started runs and decided fixes, and what was refused, newest first. Admins only."""
+        if access is None or svc.audit is None:
+            raise ProblemError(
+                503,
+                "audit-disabled",
+                "The audit log cannot be read on this server",
+                "set INCIDENTPILOT_ACCESS_FILE with at least one admin",
+            )
+        member = await member_for(svc, access, authorization, Action.READ_AUDIT, "audit")
+        events = await svc.audit.recent(limit, actor=actor, action=action)
+        await audit(svc, Action.READ_AUDIT, Outcome.ALLOWED, member=member, target="audit")
+        return events
 
     @app.post("/v1/runs/{run_id}/approve", tags=["fixes"], responses=decide_responses)
     async def approve_fix(

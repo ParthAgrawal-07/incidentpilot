@@ -9,6 +9,9 @@ All notable changes, newest first. The format follows
 The first complete release: six one-week sprints, 34 architecture decisions.
 
 ### Added
+- **Team access and audit log** (ADR-0048): named access keys with four roles (viewer,
+  responder, approver, admin) for starting runs and deciding fixes, approvals recorded under
+  the key's name, and an append-only audit log at `GET /v1/audit` for admins.
 - **Slack and PagerDuty** (ADR-0047): a finished run is announced in a Slack channel (incoming
   webhook) and, for critical alerts, as a PagerDuty event with one incident per firing alert.
   Each notice has the cause, how sure, what to do and a link to the run, and never raw evidence.

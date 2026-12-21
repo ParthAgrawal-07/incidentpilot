@@ -239,3 +239,6 @@ test-results/
 /web/next-env.d.ts
 *.tsbuildinfo
 !/web/src/lib/
+
+# Access list of named keys (ADR-0048): hashes only, but kept off git.
+access.json

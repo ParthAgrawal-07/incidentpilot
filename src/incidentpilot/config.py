@@ -155,6 +155,15 @@ class Settings(BaseSettings):
         description="v2 optimizations to turn on, comma-separated (INCIDENTPILOT_OPTIMIZATIONS)."
         " Empty, the default, is v1. Names are the members of Optimization (ADR-0031).",
     )
+    access_file: Path | None = Field(
+        default=None,
+        description="JSON access list of named keys with roles (INCIDENTPILOT_ACCESS_FILE,"
+        " ADR-0048). Set: starting runs and deciding fixes need a member's key, and admins can"
+        " read the audit log. Unset: as before.",
+    )
+    audit_max_events: int = Field(
+        default=10_000, ge=100, description="Audit events kept in memory when there is no database."
+    )
     slack_webhook_url: SecretStr | None = Field(
         default=None,
         description="Slack incoming webhook that hears about every finished run"

@@ -163,3 +163,20 @@ account_runs = Table(
     Column("started_at", DateTime(timezone=True), nullable=False),
     Index("ix_account_runs_account", "account_id", "started_at"),
 )
+
+# Append-only audit log (ADR-0048). Nothing in the app updates or deletes a row.
+audit_events = Table(
+    "audit_events",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("at", DateTime(timezone=True), nullable=False),
+    Column("actor", String(100), nullable=False),
+    Column("role", String(20)),
+    Column("team", String(50)),
+    Column("action", String(50), nullable=False),
+    Column("target", String(200)),
+    Column("outcome", String(10), nullable=False),
+    Column("detail", String(500)),
+    Index("ix_audit_events_at", "at"),
+    Index("ix_audit_events_actor_at", "actor", "at"),
+)

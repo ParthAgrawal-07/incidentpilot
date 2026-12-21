@@ -1,7 +1,8 @@
 """Human approval of a proposed fix (IP-16): the only path from a fix to a branch or PR.
 
 A run whose fix passed its tests in the sandbox waits in WAITING_APPROVAL. A person with the
-approval token calls ``POST /v1/runs/{id}/approve`` or ``/reject``. Approving re-applies the
+approval token (or, with an access list, an approver's own key, ADR-0048) calls
+``POST /v1/runs/{id}/approve`` or ``/reject``. Approving re-applies the
 tested diff to the code as it is now and opens a branch (and a pull request where GitHub is
 configured) through the ChangeRequestPort; nothing is ever merged. Either decision ends the
 run, with the decision, who made it and when stored on the run.
