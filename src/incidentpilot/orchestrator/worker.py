@@ -10,11 +10,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
+import socket
 import time
 from collections.abc import Awaitable, Callable
 
 from incidentpilot.domain.memory import past_incident
 from incidentpilot.domain.notify import notice_of
+from incidentpilot.domain.ports.heartbeat import Heartbeats
 from incidentpilot.domain.ports.incident_memory import IncidentMemory
 from incidentpilot.domain.ports.notifier import Notifier
 from incidentpilot.domain.ports.run_queue import Claim, RunQueue
@@ -24,6 +27,11 @@ from incidentpilot.orchestrator.context import UnknownActionError
 from incidentpilot.orchestrator.scheduler import DagScheduler
 
 logger = logging.getLogger("incidentpilot.worker")
+
+
+def default_worker_id() -> str:
+    """The host name (the container id under Docker) and the process id."""
+    return f"{socket.gethostname()}-{os.getpid()}"
 
 
 class LeaseLostError(RuntimeError):
@@ -51,6 +59,8 @@ class Worker:
         memory: IncidentMemory | None = None,
         notifier: Notifier | None = None,
         public_url: str | None = None,
+        heartbeats: Heartbeats | None = None,
+        worker_id: str | None = None,
     ) -> None:
         renew = lease_ttl_s / 3 if renew_every_s is None else renew_every_s
         if lease_ttl_s <= 0:
@@ -73,6 +83,8 @@ class Worker:
         self.memory = memory
         self.notifier = notifier
         self.public_url = public_url
+        self.heartbeats = heartbeats
+        self.worker_id = worker_id or default_worker_id()
 
     async def submit(self, run: Run) -> None:
         """Checkpoint a new run, then queue it. Saving first means a queued id always loads."""
@@ -159,28 +171,76 @@ class Worker:
         except Exception:
             logger.warning("could not send the notice for run %s", run.id, exc_info=True)
 
-    async def run_forever(self, stop: asyncio.Event) -> int:
+    async def run_forever(self, stop: asyncio.Event, *, drain_s: float = 0.0) -> int:
         """Work until ``stop`` is set; return how many runs this worker finished.
 
-        Expired leases are recovered at start and then once per lease period.
+        Expired leases are recovered at start and then once per lease period. When ``stop`` is
+        set during a run, the run gets ``drain_s`` seconds to finish; after that it is stopped
+        and handed back to the queue at once, so another worker resumes it from its last
+        checkpoint instead of waiting for the lease to expire (ADR-0049).
         """
         finished = 0
         next_recovery = self.monotonic()
+        beating = asyncio.create_task(self._beat_until(stop), name="worker-heartbeat")
+        try:
+            while not stop.is_set():
+                try:
+                    if self.monotonic() >= next_recovery:
+                        if isinstance(self.store, DurableStateStore):
+                            await self.store.dispatch(self.queue)
+                        recovered = await self.queue.recover()
+                        if recovered:
+                            logger.info("put %d abandoned run(s) back on the queue", len(recovered))
+                        next_recovery = self.monotonic() + self.lease_ttl_s
+                    if await self._once_or_drain(stop, drain_s) is not None:
+                        finished += 1
+                except Exception:
+                    logger.exception("worker error; carrying on with the next run")
+                    await self.sleep(min(1.0, self.renew_every_s))
+        finally:
+            beating.cancel()
+            await asyncio.gather(beating, return_exceptions=True)
+            await self._gone()
+        return finished
+
+    async def _once_or_drain(self, stop: asyncio.Event, drain_s: float) -> Run | None:
+        work = asyncio.create_task(self.run_once(), name="worker-run")
+        stopped = asyncio.create_task(stop.wait(), name="worker-stop")
+        try:
+            await asyncio.wait({work, stopped}, return_when=asyncio.FIRST_COMPLETED)
+            if not work.done():
+                logger.info("stopping: the current run gets up to %.0f s to finish", drain_s)
+                done, _ = await asyncio.wait({work}, timeout=drain_s)
+                if not done:
+                    work.cancel()
+                    await asyncio.gather(work, return_exceptions=True)
+                    logger.info("stopping: handed the unfinished run back to the queue")
+                    return None
+            return work.result()
+        finally:
+            stopped.cancel()
+            if not work.done():
+                work.cancel()
+            await asyncio.gather(stopped, work, return_exceptions=True)
+
+    async def _beat_until(self, stop: asyncio.Event) -> None:
+        """Tell the heartbeat store this worker is alive, once per renewal period."""
+        if self.heartbeats is None:
+            return
         while not stop.is_set():
             try:
-                if self.monotonic() >= next_recovery:
-                    if isinstance(self.store, DurableStateStore):
-                        await self.store.dispatch(self.queue)
-                    recovered = await self.queue.recover()
-                    if recovered:
-                        logger.info("put %d abandoned run(s) back on the queue", len(recovered))
-                    next_recovery = self.monotonic() + self.lease_ttl_s
-                if await self.run_once() is not None:
-                    finished += 1
+                await self.heartbeats.beat(self.worker_id, self.lease_ttl_s * 3)
             except Exception:
-                logger.exception("worker error; carrying on with the next run")
-                await self.sleep(min(1.0, self.renew_every_s))
-        return finished
+                logger.warning("could not record the heartbeat of %s", self.worker_id)
+            await self.sleep(self.renew_every_s)
+
+    async def _gone(self) -> None:
+        if self.heartbeats is None:
+            return
+        try:
+            await self.heartbeats.gone(self.worker_id)
+        except Exception:
+            logger.warning("could not remove the heartbeat of %s", self.worker_id)
 
     async def _execute(self, run: Run, claim: Claim) -> Run:
         execution = asyncio.create_task(self.scheduler.execute(run))

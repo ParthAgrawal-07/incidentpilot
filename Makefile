@@ -121,8 +121,8 @@ up: ## Start everything: demo services, observability, alert sink (Grafana on :3
 down: ## Stop everything started by `make up`
 	docker compose down
 
-deploy-up: ## One-VM deploy: the stack plus API, worker, Postgres, Redis on 127.0.0.1 (FIXES=1, PUBLIC=1)
-	$(DEPLOY) up --build --detach --wait
+deploy-up: ## One-VM deploy: the stack plus API, worker, Postgres, Redis on 127.0.0.1 (FIXES=1, PUBLIC=1, WORKERS=n)
+	$(DEPLOY) up --build --detach --wait $(if $(WORKERS),--scale worker=$(WORKERS))
 
 deploy-down: ## Stop the one-VM deploy (data volumes are kept)
 	$(DEPLOY) down

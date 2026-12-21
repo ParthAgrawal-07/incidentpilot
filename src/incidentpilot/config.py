@@ -155,6 +155,14 @@ class Settings(BaseSettings):
         description="v2 optimizations to turn on, comma-separated (INCIDENTPILOT_OPTIMIZATIONS)."
         " Empty, the default, is v1. Names are the members of Optimization (ADR-0031).",
     )
+    worker_drain_s: float = Field(
+        default=25.0,
+        ge=0,
+        le=600,
+        description="On SIGTERM, how long a worker lets its current run finish before handing"
+        " it back to the queue for another worker (INCIDENTPILOT_WORKER_DRAIN_S, ADR-0049)."
+        " Keep it below the container's stop grace period.",
+    )
     access_file: Path | None = Field(
         default=None,
         description="JSON access list of named keys with roles (INCIDENTPILOT_ACCESS_FILE,"

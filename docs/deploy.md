@@ -147,6 +147,20 @@ their demos, so back up Postgres.
 
 A run's page is then `https://<project>.vercel.app/run?run=<run id>`.
 
+## More than one worker (optional)
+
+Runs move between workers safely ([ADR-0049](adr/0049-several-workers-and-api-processes.md)).
+To run two workers on the VM:
+
+```bash
+make deploy-up WORKERS=2
+curl -s localhost:8800/readyz   # lists the live workers
+```
+
+Each worker can use up to 768 MB, so a second one needs more memory than a t4g.medium has
+(for example a t4g.large). A deploy that stops a worker lets its run finish for up to 25 s
+and otherwise hands it to the other worker.
+
 ## Team access and audit log (optional)
 
 Give each person their own key instead of sharing the approval token

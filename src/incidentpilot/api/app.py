@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
@@ -38,6 +39,7 @@ from incidentpilot.api.schemas import (
     AlertmanagerPayload,
     DecideFix,
     Health,
+    Readiness,
     Report,
     RunView,
     StartDemo,
@@ -58,6 +60,7 @@ from incidentpilot.domain.run import Run, RunStatus
 from incidentpilot.orchestrator.caching import prometheus_text
 
 logger = logging.getLogger(__name__)
+READY_TIMEOUT_S = 2.0
 
 IDEMPOTENCY_KEY = "Idempotency-Key"
 MAX_KEY_LENGTH = 255
@@ -148,6 +151,35 @@ def create_app(
     @app.get("/healthz", tags=["health"])
     async def health() -> Health:
         return Health()
+
+    @app.get(
+        "/readyz",
+        tags=["health"],
+        responses={503: {"model": Readiness, "description": "A store does not answer"}},
+    )
+    async def ready(svc: Service, response: Response) -> Readiness:
+        """Ready when every store this process needs answers; for load balancers (ADR-0049).
+
+        ``/healthz`` only says the process is up. Workers are listed but do not decide
+        readiness: an API with no worker still accepts and queues runs."""
+        checks: dict[str, str] = {}
+        for name, probe in svc.probes.items():
+            try:
+                async with asyncio.timeout(READY_TIMEOUT_S):
+                    await probe()
+                checks[name] = "ok"
+            except Exception as exc:
+                checks[name] = type(exc).__name__
+        workers: list[str] | None = None
+        if svc.heartbeats is not None:
+            try:
+                workers = await svc.heartbeats.alive()
+            except Exception as exc:
+                checks["heartbeats"] = type(exc).__name__
+        ok = all(value == "ok" for value in checks.values())
+        if not ok:
+            response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        return Readiness(status="ready" if ok else "not_ready", checks=checks, workers=workers)
 
     @app.get("/metrics", tags=["health"], response_class=PlainTextResponse)
     async def metrics(svc: Service) -> PlainTextResponse:

@@ -9,6 +9,10 @@ All notable changes, newest first. The format follows
 The first complete release: six one-week sprints, 34 architecture decisions.
 
 ### Added
+- **Several workers and API processes** (ADR-0049): a stopped worker lets its run finish for up
+  to 25 s and otherwise hands it back for another worker to resume, workers send heartbeats,
+  `GET /readyz` checks Postgres and Redis and lists live workers, and rate limits count alike
+  across API processes.
 - **Team access and audit log** (ADR-0048): named access keys with four roles (viewer,
   responder, approver, admin) for starting runs and deciding fixes, approvals recorded under
   the key's name, and an append-only audit log at `GET /v1/audit` for admins.
