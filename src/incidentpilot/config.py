@@ -8,6 +8,8 @@ from typing import Annotated, Any
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from incidentpilot.domain.models import Severity
+
 
 class Environment(StrEnum):
     LOCAL = "local"
@@ -153,6 +155,26 @@ class Settings(BaseSettings):
         description="v2 optimizations to turn on, comma-separated (INCIDENTPILOT_OPTIMIZATIONS)."
         " Empty, the default, is v1. Names are the members of Optimization (ADR-0031).",
     )
+    slack_webhook_url: SecretStr | None = Field(
+        default=None,
+        description="Slack incoming webhook that hears about every finished run"
+        " (INCIDENTPILOT_SLACK_WEBHOOK_URL, ADR-0047). Unset: no Slack messages.",
+    )
+    pagerduty_routing_key: SecretStr | None = Field(
+        default=None,
+        description="PagerDuty Events API v2 integration key (INCIDENTPILOT_PAGERDUTY_ROUTING_KEY,"
+        " ADR-0047). Unset: nothing goes to PagerDuty.",
+    )
+    pagerduty_min_severity: Severity = Field(
+        default=Severity.CRITICAL,
+        description="Lowest alert severity whose finished run is sent to PagerDuty.",
+    )
+    public_url: str | None = Field(
+        default=None,
+        description="The API's address as people reach it, for links in notices"
+        " (INCIDENTPILOT_PUBLIC_URL), e.g. https://incidents.example.com.",
+    )
+    notify_timeout_s: float = Field(default=10.0, gt=0, le=60)
     fix_enabled: bool = Field(
         default=False,
         description="Propose fixes for code-caused incidents and test them in a Docker sandbox"
@@ -256,6 +278,18 @@ class Settings(BaseSettings):
     demo_service_url: str = Field(
         default="http://{service}:8000", description="Where the demo services listen."
     )
+
+    @field_validator("public_url")
+    @classmethod
+    def _check_public_url(cls, value: str | None) -> str | None:
+        """Links in Slack and PagerDuty must be plain web addresses, never anything else."""
+        if value is None or not value.strip():
+            return None
+        value = value.strip().rstrip("/")
+        if not value.startswith(("https://", "http://")) or any(c in value for c in "<>| \t"):
+            msg = "INCIDENTPILOT_PUBLIC_URL must be an http(s) address like https://incidents.example.com"
+            raise ValueError(msg)
+        return value
 
     @field_validator("optimizations", mode="before")
     @classmethod

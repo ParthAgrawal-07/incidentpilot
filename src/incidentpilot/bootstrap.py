@@ -34,6 +34,7 @@ from incidentpilot.adapters.memory import (
     InMemoryRunQueue,
     InMemoryStateStore,
 )
+from incidentpilot.adapters.notifiers import Notifications, PagerDutyNotifier, SlackNotifier
 from incidentpilot.adapters.postgres import (
     PgVectorIndex,
     PostgresStateStore,
@@ -71,6 +72,7 @@ from incidentpilot.domain.ports.idempotency import IdempotencyStore
 from incidentpilot.domain.ports.incident_memory import IncidentMemory
 from incidentpilot.domain.ports.injection_classifier import InjectionClassifier
 from incidentpilot.domain.ports.llm_client import LLMClient
+from incidentpilot.domain.ports.notifier import Notifier
 from incidentpilot.domain.ports.run_queue import RunQueue
 from incidentpilot.domain.ports.state_store import StateStore
 from incidentpilot.domain.ports.tool_port import ToolPort
@@ -174,16 +176,45 @@ async def worker_runtime(
         scheduler = DagScheduler(
             handlers, store, events or LoggingEventSink(), SystemClock(), concurrency=concurrency
         )
-        yield Worker(
-            RedisRunQueue(redis),
-            store,
-            scheduler,
-            lease_ttl_s=resolved.lease_ttl_s,
-            memory=incident_memory(engine, resolved),
-        )
+        async with notifier(resolved) as notify:
+            yield Worker(
+                RedisRunQueue(redis),
+                store,
+                scheduler,
+                lease_ttl_s=resolved.lease_ttl_s,
+                memory=incident_memory(engine, resolved),
+                notifier=notify,
+                public_url=resolved.public_url,
+            )
     finally:
         await redis.aclose()
         await engine.dispose()
+
+
+def notifications(settings: Settings, http: httpx.AsyncClient) -> Notifications | None:
+    """Slack and PagerDuty, each only when its secret is set (ADR-0047)."""
+    found: list[Notifier] = []
+    if settings.slack_webhook_url is not None:
+        found.append(SlackNotifier(http, settings.slack_webhook_url))
+    if settings.pagerduty_routing_key is not None:
+        found.append(
+            PagerDutyNotifier(
+                http,
+                settings.pagerduty_routing_key,
+                min_severity=settings.pagerduty_min_severity,
+            )
+        )
+    return Notifications(found, timeout_s=settings.notify_timeout_s) if found else None
+
+
+@asynccontextmanager
+async def notifier(settings: Settings) -> AsyncIterator[Notifier | None]:
+    """The configured notifiers with their own HTTP client, or None when none is set."""
+    if settings.slack_webhook_url is None and settings.pagerduty_routing_key is None:
+        yield None
+        return
+    async with httpx.AsyncClient(timeout=settings.notify_timeout_s) as http:
+        yield notifications(settings, http)
 
 
 @asynccontextmanager
@@ -388,7 +419,13 @@ async def api_runtime(
                 concurrency=resolved.step_concurrency(),
             )
             worker = Worker(
-                queue, store, scheduler, lease_ttl_s=resolved.lease_ttl_s, memory=memory
+                queue,
+                store,
+                scheduler,
+                lease_ttl_s=resolved.lease_ttl_s,
+                memory=memory,
+                notifier=await stack.enter_async_context(notifier(resolved)),
+                public_url=resolved.public_url,
             )
             stop = asyncio.Event()
             task = asyncio.create_task(worker.run_forever(stop), name="local-worker")

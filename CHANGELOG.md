@@ -9,6 +9,9 @@ All notable changes, newest first. The format follows
 The first complete release: six one-week sprints, 34 architecture decisions.
 
 ### Added
+- **Slack and PagerDuty** (ADR-0047): a finished run is announced in a Slack channel (incoming
+  webhook) and, for critical alerts, as a PagerDuty event with one incident per firing alert.
+  Each notice has the cause, how sure, what to do and a link to the run, and never raw evidence.
 - **Sandbox checks** (ADR-0046): the fix sandbox inspects the container Docker created and refuses
   to start one that is less isolated than asked, caps test output at 1 MiB, and runs with its own
   IPC and cgroup namespaces, an init process and the highest out-of-memory score.
