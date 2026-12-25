@@ -8,12 +8,15 @@ its own sessions.
 from __future__ import annotations
 
 import logging
+import time
+from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
 import httpx
 from pydantic import SecretStr
 
+from incidentpilot.adapters.circuit_breaker import CircuitBreaker
 from incidentpilot.domain.accounts import Account
 from incidentpilot.domain.ports.identity import (
     IdentityError,
@@ -44,22 +47,37 @@ _EXPECTED = ("UsernameExistsException", "InvalidParameterException")
 
 
 class CognitoIdentity:
-    def __init__(self, http: httpx.AsyncClient, region: str, client_id: str) -> None:
+    def __init__(
+        self,
+        http: httpx.AsyncClient,
+        region: str,
+        client_id: str,
+        *,
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._http = http
         self._url = f"https://cognito-idp.{region}.amazonaws.com/"
         self._client_id = client_id
+        self._breaker = CircuitBreaker("cognito", monotonic=monotonic)
 
     async def _call(self, operation: str, body: dict[str, Any]) -> dict[str, Any]:
         headers = {
             "Content-Type": "application/x-amz-json-1.1",
             "X-Amz-Target": f"AWSCognitoIdentityProviderService.{operation}",
         }
+        if not self._breaker.allow():
+            raise IdentityError
         try:
             response = await self._http.post(self._url, json=body, headers=headers)
             answer: dict[str, Any] = response.json() if response.content else {}
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning("cognito %s failed: %s", operation, type(exc).__name__)
+            self._breaker.failed()
             raise IdentityError from None
+        if response.is_server_error:
+            self._breaker.failed()
+        else:
+            self._breaker.succeeded()
         if response.is_success:
             return answer
         kind = str(answer.get("__type", "")).rpartition("#")[2]

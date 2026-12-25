@@ -82,6 +82,11 @@ classDiagram
         +acquire(amount)
         +drain()
     }
+    class CircuitBreaker {
+        +allow() bool
+        +succeeded()
+        +failed()
+    }
     class BudgetedLLMClient {
         -LLMClient inner
         -BudgetTracker budget
@@ -106,6 +111,7 @@ classDiagram
     LLMError *-- Attempt
     GroqLLMClient --> GroqCatalog
     GroqLLMClient --> ModelRateLimiter
+    GroqLLMClient *-- CircuitBreaker : one per model
     GroqCatalog *-- ModelSpec
     ModelSpec *-- ModelPrice
     ModelRateLimiter *-- TokenBucket : two per model
@@ -169,6 +175,9 @@ sequenceDiagram
 If every model on the route fails, the client raises `LLMUnavailableError` with all attempts;
 `BudgetedLLMClient` charges whatever tokens those attempts used and re-raises, so a failing
 call still counts against the run's budget.
+
+A model that gives no answer five times in a row (timeout, dropped connection or 5xx) is skipped
+for 30 s, then tried once ([ADR-0052](../adr/0052-time-limits-and-circuit-breakers.md)).
 
 ## How each reply is handled
 
