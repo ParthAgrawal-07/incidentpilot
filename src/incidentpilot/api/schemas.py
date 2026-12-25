@@ -111,6 +111,12 @@ class StepView(BaseModel):
     error: str | None = None
 
 
+def prompts_of(run: Run) -> list[str]:
+    """Every prompt version the run used so far, in step order, each once."""
+    used = [*run.prompts, *(state.output.get("prompt") for state in run.steps.values())]
+    return list(dict.fromkeys(p for p in used if isinstance(p, str)))
+
+
 class RunView(BaseModel):
     """A run as it is now."""
 
@@ -135,7 +141,7 @@ class RunView(BaseModel):
             status=run.status,
             reason=run.reason,
             created_at=run.created_at,
-            prompts=list(run.prompts),
+            prompts=prompts_of(run),
             usage=run.usage,
             budget=run.budget,
             steps=[

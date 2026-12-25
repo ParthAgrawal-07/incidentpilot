@@ -39,8 +39,7 @@ reader. Completed snapshots are self-contained.
 To bypass the model planner for selected alert names, set
 `INCIDENTPILOT_TEMPLATE_ALERTS='["MemoryGrowth","ServiceDown"]'`.
 This opt-in uses the deterministic service and dependency investigation graph.
-The normal planner charges planning and retry usage against the same limits as
-the investigators. Concurrent calls reserve estimated token capacity. Exact token
+Planning and its retry are charged to the run's own budget, like the investigators. Concurrent calls reserve estimated token capacity. Exact token
 and cost totals arrive from the provider after a call, so an individual call can
 still exceed its estimate.
 
@@ -97,6 +96,9 @@ Design: [ADR-0012](adr/0012-mcp-tool-servers.md), diagrams:
 [tools.md](architecture/tools.md).
 
 ## Planning an investigation (IP-12)
+
+A new run has one step, `plan`. The worker that takes the run plans it and adds the planned steps
+([ADR-0051](adr/0051-plan-in-the-worker.md)), so `POST /v1/runs` answers at once.
 
 The planner turns an alert into a task graph of `metrics`, `logs` and `code` steps. The model
 proposes a plan; the domain checks it (known kinds and services, at most 8 steps, no cycles).

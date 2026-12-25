@@ -1,4 +1,4 @@
-"""RunService: the use cases behind the API. Plans a run, saves it and queues it for a worker."""
+"""RunService: the use cases behind the API. Saves a run and queues it; a worker plans it first."""
 
 from __future__ import annotations
 
@@ -7,19 +7,18 @@ import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from pydantic import SecretStr
 
-from incidentpilot.agents.planner import Planner
 from incidentpilot.api.approvals import FixReview, decide
 from incidentpilot.api.schemas import AlertmanagerAlert, AlertmanagerPayload, AlertOutcome
 from incidentpilot.domain.budget import Budget
-from incidentpilot.domain.catalog import ServiceCatalog
 from incidentpilot.domain.events import FixDecided
 from incidentpilot.domain.fix import Decision
 from incidentpilot.domain.memory import past_incident
 from incidentpilot.domain.models import Alert, Severity
+from incidentpilot.domain.plan import planning_graph
 from incidentpilot.domain.ports.audit_log import AuditLog
 from incidentpilot.domain.ports.cache import Cache
 from incidentpilot.domain.ports.clock import Clock
@@ -50,15 +49,7 @@ class KeyReusedError(Exception):
 
 
 class RequestInProgressError(Exception):
-    """The idempotency key's first request is still being planned."""
-
-
-@dataclass(frozen=True)
-class OwnKeys:
-    """What runs that bring their own model API key need (ADR-0037)."""
-
-    store: RunKeyStore
-    planner: Callable[[SecretStr], Planner]
+    """The idempotency key's first request is still being saved."""
 
 
 @dataclass(frozen=True)
@@ -73,8 +64,6 @@ class RunService:
 
     def __init__(
         self,
-        planner: Planner,
-        catalog: ServiceCatalog,
         store: StateStore,
         queue: RunQueue,
         idempotency: IdempotencyStore,
@@ -87,13 +76,11 @@ class RunService:
         memory: IncidentMemory | None = None,
         cache: Cache | None = None,
         alerts_start_runs: bool = True,
-        own_keys: OwnKeys | None = None,
+        own_keys: RunKeyStore | None = None,
         audit: AuditLog | None = None,
         probes: Mapping[str, Probe] | None = None,
         heartbeats: Heartbeats | None = None,
     ) -> None:
-        self.planner = planner
-        self.catalog = catalog
         self.store = store
         self.queue = queue
         self.idempotency = idempotency
@@ -108,6 +95,7 @@ class RunService:
         self.cache = cache
         """The cache optimization's store, whose counters ``GET /metrics`` exports (IP-27)."""
         self.own_keys = own_keys
+        """Where the API keys of runs that bring their own are kept (ADR-0037)."""
         self.audit = audit
         self.probes: Mapping[str, Probe] = probes or {}
         """Checks that the stores this API needs answer, for ``GET /readyz`` (ADR-0049)."""
@@ -125,38 +113,27 @@ class RunService:
         *,
         model_key: SecretStr | None = None,
     ) -> Started:
-        """Plan, save and queue a run for the alert, unless ``key`` already started one.
+        """Save and queue a run for the alert, unless ``key`` already started one. The worker
+        that takes it plans it first (ADR-0051), so this never waits for a model.
 
         Raises KeyReusedError when the key started a run for a different request, and
-        RequestInProgressError while the key's first request is still being planned. With
+        RequestInProgressError while the key's first request is still being saved. With
         ``model_key`` every model call of the run, planning included, uses that API key.
         """
-        planner = self.planner
-        if model_key is not None:
-            if self.own_keys is None:
-                msg = "this server takes no model keys"
-                raise ValueError(msg)
-            planner = self.own_keys.planner(model_key)
+        if model_key is not None and self.own_keys is None:
+            msg = "this server takes no model keys"
+            raise ValueError(msg)
         chosen = budget or self.default_budget
         digest = _digest(alert, chosen)
-        run_id = uuid4()
-        value = f"{run_id} {digest}"
+        run = Run.create(planning_graph(alert), created_at=self.clock.now(), budget=chosen)
+        value = f"{run.id} {digest}"
         held = await self.idempotency.remember(key, value, self.key_ttl_s)
         if held is not None:
             return await self._replay(key, held, digest)
         saved = False
         try:
-            with run_span(
-                run_id,
-                "plan",
-                {"incidentpilot.alert": alert.name, "incidentpilot.service": alert.service},
-            ) as span:
-                plan = await planner.plan(alert, self.catalog, chosen)
-                span.set_attribute("incidentpilot.plan.source", plan.source.value)
-                span.set_attribute("incidentpilot.plan.steps", len(plan.graph.steps))
-            run = plan.start_run(self.clock.now(), chosen, run_id=run_id)
             if model_key is not None and self.own_keys is not None:
-                await self.own_keys.store.put(run.id, model_key)  # before a worker can claim it
+                await self.own_keys.put(run.id, model_key)  # before a worker can claim it
             if isinstance(self.store, DurableStateStore):
                 await self.store.save_for_dispatch(run)
                 saved = True
@@ -171,9 +148,7 @@ class RunService:
             if not saved or not isinstance(self.store, DurableStateStore):
                 await self.idempotency.forget(key, value)
             raise
-        logger.info(
-            "started run %s for %s on %s (%s plan)", run.id, alert.name, alert.service, plan.source
-        )
+        logger.info("started run %s for %s on %s", run.id, alert.name, alert.service)
         return Started(run, created=True)
 
     async def _replay(self, key: str, held: str, digest: str) -> Started:

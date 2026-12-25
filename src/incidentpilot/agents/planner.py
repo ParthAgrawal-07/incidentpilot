@@ -16,6 +16,7 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
+from opentelemetry import trace
 from pydantic import BaseModel, ConfigDict
 
 from incidentpilot.agents.prompts import PromptRegistry
@@ -27,13 +28,22 @@ from incidentpilot.domain.graph import TaskGraph
 from incidentpilot.domain.llm import LLMError, LLMRequest, LLMResponse, LLMTask, Message
 from incidentpilot.domain.memory import PastIncident
 from incidentpilot.domain.models import Alert
-from incidentpilot.domain.plan import PlanError, PlanSpec, StepKind, build_graph, default_plan
+from incidentpilot.domain.plan import (
+    PLAN_ACTION,
+    PLAN_WALL_S,
+    PlanError,
+    PlanSpec,
+    StepKind,
+    build_graph,
+    default_plan,
+)
 from incidentpilot.domain.ports.incident_memory import IncidentMemory
 from incidentpilot.domain.ports.llm_client import LLMClient
 from incidentpilot.domain.ranking import RankingContext
 from incidentpilot.domain.review import with_review
-from incidentpilot.domain.run import Run
+from incidentpilot.domain.run import Run, StepResult
 from incidentpilot.orchestrator.budget_tracker import BudgetTracker
+from incidentpilot.orchestrator.context import StepContext
 from incidentpilot.orchestrator.llm import BudgetedLLMClient
 
 logger = logging.getLogger(__name__)
@@ -138,11 +148,24 @@ class Planner:
         if budget is None:
             return await self._plan(alert, catalog, self._llm)
         tracker = BudgetTracker(budget, Usage(), time.monotonic)
+        plan = await self.plan_within(alert, catalog, tracker, budget.max_wall_s)
+        return plan.model_copy(update={"usage": tracker.usage()})
+
+    async def plan_within(
+        self,
+        alert: Alert,
+        catalog: ServiceCatalog,
+        tracker: BudgetTracker,
+        max_wall_s: float | None,
+    ) -> Plan:
+        """Plan while charging every model call to ``tracker``. The default plan is used when
+        the budget or ``max_wall_s`` runs out, so this always returns a plan."""
+        if alert.name in self._template_alerts:
+            return await self.plan(alert, catalog)
         if tracker.exhausted() is None:
             try:
-                async with asyncio.timeout(budget.max_wall_s):
-                    plan = await self._plan(alert, catalog, BudgetedLLMClient(self._llm, tracker))
-                return plan.model_copy(update={"usage": tracker.usage()})
+                async with asyncio.timeout(max_wall_s):
+                    return await self._plan(alert, catalog, BudgetedLLMClient(self._llm, tracker))
             except (BudgetExceededError, TimeoutError):
                 pass
         fallback = default_plan(alert, catalog, self._max_steps)
@@ -154,7 +177,6 @@ class Planner:
             prompt=self._prompts.get(PROMPT_NAME, self._prompt_version).ref,
             rationale=fallback.rationale,
             problems=("planning budget exhausted",),
-            usage=tracker.usage(),
         )
 
     async def _plan(self, alert: Alert, catalog: ServiceCatalog, llm: LLMClient) -> Plan:
@@ -259,6 +281,45 @@ class Planner:
         if self._early_exit_confidence is None:
             return reviewed
         return with_early_review(reviewed, alert.service, self._early_exit_confidence)
+
+
+class PlanAgent:
+    """Runs a run's first step: plans the investigation and adds its steps (ADR-0051).
+
+    Planning calls the model, so it happens in a worker like every other model call. The API
+    only saves and queues a run with this one step.
+    """
+
+    action = PLAN_ACTION
+
+    def __init__(self, planner: Planner, catalog: ServiceCatalog) -> None:
+        self._planner = planner
+        self._catalog = catalog
+
+    async def __call__(self, ctx: StepContext) -> StepResult:
+        alert = Alert.model_validate(ctx.step.inputs["alert"])
+        plan = await self._planner.plan_within(alert, self._catalog, ctx.budget, PLAN_WALL_S)
+        logger.info(
+            "planned run %s for %s on %s (%s plan, %d steps)",
+            ctx.run_id,
+            alert.name,
+            alert.service,
+            plan.source,
+            len(plan.graph.steps),
+        )
+        span = trace.get_current_span()
+        span.set_attribute("incidentpilot.plan.source", plan.source.value)
+        span.set_attribute("incidentpilot.plan.steps", len(plan.graph.steps))
+        return StepResult(
+            output={
+                "source": plan.source.value,
+                "prompt": plan.prompt,
+                "rationale": plan.rationale,
+                "problems": list(plan.problems),
+                "similar_incidents": list(plan.similar_incidents),
+            },
+            new_steps=plan.graph.steps,
+        )
 
 
 def _describe(alert: Alert, catalog: ServiceCatalog, similar: Sequence[PastIncident] = ()) -> str:

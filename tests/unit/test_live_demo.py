@@ -6,20 +6,16 @@ import asyncio
 import contextlib
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
-from typing import Any
 
 import httpx
 import pytest
 
 from incidentpilot.adapters.demo_environment import HttpDemoEnvironment
-from incidentpilot.adapters.fake_llm import FakeLLM
 from incidentpilot.adapters.memory import (
     InMemoryIdempotencyStore,
     InMemoryRunQueue,
     InMemoryStateStore,
 )
-from incidentpilot.agents.planner import Planner
-from incidentpilot.agents.prompts import PromptRegistry
 from incidentpilot.api import RunService, create_app
 from incidentpilot.api.app import DEMO_VISITOR
 from incidentpilot.api.demo import (
@@ -32,8 +28,7 @@ from incidentpilot.api.demo import (
     UnknownPresetError,
 )
 from incidentpilot.api.schemas import AlertmanagerPayload
-from incidentpilot.api.service import OwnKeys
-from incidentpilot.domain.catalog import ServiceCatalog, ServiceInfo
+from incidentpilot.domain.ports.run_keys import RunKeyStore
 from incidentpilot.domain.run import RunStatus
 
 NOW = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
@@ -81,18 +76,15 @@ class Env:
         *,
         daily_limit: int = 20,
         visitor_limit: int = 3,
-        own_keys: OwnKeys | None = None,
+        own_keys: RunKeyStore | None = None,
         key_check: KeyCheck | None = None,
     ) -> None:
-        names = ("gateway", "orders", "inventory", "payments")
         self.clock = Clock()
         self.store = InMemoryStateStore()
         self.queue = InMemoryRunQueue()
         self.shop = shop or Shop()
         self.stages: list[DemoStage] = []
         self.runs = RunService(
-            Planner(FakeLLM(responder=self._plan), PromptRegistry()),
-            ServiceCatalog.of(*(ServiceInfo(name=name) for name in names)),
             self.store,
             self.queue,
             InMemoryIdempotencyStore(),
@@ -111,11 +103,6 @@ class Env:
             key_check=key_check,
             sleep=self._sleep,
         )
-
-    @staticmethod
-    def _plan(_: Any) -> dict[str, Any]:
-        step = {"id": "logs-payments", "kind": "logs", "service": "payments", "question": "?"}
-        return {"rationale": "look", "steps": [step]}
 
     async def _sleep(self, _: float) -> None:
         current = self.demo.status().current

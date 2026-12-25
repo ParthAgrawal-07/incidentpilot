@@ -19,7 +19,6 @@ from incidentpilot.adapters.access_file import (
     new_member,
 )
 from incidentpilot.adapters.audit import InMemoryAuditLog
-from incidentpilot.adapters.fake_llm import FakeLLM
 from incidentpilot.api import create_app
 from incidentpilot.api.access import bearer
 from incidentpilot.api.approvals import FixReview
@@ -186,7 +185,7 @@ async def test_the_audit_log_keeps_only_the_newest() -> None:
 
 @pytest.fixture
 def runs_env() -> test_api.Env:
-    env = test_api.Env(FakeLLM(responder=lambda _: test_api.PLAN))
+    env = test_api.Env()
     env.service.audit = InMemoryAuditLog()
     return env
 

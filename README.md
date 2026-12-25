@@ -151,6 +151,7 @@ pipeline with a scripted model and Groq's base-plan rate limits simulated
 | No follow-up round once the metrics confirm the cause; v2 on the VM | [0044](docs/adr/0044-fewer-rounds-once-the-cause-is-confirmed.md) |
 | Compare the cause with past incidents; the report in plain words | [0045](docs/adr/0045-past-incidents-and-plain-words.md) |
 | Fixes tested in a locked-down container; only a person approves | [0017](docs/adr/0017-fix-sandbox-and-human-approval.md), [0046](docs/adr/0046-sandbox-checks-what-docker-created.md) |
+| Starting a run never waits for a model: the worker plans it first | [0051](docs/adr/0051-plan-in-the-worker.md) |
 | Several workers and API processes: drain on stop, heartbeats, readiness | [0049](docs/adr/0049-several-workers-and-api-processes.md) |
 | Named access keys with roles; an audit log of starts, decisions and refusals | [0048](docs/adr/0048-team-access-roles-and-audit-log.md) |
 | Production needs a key to start runs; every caller has a request limit | [0050](docs/adr/0050-closed-by-default-and-request-limits.md) |

@@ -10,8 +10,13 @@ classDiagram
     direction LR
     class Planner {
         +plan(alert, catalog) Plan
+        +plan_within(alert, catalog, tracker, max_wall_s) Plan
         -max_steps int
         -prompt_version int?
+    }
+    class PlanAgent {
+        +action = "planner"
+        +call(StepContext) StepResult
     }
     class Plan {
         +TaskGraph graph
@@ -66,6 +71,7 @@ classDiagram
         +complete(request) LLMResponse
     }
 
+    PlanAgent --> Planner : runs the plan step
     Planner --> LLMClient : PLAN task
     Planner --> PromptRegistry
     Planner ..> PlanSpec : asks for
@@ -82,15 +88,18 @@ reads `config/services.yaml`.
 
 ## Planning an alert
 
+A run starts with one step, `plan` (ADR-0051). A worker runs it with `PlanAgent`, which adds the
+planned steps to the run. The caller below is `PlanAgent`, or the benchmark.
+
 ```mermaid
 sequenceDiagram
-    participant C as Caller (run service, IP-14)
+    participant C as Caller (PlanAgent)
     participant P as Planner
     participant R as PromptRegistry
     participant L as LLMClient
     participant D as domain.plan
 
-    C->>P: plan(alert, catalog)
+    C->>P: plan_within(alert, catalog, run budget, 180 s)
     P->>R: get("planner")
     R-->>P: planner/v1
     P->>L: complete(PLAN, system prompt + alert and catalog as JSON)
@@ -111,7 +120,7 @@ sequenceDiagram
             P-->>C: Plan(source=fallback)
         end
     end
-    C->>C: plan.start_run(...) records planner/v1 and the planning cost
+    C->>C: StepResult(new_steps = the graph, output = prompt, source, rationale)
 ```
 
 ## What makes a plan valid
@@ -123,6 +132,7 @@ sequenceDiagram
 | Step ids are lower-case slugs | `'Metrics' is not a valid step id; ...` |
 | Kind is `logs`, `metrics` or `code` | `step 't' has unknown kind 'traces'; known kinds: ...` |
 | Service is catalogued or is the alerting service | `step 'b' investigates unknown service 'billing'; ...` |
+| Step id is not `plan` | `the step id 'plan' is taken; choose another` |
 | Unique ids, known dependencies, no cycles | `dependency cycle: a -> b -> a` |
 
 ## Default plan

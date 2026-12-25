@@ -123,7 +123,7 @@ async def test_a_run_is_one_trace_with_a_span_per_step_agent_tool_and_llm_call(
     assert report["trace_id"] == UUID(run_id).hex
     assert {s.context.trace_id for s in finished} == {UUID(run_id).int}
     assert {
-        "plan",
+        "step plan",
         "llm plan",
         "step logs-payments",
         "agent logs",
@@ -134,12 +134,12 @@ async def test_a_run_is_one_trace_with_a_span_per_step_agent_tool_and_llm_call(
         "llm critique",
     } <= set(named)
 
-    # plan and every step are roots of the run's trace; the rest hang below them
-    for root in ("plan", "step logs-payments", "step critic"):
+    # every step is a root of the run's trace, planning too; the rest hang below them
+    for root in ("step plan", "step logs-payments", "step critic"):
         assert named[root].parent is None
         assert named[root].attributes is not None
         assert named[root].attributes["incidentpilot.run_id"] == run_id
-    assert parent_of(named["llm plan"], finished) is named["plan"]
+    assert parent_of(named["llm plan"], finished) is named["step plan"]
     assert parent_of(named["agent logs"], finished) is named["step logs-payments"]
     assert parent_of(named["tool search_logs"], finished) is named["agent logs"]
     assert parent_of(named["llm summarize"], finished) is named["agent logs"]

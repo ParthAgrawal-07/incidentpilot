@@ -10,7 +10,6 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 
-from incidentpilot.adapters.fake_llm import FakeLLM
 from incidentpilot.adapters.heartbeats import InMemoryHeartbeats
 from incidentpilot.adapters.memory import InMemoryIdempotencyStore, InMemoryRunQueue
 from incidentpilot.api import create_app
@@ -215,7 +214,7 @@ async def test_three_workers_share_a_queue_and_run_each_run_once() -> None:
 
 @pytest.fixture
 def env() -> test_api.Env:
-    return test_api.Env(FakeLLM(responder=lambda _: test_api.PLAN))
+    return test_api.Env()
 
 
 @pytest.fixture

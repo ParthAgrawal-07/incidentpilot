@@ -308,7 +308,7 @@ class DemoService:
         try:
             if run_id is not None and self._runs.own_keys is not None:
                 try:
-                    await self._runs.own_keys.store.forget(run_id)
+                    await self._runs.own_keys.forget(run_id)
                 except Exception:
                     logger.exception("could not remove the demo run key")
             try:

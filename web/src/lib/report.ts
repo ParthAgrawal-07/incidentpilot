@@ -211,7 +211,11 @@ export function levels(steps: RunStep[]): RunStep[][] {
     if (known !== undefined) return known;
     if (seen.has(step.id)) return 0;
     const path = new Set([...seen, step.id]);
-    const before = (step.depends_on ?? []).flatMap((id) => byId.get(id) ?? []);
+    const needs = step.depends_on ?? [];
+    // The first step plans the others (ADR-0051), so it stands in a column before them.
+    const before = (needs.length > 0 || step.id === "plan" ? needs : ["plan"]).flatMap(
+      (id) => byId.get(id) ?? [],
+    );
     const found = Math.max(0, ...before.map((parent) => depth(parent, path) + 1));
     depths.set(step.id, found);
     return found;

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pydantic import ValidationError
 
-from incidentpilot.api.schemas import Report, StepSummary
+from incidentpilot.api.schemas import Report, StepSummary, prompts_of
 from incidentpilot.domain.models import Alert
 from incidentpilot.domain.review import (
     CRITIC_ACTION,
@@ -36,7 +36,6 @@ def build_report(run: Run) -> Report:
         findings = list(verified.findings)
     else:
         findings = sorted(run.findings(), key=lambda f: f.confidence, reverse=True)
-    prompts = list(run.prompts)
     steps: list[StepSummary] = []
     alert: Alert | None = None
     cited = valid = 0
@@ -49,9 +48,6 @@ def build_report(run: Run) -> Report:
         step = run.graph.step(step_id)
         if alert is None and "alert" in step.inputs:
             alert = Alert.model_validate(step.inputs["alert"])
-        prompt = state.output.get("prompt")
-        if isinstance(prompt, str) and prompt not in prompts:
-            prompts.append(prompt)
         service = step.inputs.get("service")
         summary = state.output.get("summary")
         dropped = state.output.get("dropped_claims")
@@ -79,7 +75,7 @@ def build_report(run: Run) -> Report:
         verified=verified,
         steps=steps,
         usage=run.usage,
-        prompts=prompts,
+        prompts=prompts_of(run),
         configuration_guidance=verified.configuration_guidance if verified else None,
         citation_validity=EvidenceQuality(cited=cited, supported=valid),
         evidence_quality=evidence_quality(run.findings(), run.evidence_store(), verified),

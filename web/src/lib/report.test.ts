@@ -60,6 +60,11 @@ describe("the plan", () => {
   it("survives a plan that waits for itself", () => {
     expect(levels([step("a", ["b"]), step("b", ["a"])]).flat()).toHaveLength(2);
   });
+
+  it("puts the planning step before the steps it planned", () => {
+    const columns = levels([step("plan"), step("logs"), step("critic", ["logs"])]);
+    expect(columns.map((column) => column.map(({ id }) => id))).toEqual([["plan"], ["logs"], ["critic"]]);
+  });
 });
 
 describe("log lines and metrics in words", () => {

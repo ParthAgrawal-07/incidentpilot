@@ -13,6 +13,11 @@ The first complete release: six one-week sprints, 34 architecture decisions.
   access list, and every `/v1` caller has a limit per minute (600 reads, 60 writes), shared by
   all API processes, answered with 429 and `Retry-After`.
 
+### Changed
+- **Runs are planned in the worker** (ADR-0051): `POST /v1/runs` and the alert webhook save and
+  queue a run and answer at once; its first step, `plan`, adds the others. The API makes no model
+  call. Upgrade the API and the workers together.
+
 ### Added
 - **Several workers and API processes** (ADR-0049): a stopped worker lets its run finish for up
   to 25 s and otherwise hands it back for another worker to resume, workers send heartbeats,
