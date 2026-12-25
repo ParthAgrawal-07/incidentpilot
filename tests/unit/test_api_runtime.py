@@ -145,11 +145,23 @@ def test_the_default_budget_comes_from_settings() -> None:
 def test_the_command_line_starts_the_api(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[str, dict[str, Any]]] = []
     monkeypatch.setattr("uvicorn.run", lambda target, **kw: calls.append((target, kw)))
+    logs: list[str] = []
+    monkeypatch.setattr("incidentpilot.bootstrap.logs", logs.append)
 
     assert main(["api", "--port", "9999"]) == 0
     assert calls == [
-        ("incidentpilot.bootstrap:create_api", {"factory": True, "host": "127.0.0.1", "port": 9999})
+        (
+            "incidentpilot.bootstrap:create_api",
+            {
+                "factory": True,
+                "host": "127.0.0.1",
+                "port": 9999,
+                "log_config": None,
+                "access_log": False,
+            },
+        )
     ]
+    assert logs == ["api"]
 
 
 def test_the_command_line_needs_a_command() -> None:

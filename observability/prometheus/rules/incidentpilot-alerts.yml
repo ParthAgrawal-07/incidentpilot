@@ -1,0 +1,21 @@
+# Alerts about IncidentPilot itself (ADR-0053). They have no `service` label on purpose: the
+# webhook ignores such alerts, so IncidentPilot never starts an investigation of itself.
+groups:
+  - name: incidentpilot-api
+    rules:
+      - record: incidentpilot:http_request_duration_seconds:p95
+        expr: |
+          histogram_quantile(0.95,
+            sum by (method, route, le) (
+              rate(incidentpilot_http_request_duration_seconds_bucket{job="incidentpilot"}[5m])
+            )
+          )
+
+      - alert: ApiSlow
+        expr: incidentpilot:http_request_duration_seconds:p95 > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.method }} {{ $labels.route }} p95 is {{ $value | humanizeDuration }}"
+          description: "95% of requests should be answered within 1 s; this was not so for 5 minutes."

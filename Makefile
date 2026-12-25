@@ -145,7 +145,8 @@ dashboards: ## Regenerate Grafana dashboards from tools/gen_dashboards.py
 
 obs-check: ## Validate Prometheus config, alert rule unit tests and Alertmanager config (Docker)
 	$(PROMTOOL) check config prometheus.yml
-	$(PROMTOOL) test rules tests/demo-alerts.test.yml
+	$(PROMTOOL) check config --syntax-only scrape/incidentpilot.yml
+	$(PROMTOOL) test rules tests/demo-alerts.test.yml tests/incidentpilot-alerts.test.yml
 	$(AMTOOL) 'sed -e "s|__ALERT_WEBHOOK_URL__|http://alert-sink:8000/alerts|" \
 		-e "s|__ALERT_WEBHOOK_TOKEN__|change-me|" \
 		/a/alertmanager.yml.tmpl > /tmp/am.yml && amtool check-config /tmp/am.yml'

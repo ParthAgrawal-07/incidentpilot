@@ -1,0 +1,9 @@
+# IncidentPilot's own API (ADR-0053). Every API process answers under the name "api".
+scrape_configs:
+  - job_name: incidentpilot
+    scrape_interval: 15s
+    dns_sd_configs:
+      - names: [api]
+        type: A
+        port: 8800
+        refresh_interval: 15s

@@ -11,6 +11,11 @@ alerting:
     - static_configs:
         - targets: ["alertmanager:9093"]
 
+# compose.deploy.yaml mounts incidentpilot.yml here, so IncidentPilot's own API is scraped on the
+# VM; on a laptop, where the API runs outside Compose, there is nothing to find.
+scrape_config_files:
+  - /etc/prometheus/scrape/*.yml
+
 scrape_configs:
   - job_name: demo
     metrics_path: /metrics

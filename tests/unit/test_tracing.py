@@ -14,7 +14,7 @@ import pytest
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
-from opentelemetry.trace import StatusCode
+from opentelemetry.trace import SpanKind, StatusCode
 from pydantic import BaseModel, SecretStr
 
 from incidentpilot.adapters.fake_llm import FakeLLM
@@ -116,7 +116,8 @@ async def test_a_run_is_one_trace_with_a_span_per_step_agent_tool_and_llm_call(
     spans: InMemorySpanExporter,
 ) -> None:
     run_id, report = await run_one_alert()
-    finished = spans.get_finished_spans()
+    # the API's own request spans are separate traces (ADR-0053)
+    finished = tuple(s for s in spans.get_finished_spans() if s.kind is not SpanKind.SERVER)
     named = by_name(finished)
 
     assert report["status"] == "succeeded", report

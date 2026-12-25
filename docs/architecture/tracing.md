@@ -49,6 +49,9 @@ flowchart TB
     trace --> decision
 ```
 
+Each request to the API, health checks aside, is a server span in a trace of its own, and its log
+line has the same `trace_id` ([ADR-0053](../adr/0053-json-logs-and-request-latency.md)).
+
 Each `step` attempt, planning included, and `decision` are root spans of the same trace: they run in
 different processes, possibly hours apart, and need nothing passed between them because the
 trace id comes from the run id.

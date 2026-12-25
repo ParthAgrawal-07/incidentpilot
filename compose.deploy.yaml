@@ -14,6 +14,8 @@ x-logging: &logging
 x-app: &app
   build: { context: ., dockerfile: Dockerfile }
   image: incidentpilot:latest
+  # Alloy ships the logs of containers with this label to Loki (job="incidentpilot").
+  labels: { incidentpilot.app: "true" }
   restart: unless-stopped
   env_file: [.env]
   environment:
@@ -113,6 +115,8 @@ services:
     logging: *logging
   prometheus:
     ports: !override ["127.0.0.1:9090:9090"]
+    # Also scrape IncidentPilot's API, for its p95 latency (ADR-0053).
+    volumes: ["./observability/prometheus/scrape:/etc/prometheus/scrape:ro"]
     logging: *logging
   loki:
     ports: !override ["127.0.0.1:3100:3100"]

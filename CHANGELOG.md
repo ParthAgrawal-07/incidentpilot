@@ -14,6 +14,7 @@ The first complete release: six one-week sprints, 34 architecture decisions.
   all API processes, answered with 429 and `Retry-After`.
 
 ### Fixed
+- `INCIDENTPILOT_LOG_LEVEL` is no longer ignored.
 - The live event stream no longer breaks when a run is quiet for 5 s (ADR-0052).
 
 ### Changed
@@ -25,6 +26,9 @@ The first complete release: six one-week sprints, 34 architecture decisions.
   call. Upgrade the API and the workers together.
 
 ### Added
+- **JSON logs and p95 latency** (ADR-0053): production logs are JSON with the run and trace id, and
+  reach Loki; request durations by route are in `GET /metrics`, with an "IncidentPilot / API"
+  dashboard and an `ApiSlow` alert when a route's p95 stays above 1 s.
 - **Several workers and API processes** (ADR-0049): a stopped worker lets its run finish for up
   to 25 s and otherwise hands it back for another worker to resume, workers send heartbeats,
   `GET /readyz` checks Postgres and Redis and lists live workers, and rate limits count alike
