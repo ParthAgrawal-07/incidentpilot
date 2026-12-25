@@ -14,6 +14,7 @@ from fastapi import APIRouter, Cookie, Depends, Header, Request, Response, statu
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 
 from incidentpilot.api.accounts import SESSION_LIFE, AccountService, HistoryEntry
+from incidentpilot.api.limits import VISITOR
 from incidentpilot.api.problems import ProblemError, problem_responses
 from incidentpilot.domain.accounts import Account
 from incidentpilot.domain.ports.identity import (
@@ -25,7 +26,6 @@ from incidentpilot.domain.ports.identity import (
     WrongCredentialsError,
 )
 
-VISITOR = "X-Demo-Visitor"
 SESSION_COOKIE = "__Host-incidentpilot"
 
 Email = Annotated[

@@ -153,6 +153,7 @@ pipeline with a scripted model and Groq's base-plan rate limits simulated
 | Fixes tested in a locked-down container; only a person approves | [0017](docs/adr/0017-fix-sandbox-and-human-approval.md), [0046](docs/adr/0046-sandbox-checks-what-docker-created.md) |
 | Several workers and API processes: drain on stop, heartbeats, readiness | [0049](docs/adr/0049-several-workers-and-api-processes.md) |
 | Named access keys with roles; an audit log of starts, decisions and refusals | [0048](docs/adr/0048-team-access-roles-and-audit-log.md) |
+| Production needs a key to start runs; every caller has a request limit | [0050](docs/adr/0050-closed-by-default-and-request-limits.md) |
 | Finished runs announced in Slack and PagerDuty, with no raw evidence | [0047](docs/adr/0047-slack-and-pagerduty-notifications.md) |
 | Tool output screened and quoted against prompt injection | [0018](docs/adr/0018-guardrails-and-prompt-injection.md) |
 | Hybrid retrieval over runbooks and past incidents | [0019](docs/adr/0019-hybrid-retrieval-and-incident-memory.md) |
@@ -162,7 +163,7 @@ pipeline with a scripted model and Groq's base-plan rate limits simulated
 | The custom core compared with LangGraph | [0025](docs/adr/0025-langgraph-comparison.md) |
 | v2: named optimizations behind one flag; early exit; log templates; caching | [0031](docs/adr/0031-v2-optimizations-behind-one-flag.md), [0032](docs/adr/0032-early-exit-after-an-early-review.md), [0033](docs/adr/0033-log-template-mining.md), [0034](docs/adr/0034-cache-tool-results-and-model-replies.md) |
 
-All 49 are in [docs/adr](docs/adr/).
+They are all in [docs/adr](docs/adr/).
 
 ## Quick start
 

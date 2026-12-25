@@ -86,3 +86,26 @@ sequenceDiagram
 | responder | yes | yes | | |
 | approver | yes | yes | yes | |
 | admin | yes | yes | yes | yes |
+
+Without an access list everyone may start runs on a laptop and nobody may in production
+(ADR-0050).
+
+## A request over the limit
+
+```mermaid
+sequenceDiagram
+    participant C as Caller
+    participant P as Caddy
+    participant M as RateLimitMiddleware
+    participant R as RequestCounter (Redis)
+    participant A as Route
+    C->>P: GET /v1/runs/{id}
+    P->>M: X-Demo-Visitor, X-Peer-Address
+    M->>R: hit(read, hash of visitor), then hit(read, hash of peer)
+    alt both within the limit, or Redis does not answer
+        M->>A: the request
+        A-->>C: 200
+    else over a limit
+        M-->>C: 429, Retry-After
+    end
+```

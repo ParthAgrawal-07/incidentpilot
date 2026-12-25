@@ -167,7 +167,22 @@ class Settings(BaseSettings):
         default=None,
         description="JSON access list of named keys with roles (INCIDENTPILOT_ACCESS_FILE,"
         " ADR-0048). Set: starting runs and deciding fixes need a member's key, and admins can"
-        " read the audit log. Unset: as before.",
+        " read the audit log. Unset: in production nobody can start a run through the API"
+        " (ADR-0050); elsewhere anyone who reaches it can.",
+    )
+    rate_limit_reads: int = Field(
+        default=600,
+        ge=0,
+        description="GET requests to /v1 per caller and minute (INCIDENTPILOT_RATE_LIMIT_READS,"
+        " ADR-0050). An open run page can send several a second. 0: no limit.",
+    )
+    rate_limit_writes: int = Field(
+        default=60, ge=0, description="POST requests to /v1 per caller and minute. 0: no limit."
+    )
+    rate_limit_webhook: int = Field(
+        default=300,
+        ge=0,
+        description="Alertmanager webhook requests per caller and minute. 0: no limit.",
     )
     audit_max_events: int = Field(
         default=10_000, ge=100, description="Audit events kept in memory when there is no database."

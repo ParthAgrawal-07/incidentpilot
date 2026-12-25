@@ -1,5 +1,13 @@
 # The public side of the one-VM deploy (ADR-0035): reading a run, and the capped live demo
 # (ADR-0036), and accounts (ADR-0038). Anything not listed is a 404: starting runs from your own alerts, the webhook, approvals, metrics and the API docs stay behind the SSH tunnel.
+
+# Who is asking, for the API's limits (ADR-0050): the visitor's address as Vercel saw it, and the
+# address that really connected here, which nobody can make up.
+(caller) {
+	header_up X-Demo-Visitor "{header.X-Vercel-Forwarded-For}"
+	header_up X-Peer-Address "{remote_host}"
+}
+
 {$PUBLIC_HOST} {
 	@run {
 		method GET
@@ -7,6 +15,7 @@
 	}
 	handle @run {
 		reverse_proxy api:8800 {
+			import caller
 			# Send each server-sent event on at once.
 			flush_interval -1
 		}
@@ -17,7 +26,9 @@
 		path /v1/demo
 	}
 	handle @demo {
-		reverse_proxy api:8800
+		reverse_proxy api:8800 {
+			import caller
+		}
 	}
 
 	@demo_start {
@@ -29,8 +40,7 @@
 			max_size 1KB
 		}
 		reverse_proxy api:8800 {
-			# The visitor's address as Vercel saw it, for the per-visitor limit.
-			header_up X-Demo-Visitor "{header.X-Vercel-Forwarded-For}"
+			import caller
 		}
 	}
 
@@ -39,7 +49,9 @@
 		path /v1/account /v1/account/runs
 	}
 	handle @account_read {
-		reverse_proxy api:8800
+		reverse_proxy api:8800 {
+			import caller
+		}
 	}
 
 	@account_write {
@@ -51,7 +63,7 @@
 			max_size 2KB
 		}
 		reverse_proxy api:8800 {
-			header_up X-Demo-Visitor "{header.X-Vercel-Forwarded-For}"
+			import caller
 		}
 	}
 

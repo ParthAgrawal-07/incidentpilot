@@ -12,6 +12,7 @@ import yaml
 
 from incidentpilot.api.app import DEMO_VISITOR, create_app
 from incidentpilot.api.demo import PRESETS
+from incidentpilot.api.limits import PEER
 
 ROOT = Path(__file__).parents[2]
 CADDYFILE = (ROOT / "Caddyfile").read_text()
@@ -78,8 +79,19 @@ def test_the_proxy_lets_through_the_listed_routes_and_nothing_else() -> None:
     known = set(create_app().openapi()["paths"])
     assert _routes("GET") | _routes("POST") <= known
     assert CADDYFILE.count("max_size") == 2
-    assert CADDYFILE.count(f"header_up {DEMO_VISITOR} ") == 2
     assert "respond 404" in CADDYFILE
+
+
+def test_every_api_route_says_who_is_asking() -> None:
+    """ADR-0050: the API limits callers by these two headers, and only the proxy sets them."""
+    snippet = re.search(r"^\(caller\) \{(.*?)\n\}", CADDYFILE, re.DOTALL | re.MULTILINE)
+    assert snippet
+    assert f'header_up {DEMO_VISITOR} "{{header.X-Vercel-Forwarded-For}}"' in snippet.group(1)
+    assert f'header_up {PEER} "{{remote_host}}"' in snippet.group(1)
+    handles = re.findall(r"^\thandle @(\w+) \{(.*?)\n\t\}", CADDYFILE, re.DOTALL | re.MULTILINE)
+    assert len(handles) == CADDYFILE.count("reverse_proxy")
+    for name, body in handles:
+        assert ("import caller" in body) == (name != "health"), name
 
 
 def test_the_site_forwards_the_routes_the_proxy_serves() -> None:

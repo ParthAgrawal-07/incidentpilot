@@ -161,7 +161,10 @@ Each worker can use up to 768 MB, so a second one needs more memory than a t4g.m
 (for example a t4g.large). A deploy that stops a worker lets its run finish for up to 25 s
 and otherwise hands it to the other worker.
 
-## Team access and audit log (optional)
+## Team access and audit log
+
+Without this, alerts still start runs, but nobody can start one with `POST /v1/runs`
+([ADR-0050](adr/0050-closed-by-default-and-request-limits.md)).
 
 Give each person their own key instead of sharing the approval token
 ([ADR-0048](adr/0048-team-access-roles-and-audit-log.md)). On the VM, in the repo folder:
@@ -179,6 +182,12 @@ It prints the key once (hand it over privately) and a line to put in `access.jso
 Set `INCIDENTPILOT_ACCESS_FILE=/repo/access.json` in `.env` and `make deploy-up` again. Roles:
 viewer, responder (start runs), approver (decide fixes), admin (read `GET /v1/audit`). To remove
 someone, delete their line and restart the API. `access.json` is git-ignored.
+
+## Request limits
+
+Each caller may send 600 reads and 60 writes a minute, and gets 429 after that. Change the numbers
+with `INCIDENTPILOT_RATE_LIMIT_READS`, `INCIDENTPILOT_RATE_LIMIT_WRITES` and
+`INCIDENTPILOT_RATE_LIMIT_WEBHOOK`; 0 turns one off.
 
 ## Slack and PagerDuty (optional)
 

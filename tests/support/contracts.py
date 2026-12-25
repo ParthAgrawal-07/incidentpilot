@@ -22,6 +22,7 @@ from incidentpilot.domain.llm import LLMError
 from incidentpilot.domain.ports.event_log import RunEventLog
 from incidentpilot.domain.ports.idempotency import IdempotencyStore
 from incidentpilot.domain.ports.llm_client import LLMClient
+from incidentpilot.domain.ports.request_counter import RequestCounter
 from incidentpilot.domain.ports.run_queue import Claim, RunQueue
 from incidentpilot.domain.ports.state_store import StateStore
 from incidentpilot.domain.run import RunStatus, StepResult, StepState, StepStatus
@@ -369,3 +370,28 @@ class LLMClientContract:
         await scripted(["ok"]).complete(request)
 
         assert request.model_dump() == before
+
+
+class RequestCounterContract:
+    """What every RequestCounter must do. Needs ``counter`` and ``advance`` fixtures."""
+
+    async def test_counts_up_within_the_window(self, counter: RequestCounter) -> None:
+        assert [(await counter.hit("a", 30)).seen for _ in range(3)] == [1, 2, 3]
+
+    async def test_keys_are_counted_apart(self, counter: RequestCounter) -> None:
+        await counter.hit("a", 30)
+        assert (await counter.hit("b", 30)).seen == 1
+
+    async def test_the_window_starts_with_the_first_hit_and_is_not_extended(
+        self, counter: RequestCounter, advance: Advance
+    ) -> None:
+        first = await counter.hit("a", 0.4)
+        await advance(0.2)
+        second = await counter.hit("a", 0.4)
+        assert 0 < second.resets_in_s < first.resets_in_s <= 0.4
+        await advance(0.3)
+        assert (await counter.hit("a", 0.4)).seen == 1
+
+    async def test_hits_at_the_same_time_are_all_counted(self, counter: RequestCounter) -> None:
+        counts = await asyncio.gather(*(counter.hit("a", 30) for _ in range(20)))
+        assert sorted(c.seen for c in counts) == list(range(1, 21))
