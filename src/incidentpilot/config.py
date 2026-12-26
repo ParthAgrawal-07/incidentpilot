@@ -3,7 +3,7 @@
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -49,7 +49,14 @@ class Settings(BaseSettings):
     )
 
     environment: Environment = Environment.LOCAL
-    log_level: str = "INFO"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = Field(
+        default="INFO", description="Least serious log lines to write (INCIDENTPILOT_LOG_LEVEL)."
+    )
+    log_json: bool | None = Field(
+        default=None,
+        description="Write logs as one JSON object per line (INCIDENTPILOT_LOG_JSON, ADR-0053)."
+        " Unset: JSON in production, plain text elsewhere.",
+    )
     groq_api_key: SecretStr | None = Field(
         default=None,
         validation_alias="GROQ_API_KEY",
@@ -330,6 +337,16 @@ class Settings(BaseSettings):
         if isinstance(value, str):
             return frozenset(part.strip() for part in value.split(",") if part.strip())
         return value
+
+    @field_validator("log_level", mode="before")
+    @classmethod
+    def _upper(cls, value: Any) -> Any:
+        return value.strip().upper() if isinstance(value, str) else value
+
+    def json_logs(self) -> bool:
+        if self.log_json is None:
+            return self.environment is Environment.PRODUCTION
+        return self.log_json
 
     def optimized(self, optimization: Optimization) -> bool:
         """Whether one v2 optimization is on."""

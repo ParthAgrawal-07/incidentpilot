@@ -31,6 +31,7 @@ TRACER_NAME = "incidentpilot"
 
 _provider: TracerProvider | None = None
 _run_trace_id: ContextVar[int | None] = ContextVar("incidentpilot_run_trace_id", default=None)
+_run_id: ContextVar[UUID | None] = ContextVar("incidentpilot_run_id", default=None)
 
 
 def use_tracer_provider(provider: TracerProvider | None) -> None:
@@ -53,6 +54,21 @@ def current_run_trace_id() -> int | None:
     return _run_trace_id.get()
 
 
+def current_run_id() -> UUID | None:
+    """The run this task is working on, for its log lines."""
+    return _run_id.get()
+
+
+@contextmanager
+def working_on(run_id: UUID) -> Iterator[None]:
+    """Marks everything inside, tasks it starts included, as work on this run."""
+    token = _run_id.set(run_id)
+    try:
+        yield
+    finally:
+        _run_id.reset(token)
+
+
 @contextmanager
 def run_span(
     run_id: UUID, name: str, attributes: Mapping[str, str | int] | None = None
@@ -60,11 +76,14 @@ def run_span(
     """A top-level span of a run, in the run's trace whatever span is current."""
     token = _run_trace_id.set(trace_id_of(run_id))
     try:
-        with tracer().start_as_current_span(
-            name,
-            context=Context(),  # a root: no parent from the API request or an earlier step
-            attributes={"incidentpilot.run_id": str(run_id), **(attributes or {})},
-        ) as span:
+        with (
+            working_on(run_id),
+            tracer().start_as_current_span(
+                name,
+                context=Context(),  # a root: no parent from the API request or an earlier step
+                attributes={"incidentpilot.run_id": str(run_id), **(attributes or {})},
+            ) as span,
+        ):
             yield span
     finally:
         _run_trace_id.reset(token)

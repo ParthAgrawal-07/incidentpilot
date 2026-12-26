@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Checks a running one-VM deploy (`make deploy-up`, docs/deploy.md) without calling the LLM:
 # the API answers, the worker stays up, git can read the mounted checkout, Alertmanager can
-# reach the API's webhook with the shared secret, Postgres indexes the runbooks, a span from the
-# app reaches Jaeger under its run's trace id, a run event written by the worker can be read by
-# the API, the run page is served, and no port but the public proxy's (ADR-0035) is open beyond
-# 127.0.0.1.
+# reach the API's webhook with the shared secret, Prometheus scrapes the API, Postgres indexes
+# the runbooks, a span from the app reaches Jaeger under its run's trace id, a run event written
+# by the worker can be read by the API, the run page is served, and no port but the public
+# proxy's (ADR-0035) is open beyond 127.0.0.1.
 set -euo pipefail
 
 COMPOSE=(docker compose -f compose.yaml -f compose.deploy.yaml)
@@ -51,6 +51,17 @@ check "Alertmanager sends alerts to the API"
   /tmp/alertmanager.yml
 "${COMPOSE[@]}" exec -T alertmanager wget -qO- http://api:8800/healthz >/dev/null
 ok
+
+check "Prometheus scrapes the API for its p95 latency"
+for _ in $(seq 1 30); do
+  up=$("${COMPOSE[@]}" exec -T prometheus wget -qO- \
+    'http://127.0.0.1:9090/api/v1/query?query=up%7Bjob%3D%22incidentpilot%22%7D' \
+    | python3 -c 'import json,sys; print(sum(r["value"][1] == "1" for r in json.load(sys.stdin)["data"]["result"]))')
+  [ "$up" -ge 1 ] && break
+  sleep 2
+done
+[ "$up" -ge 1 ] || { echo "no API process is up in Prometheus"; exit 1; }
+ok "$up up"
 
 check "runbooks indexed in Postgres (pgvector)"
 indexed=$("${COMPOSE[@]}" exec -T worker python -m incidentpilot index 2>&1 | tail -n 1)

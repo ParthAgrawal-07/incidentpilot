@@ -1,0 +1,52 @@
+# promtool unit tests for the alerts about IncidentPilot itself: make obs-check.
+rule_files:
+  - ../rules/incidentpilot-alerts.yml
+
+evaluation_interval: 30s
+
+tests:
+  - name: ApiSlow fires for the slow route only, after 5 minutes
+    interval: 30s
+    input_series:
+      - series: 'incidentpilot_http_request_duration_seconds_bucket{job="incidentpilot", instance="a", method="GET", route="/v1/audit", status="200", le="1.0"}'
+        values: "0x40"
+      - series: 'incidentpilot_http_request_duration_seconds_bucket{job="incidentpilot", instance="a", method="GET", route="/v1/audit", status="200", le="2.5"}'
+        values: "0+10x40"
+      - series: 'incidentpilot_http_request_duration_seconds_bucket{job="incidentpilot", instance="a", method="GET", route="/v1/audit", status="200", le="+Inf"}'
+        values: "0+10x40"
+      - series: 'incidentpilot_http_request_duration_seconds_bucket{job="incidentpilot", instance="a", method="POST", route="/v1/runs", status="202", le="0.1"}'
+        values: "0+10x40"
+      - series: 'incidentpilot_http_request_duration_seconds_bucket{job="incidentpilot", instance="a", method="POST", route="/v1/runs", status="202", le="+Inf"}'
+        values: "0+10x40"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: ApiSlow
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ApiSlow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              method: GET
+              route: /v1/audit
+            exp_annotations:
+              summary: "GET /v1/audit p95 is 2.425s"
+              description: "95% of requests should be answered within 1 s; this was not so for 5 minutes."
+
+  - name: p95 counts every API process together
+    interval: 30s
+    input_series:
+      - series: 'incidentpilot_http_request_duration_seconds_bucket{job="incidentpilot", instance="a", method="GET", route="/v1/demo", status="200", le="0.1"}'
+        values: "0+10x40"
+      - series: 'incidentpilot_http_request_duration_seconds_bucket{job="incidentpilot", instance="a", method="GET", route="/v1/demo", status="200", le="+Inf"}'
+        values: "0+10x40"
+      - series: 'incidentpilot_http_request_duration_seconds_bucket{job="incidentpilot", instance="b", method="GET", route="/v1/demo", status="200", le="0.1"}'
+        values: "0+10x40"
+      - series: 'incidentpilot_http_request_duration_seconds_bucket{job="incidentpilot", instance="b", method="GET", route="/v1/demo", status="200", le="+Inf"}'
+        values: "0+10x40"
+    promql_expr_test:
+      - expr: round(incidentpilot:http_request_duration_seconds:p95, 0.001)
+        eval_time: 10m
+        exp_samples:
+          - labels: '{method="GET", route="/v1/demo"}'
+            value: 0.095

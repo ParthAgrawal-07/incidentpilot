@@ -54,6 +54,7 @@ from incidentpilot.api.service import (
     RunNotFoundError,
     RunService,
 )
+from incidentpilot.api.telemetry import TRACING, RequestMetrics, TelemetryMiddleware
 from incidentpilot.api.webhook import SIGNATURE_HEADER, authorized, bearer_matches
 from incidentpilot.domain.access import AccessList, Action
 from incidentpilot.domain.audit import ALERTMANAGER, AuditEvent, Outcome
@@ -148,13 +149,16 @@ def create_app(
         version=_version(),
         summary="Start incident investigations and read their evidence-backed reports.",
         lifespan=lifespan,
+        telemetry=TRACING,
     )
     app.state.service = service
     app.state.demo = demo
     app.state.accounts = accounts
     app.state.limits = limits
     app.add_middleware(DeadlineMiddleware, timeout_s=request_timeout_s)
-    app.add_middleware(RateLimitMiddleware)  # added last, so it runs first
+    app.add_middleware(RateLimitMiddleware)
+    requests = RequestMetrics()
+    app.add_middleware(TelemetryMiddleware, metrics=requests)  # added last, so it runs first
     install_problem_handlers(app)
     app.include_router(router)
 
@@ -193,9 +197,12 @@ def create_app(
 
     @app.get("/metrics", tags=["health"], response_class=PlainTextResponse)
     async def metrics(svc: Service) -> PlainTextResponse:
-        """Cache hits and misses in Prometheus' text format (IP-27); zeros while it is off."""
+        """In Prometheus' text format: how long this process's requests took by route
+        (ADR-0053), and cache hits and misses (IP-27), zeros while the cache is off."""
         counters = await svc.cache.counters() if svc.cache is not None else {}
-        return PlainTextResponse(prometheus_text(counters), media_type="text/plain; version=0.0.4")
+        return PlainTextResponse(
+            prometheus_text(counters) + requests.text(), media_type="text/plain; version=0.0.4"
+        )
 
     @app.post(
         "/v1/runs",

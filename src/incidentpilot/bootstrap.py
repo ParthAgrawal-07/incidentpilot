@@ -31,6 +31,7 @@ from incidentpilot.adapters.groq.key_check import GroqKeyCheck
 from incidentpilot.adapters.groq.prompt_guard import GroqPromptGuard
 from incidentpilot.adapters.heartbeats import InMemoryHeartbeats, RedisHeartbeats
 from incidentpilot.adapters.incident_memory import RetrievalIncidentMemory
+from incidentpilot.adapters.json_logs import setup_logging
 from incidentpilot.adapters.mcp import McpToolPort, stdio_server
 from incidentpilot.adapters.memory import (
     InMemoryIdempotencyStore,
@@ -118,6 +119,14 @@ class Container:
 
     settings: Settings
     incidents: IncidentService
+
+
+def logs(process: str, settings: Settings | None = None) -> None:
+    """Set up this process's log lines (ADR-0053); ``process`` is api, worker or index."""
+    resolved = settings or Settings()
+    setup_logging(
+        f"incidentpilot-{process}", level=resolved.log_level, as_json=resolved.json_logs()
+    )
 
 
 def build_container(settings: Settings | None = None) -> Container:

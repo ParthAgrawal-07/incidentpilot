@@ -116,7 +116,8 @@ live page at http://localhost:8800/ui?run=<run id> (ADR-0024), Jaeger at
 http://localhost:16686 (each run's `trace_id` opens its trace, ADR-0023) and the demo gateway
 at http://localhost:8080. To watch a real investigation, break a demo service
 (see [demo/README.md](../demo/README.md)) and wait for the alert, or follow the logs with
-`make deploy-logs`.
+`make deploy-logs`. The "IncidentPilot / API" dashboard in Grafana shows the API's p95 latency, its
+errors, and the API's and worker's JSON log lines; filter those by `run_id` to follow one run.
 
 ## Public site on Vercel (optional)
 

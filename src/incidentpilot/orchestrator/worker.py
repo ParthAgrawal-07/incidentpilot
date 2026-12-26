@@ -25,6 +25,7 @@ from incidentpilot.domain.ports.state_store import DurableStateStore, StaleClaim
 from incidentpilot.domain.run import Run, RunStatus
 from incidentpilot.orchestrator.context import UnknownActionError
 from incidentpilot.orchestrator.scheduler import DagScheduler
+from incidentpilot.orchestrator.tracing import working_on
 
 logger = logging.getLogger("incidentpilot.worker")
 
@@ -100,6 +101,10 @@ class Worker:
         claim = await self.queue.claim(self.lease_ttl_s, self.wait_s)
         if claim is None:
             return None
+        with working_on(claim.run_id):
+            return await self._claim_and_work(claim)
+
+    async def _claim_and_work(self, claim: Claim) -> Run | None:
         if isinstance(self.store, DurableStateStore):
             try:
                 async with self.store.claim_scope(claim, self.queue, self.lease_ttl_s):

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import logging
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -18,12 +17,19 @@ def main(argv: list[str] | None = None) -> int:
         "index", help="index runbooks and resolved incidents for hybrid search (needs Postgres)"
     )
     args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    from incidentpilot.bootstrap import logs
+
+    logs(args.command)
     if args.command == "api":
         import uvicorn
 
         uvicorn.run(
-            "incidentpilot.bootstrap:create_api", factory=True, host=args.host, port=args.port
+            "incidentpilot.bootstrap:create_api",
+            factory=True,
+            host=args.host,
+            port=args.port,
+            log_config=None,  # uvicorn's lines go through our handler too
+            access_log=False,  # the API writes its own line per request, without addresses
         )
         return 0
     if args.command == "index":

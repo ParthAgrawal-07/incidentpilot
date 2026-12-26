@@ -1,4 +1,5 @@
-// Ship the JSON logs of every container labelled incidentpilot.demo=true to Loki.
+// Ship the JSON logs of the demo services (label incidentpilot.demo=true, job="demo") and of
+// IncidentPilot's own API and worker on the VM (incidentpilot.app=true, job="incidentpilot").
 
 discovery.docker "demo" {
   host = "unix:///var/run/docker.sock"
@@ -30,12 +31,43 @@ loki.source.docker "demo" {
   forward_to    = [loki.process.json.receiver]
 }
 
+discovery.docker "app" {
+  host = "unix:///var/run/docker.sock"
+
+  filter {
+    name   = "label"
+    values = ["incidentpilot.app=true"]
+  }
+}
+
+discovery.relabel "app" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+
+  rule {
+    target_label = "job"
+    replacement  = "incidentpilot"
+  }
+}
+
+loki.source.docker "app" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.app.targets
+  relabel_rules = discovery.relabel.app.rules
+  forward_to    = [loki.process.json.receiver]
+}
+
 loki.process "json" {
-  // Lift level into a label for filtering; keep trace_id as structured metadata.
+  // Lift level into a label for filtering; keep the ids as structured metadata.
   stage.json {
     expressions = {
       level    = "level",
       trace_id = "trace_id",
+      run_id   = "run_id",
     }
   }
 
@@ -44,7 +76,7 @@ loki.process "json" {
   }
 
   stage.structured_metadata {
-    values = { trace_id = "" }
+    values = { trace_id = "", run_id = "" }
   }
 
   forward_to = [loki.write.local.receiver]
