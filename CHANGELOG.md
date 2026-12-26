@@ -26,6 +26,9 @@ The first complete release: six one-week sprints, 34 architecture decisions.
   call. Upgrade the API and the workers together.
 
 ### Added
+- **Several API processes** (ADR-0056): `DEPLOY_APIS=2` runs two behind a Caddy load balancer. The
+  live demo's progress moved to Redis, so any of them can show it, and processes that start
+  together no longer race to migrate the database.
 - **A calmer website**: grey placeholders while the history and a live run load, the demo shows its
   first stage the moment you press the button (and takes it back if it did not start), nothing
   jumps when the server's answer arrives, evidence search waits for a pause in the typing, and

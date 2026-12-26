@@ -14,7 +14,7 @@
 		path_regexp ^/v1/runs/[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}(/report|/report\.md|/events)?$
 	}
 	handle @run {
-		reverse_proxy api:8800 {
+		reverse_proxy {$API_UPSTREAM:api:8800} {
 			import caller
 			# Send each server-sent event on at once.
 			flush_interval -1
@@ -26,7 +26,7 @@
 		path /v1/demo
 	}
 	handle @demo {
-		reverse_proxy api:8800 {
+		reverse_proxy {$API_UPSTREAM:api:8800} {
 			import caller
 		}
 	}
@@ -39,7 +39,7 @@
 		request_body {
 			max_size 1KB
 		}
-		reverse_proxy api:8800 {
+		reverse_proxy {$API_UPSTREAM:api:8800} {
 			import caller
 		}
 	}
@@ -49,7 +49,7 @@
 		path /v1/account /v1/account/runs
 	}
 	handle @account_read {
-		reverse_proxy api:8800 {
+		reverse_proxy {$API_UPSTREAM:api:8800} {
 			import caller
 		}
 	}
@@ -62,7 +62,7 @@
 		request_body {
 			max_size 2KB
 		}
-		reverse_proxy api:8800 {
+		reverse_proxy {$API_UPSTREAM:api:8800} {
 			import caller
 		}
 	}
@@ -72,7 +72,7 @@
 		path /healthz
 	}
 	handle @health {
-		reverse_proxy api:8800
+		reverse_proxy {$API_UPSTREAM:api:8800}
 	}
 
 	handle {

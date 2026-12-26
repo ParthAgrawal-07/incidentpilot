@@ -13,6 +13,8 @@ services:
     environment:
       # The public DNS name of this VM. Caddy gets and renews its TLS certificate.
       PUBLIC_HOST: ${PUBLIC_HOST:?set PUBLIC_HOST in .env}
+      # The API itself, or the load balancer in front of several (compose.balanced.yaml).
+      API_UPSTREAM: ${API_UPSTREAM:-api:8800}
     ports: ["80:80", "443:443"]
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
