@@ -16,10 +16,13 @@ class ComposeLoader(yaml.SafeLoader):
     """Knows the tags with which one Compose file changes an earlier one."""
 
 
-ComposeLoader.add_constructor("!reset", lambda _loader, _node: "reset")
-ComposeLoader.add_constructor(
-    "!override", lambda loader, node: loader.construct_sequence(node, deep=True)
-)
+def _sequence(loader: yaml.SafeLoader, node: yaml.Node) -> list[Any]:
+    assert isinstance(node, yaml.SequenceNode)
+    return list(loader.construct_sequence(node, deep=True))
+
+
+ComposeLoader.add_constructor("!reset", _sequence)
+ComposeLoader.add_constructor("!override", _sequence)
 
 
 def _services(name: str) -> dict[str, Any]:
@@ -46,7 +49,7 @@ def _command(target: str, *variables: str) -> str:
 
 def test_the_balancer_takes_over_the_apis_only_port(balanced: dict[str, Any]) -> None:
     deploy = _services("compose.deploy.yaml")
-    assert balanced["api"] == {"ports": "reset"}
+    assert balanced["api"] == {"ports": []}
     assert balanced["balancer"]["ports"] == deploy["api"]["ports"]
     assert balanced["balancer"]["logging"] == deploy["api"]["logging"]
     assert balanced["balancer"]["mem_limit"]
