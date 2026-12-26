@@ -26,6 +26,9 @@ The first complete release: six one-week sprints, 34 architecture decisions.
   call. Upgrade the API and the workers together.
 
 ### Added
+- **Daily backups that are tested** (ADR-0055): the one-VM deploy saves Postgres every day and
+  before each automatic deploy, restores each backup into a scratch database before it counts, and
+  keeps 14. `make deploy-backup`, `deploy-backups` and `deploy-restore`.
 - **Pages, batches and Brotli** (ADR-0054): the run history has "Show older", the audit log can be
   read to its beginning, a history page takes 5 queries instead of 121, and reports are sent
   compressed.

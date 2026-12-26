@@ -164,6 +164,21 @@ def test_fixes_overlay_gives_docker_only_to_the_worker(fixes: dict[str, dict[str
     assert fixes["api"]["user"].startswith("${HOST_UID:?")
 
 
+def test_backups_are_made_with_the_servers_own_tools_and_outlive_the_volumes(
+    deploy: dict[str, dict[str, Any]],
+) -> None:
+    backup = deploy["backup"]
+    assert backup["image"] == deploy["postgres"]["image"]  # pg_dump must not be older
+    env = backup["environment"]
+    assert env["PGHOST"] == "postgres"
+    assert env["PGUSER"] == deploy["postgres"]["environment"]["POSTGRES_USER"]
+    assert env["PGDATABASE"] == deploy["postgres"]["environment"]["POSTGRES_DB"]
+    assert env["PGPASSWORD"] == "${POSTGRES_PASSWORD:?}"
+    # A folder and not a volume, and outside the checkout that the app containers can read.
+    assert "${BACKUP_DIR:-../incidentpilot-backups}:/backups" in backup["volumes"]
+    assert "ports" not in backup
+
+
 def test_secrets_are_required_and_documented(deploy: dict[str, dict[str, Any]]) -> None:
     text = DEPLOY.read_text()
     example = (ROOT / ".env.example").read_text()

@@ -78,7 +78,7 @@ def vm(tmp_path: Path) -> Path:
     git(origin, "config", "user.email", "test@example.org")
     (origin / ".gitignore").write_text(".env\n")
     (origin / "Makefile").write_text(
-        "deploy-up deploy-smoke deploy-clean:\n"
+        "deploy-backup deploy-up deploy-smoke deploy-clean:\n"
         "\t@echo $@ $$(cat version) PUBLIC=$(PUBLIC) FIXES=$(FIXES) >> ../calls\n"
         '\t@test "$$(cat version):$@" != "new:$$(cat ../fail)"\n'
     )
@@ -122,6 +122,7 @@ def test_deploy_exact_commit_with_selected_overlays(vm: Path, public: str, fixes
     assert git(vm, "rev-parse", "HEAD") == target
     assert (vm / ".env").read_text() == "EXAMPLE=keep"
     assert (vm.parent / "calls").read_text().splitlines() == [
+        f"deploy-backup new PUBLIC={public.strip('0')} FIXES={fixes.strip('0')}",
         f"deploy-up new PUBLIC={public.strip('0')} FIXES={fixes.strip('0')}",
         "deploy-smoke new PUBLIC= FIXES=",
         "deploy-clean new PUBLIC= FIXES=",
@@ -155,6 +156,14 @@ def test_bad_release_restores_previous_checkout_but_fails_the_job(vm: Path, fail
         "deploy-up old PUBLIC=1 FIXES=",
         "deploy-smoke old PUBLIC= FIXES=",
     ]
+
+
+def test_without_a_backup_nothing_is_deployed(vm: Path) -> None:
+    old = git(vm, "rev-parse", "HEAD")
+    (vm.parent / "fail").write_text("deploy-backup")
+    assert deploy(vm, git(vm.parent / "origin", "rev-parse", "HEAD")) != 0
+    assert git(vm, "rev-parse", "HEAD") == old
+    assert (vm.parent / "calls").read_text().splitlines() == ["deploy-backup new PUBLIC=1 FIXES="]
 
 
 def test_stale_ci_and_dirty_checkout_do_not_touch_services(vm: Path) -> None:
