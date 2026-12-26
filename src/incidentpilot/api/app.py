@@ -24,6 +24,7 @@ from incidentpilot.api.approvals import (
     FixesDisabledError,
     NotWaitingError,
 )
+from incidentpilot.api.deadline import REQUEST_TIMEOUT_S, DeadlineMiddleware
 from incidentpilot.api.demo import (
     DemoBusyError,
     DemoLimitError,
@@ -130,6 +131,7 @@ def create_app(
     access: AccessList | None = None,
     open_starts: bool = True,
     limits: ApiLimits | None = None,
+    request_timeout_s: float = REQUEST_TIMEOUT_S,
 ) -> FastAPI:
     """The API. Pass ``service`` directly (tests) or set ``app.state.service`` in ``lifespan``.
 
@@ -138,7 +140,8 @@ def create_app(
     With an ``access`` list (ADR-0048), starting runs and deciding fixes need a member's key
     with a role that allows it, the shared approval token is no longer accepted, and the
     audit log can be read by admins. With no list, ``open_starts`` False (production, ADR-0050)
-    refuses ``POST /v1/runs`` instead of leaving it open. ``limits`` caps requests per caller.
+    refuses ``POST /v1/runs`` instead of leaving it open. ``limits`` caps requests per caller,
+    and a request that takes over ``request_timeout_s`` is answered with 504 (ADR-0052).
     """
     app = FastAPI(
         title="IncidentPilot API",
@@ -150,7 +153,8 @@ def create_app(
     app.state.demo = demo
     app.state.accounts = accounts
     app.state.limits = limits
-    app.add_middleware(RateLimitMiddleware)
+    app.add_middleware(DeadlineMiddleware, timeout_s=request_timeout_s)
+    app.add_middleware(RateLimitMiddleware)  # added last, so it runs first
     install_problem_handlers(app)
     app.include_router(router)
 

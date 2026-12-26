@@ -66,6 +66,9 @@ sequenceDiagram
     API-->>C: findings, root cause, evidence, verified report
 ```
 
+A request that takes over 30 s is answered with 504 `request-timeout`, except the event stream,
+approving or rejecting a fix and deleting an account (ADR-0052).
+
 Once the critic has run (IP-15), the report's `reviewed` is true, its findings and root cause
 are the verified ones, and `verified` holds the full `RootCauseReport` with rejected claims and
 a timeline. `GET /v1/runs/{id}/report.md` returns the same report as Markdown.

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from importlib.resources import files
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Connection
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy import Connection, NullPool
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
 _SYNC_PREFIXES = ("postgresql://", "postgres://", "postgresql+psycopg2://", "postgresql+psycopg://")
 
@@ -20,9 +22,40 @@ def async_url(url: str) -> str:
     return url
 
 
-def create_engine(url: str, *, pool_size: int = 5) -> AsyncEngine:
-    """Async engine with connection health checks, for the state store."""
-    return create_async_engine(async_url(url), pool_size=pool_size, pool_pre_ping=True)
+CONNECT_TIMEOUT_S = 5.0
+POOL_TIMEOUT_S = 10.0
+QUERY_TIMEOUT_S = 15.0
+
+
+def create_engine(
+    url: str, *, pool_size: int = 5, query_timeout_s: float | None = QUERY_TIMEOUT_S
+) -> AsyncEngine:
+    """Async engine with connection health checks and time limits (ADR-0052).
+
+    Connecting, waiting for a free connection and every statement fail after a while instead of
+    hanging. ``query_timeout_s`` None is for batch jobs that read a lot at once.
+    """
+    return create_async_engine(
+        async_url(url),
+        pool_size=pool_size,
+        pool_pre_ping=True,
+        pool_timeout=POOL_TIMEOUT_S,
+        connect_args={"timeout": CONNECT_TIMEOUT_S, "command_timeout": query_timeout_s},
+    )
+
+
+@asynccontextmanager
+async def _unhurried(engine: AsyncEngine) -> AsyncIterator[AsyncConnection]:
+    """A transaction on a connection of its own to the same database, with no statement limit:
+    building an index on a large table can take minutes."""
+    own = create_async_engine(
+        engine.url, poolclass=NullPool, connect_args={"timeout": CONNECT_TIMEOUT_S}
+    )
+    try:
+        async with own.begin() as connection:
+            yield connection
+    finally:
+        await own.dispose()
 
 
 def alembic_config(url: str | None = None) -> Config:
@@ -35,14 +68,14 @@ def alembic_config(url: str | None = None) -> Config:
 
 
 async def migrate(engine: AsyncEngine, revision: str = "head") -> None:
-    """Upgrade the database to ``revision`` (default: the latest) using this engine."""
+    """Upgrade the database to ``revision`` (default: the latest)."""
 
     def upgrade(connection: Connection) -> None:
         config = alembic_config()
         config.attributes["connection"] = connection
         command.upgrade(config, revision)
 
-    async with engine.begin() as connection:
+    async with _unhurried(engine) as connection:
         await connection.run_sync(upgrade)
 
 
@@ -54,5 +87,5 @@ async def downgrade(engine: AsyncEngine, revision: str = "base") -> None:
         config.attributes["connection"] = connection
         command.downgrade(config, revision)
 
-    async with engine.begin() as connection:
+    async with _unhurried(engine) as connection:
         await connection.run_sync(run)

@@ -13,7 +13,13 @@ The first complete release: six one-week sprints, 34 architecture decisions.
   access list, and every `/v1` caller has a limit per minute (600 reads, 60 writes), shared by
   all API processes, answered with 429 and `Retry-After`.
 
+### Fixed
+- The live event stream no longer breaks when a run is quiet for 5 s (ADR-0052).
+
 ### Changed
+- **Time limits and circuit breakers** (ADR-0052): requests, Postgres and Redis calls end after a
+  while instead of hanging, and a Groq model or Cognito that fails five times in a row is skipped
+  for 30 s.
 - **Runs are planned in the worker** (ADR-0051): `POST /v1/runs` and the alert webhook save and
   queue a run and answer at once; its first step, `plan`, adds the others. The API makes no model
   call. Upgrade the API and the workers together.

@@ -4,7 +4,8 @@ For each request: pick the route for the task, then for each model on it (primar
 make up to ``attempts_per_model`` calls. Between calls it waits on a client-side rate
 limiter, honours ``retry-after`` on HTTP 429, and backs off with full jitter on timeouts and
 5xx. A reply that is not valid JSON for the requested schema, a model Groq has retired, or a
-wait longer than ``max_retry_wait_s`` moves on to the next model. Errors that another try
+wait longer than ``max_retry_wait_s`` moves on to the next model. A model that did not answer
+five times in a row is skipped for 30 s (its circuit breaker, ADR-0052). Errors that another try
 cannot fix (bad key, bad parameters) raise LLMRequestError at once.
 
 Every attempt is recorded with its tokens and cost, so the budget is charged for failed
@@ -18,6 +19,7 @@ import asyncio
 import json
 import logging
 import random as _random
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from decimal import Decimal
@@ -26,6 +28,7 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, SecretStr, ValidationError
 
+from incidentpilot.adapters.circuit_breaker import CircuitBreaker
 from incidentpilot.adapters.groq.catalog import DEFAULT_CATALOG, GroqCatalog, ModelSpec
 from incidentpilot.adapters.rate_limit import ModelRateLimiter
 from incidentpilot.domain.llm import (
@@ -55,6 +58,8 @@ class _Outcome:
     attempt: Attempt
     value: BaseModel | None = None
     retry_same_model: bool = False
+    no_answer: bool = False
+    """A timeout, a dropped connection or a 5xx: what the model's circuit breaker counts."""
     wait_s: float | None = None
     """Server-requested wait (retry-after), if any."""
 
@@ -75,6 +80,7 @@ class GroqLLMClient:
         base_url: str = GROQ_BASE_URL,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         random: Callable[[], float] = _random.random,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         if not api_key.get_secret_value():
             msg = "the Groq API key is empty"
@@ -95,6 +101,9 @@ class GroqLLMClient:
         self._url = base_url.rstrip("/") + "/chat/completions"
         self._sleep = sleep
         self._random = random
+        self._breakers = {
+            name: CircuitBreaker(name, monotonic=monotonic) for name in catalog.models
+        }
 
     def __repr__(self) -> str:
         return f"GroqLLMClient(url={self._url!r}, models={sorted(self.catalog.models)!r})"
@@ -102,10 +111,17 @@ class GroqLLMClient:
     async def complete[T: BaseModel](self, request: LLMRequest[T]) -> LLMResponse[T]:
         attempts: list[Attempt] = []
         for spec in self.catalog.route(request.task):
+            breaker = self._breakers[spec.name]
             for number in range(1, self._attempts_per_model + 1):
+                if not breaker.allow():
+                    break
                 await self._limiter.acquire(spec.name, _estimate_tokens(request, spec))
                 outcome = await self._call(spec, request)
                 attempts.append(outcome.attempt)
+                if outcome.no_answer:
+                    breaker.failed()
+                else:
+                    breaker.succeeded()
                 if outcome.value is not None:
                     return LLMResponse[T](
                         value=outcome.value,  # type: ignore[arg-type]  # validated as T
@@ -143,10 +159,10 @@ class GroqLLMClient:
             )
         except httpx.TimeoutException:
             log.warning("%s timed out", spec.name)
-            return _Outcome(Attempt(model=spec.name, outcome="unavailable"), retry_same_model=True)
+            return _no_answer(spec)
         except httpx.TransportError as exc:
             log.warning("could not reach %s: %s", spec.name, type(exc).__name__)
-            return _Outcome(Attempt(model=spec.name, outcome="unavailable"), retry_same_model=True)
+            return _no_answer(spec)
         return self._interpret(spec, request, response)
 
     def _interpret(
@@ -164,7 +180,7 @@ class GroqLLMClient:
             )
         if status >= httpx.codes.INTERNAL_SERVER_ERROR:
             log.warning("%s returned HTTP %d", spec.name, status)
-            return _Outcome(Attempt(model=spec.name, outcome="unavailable"), retry_same_model=True)
+            return _no_answer(spec)
         if status != httpx.codes.OK:
             return self._client_error(spec, response)
         return self._parse(spec, request, response)
@@ -213,6 +229,11 @@ class GroqLLMClient:
             )
             return _Outcome(_attempt(spec, "bad_output", usage, cost))
         return _Outcome(_attempt(spec, "ok", usage, cost), value=value)
+
+
+def _no_answer(spec: ModelSpec) -> _Outcome:
+    attempt = Attempt(model=spec.name, outcome="unavailable")
+    return _Outcome(attempt, retry_same_model=True, no_answer=True)
 
 
 def _attempt(spec: ModelSpec, outcome: Any, usage: TokenUsage, cost: Decimal) -> Attempt:

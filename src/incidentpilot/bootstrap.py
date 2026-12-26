@@ -49,6 +49,7 @@ from incidentpilot.adapters.postgres import (
 from incidentpilot.adapters.postgres.accounts import PostgresAccountStore
 from incidentpilot.adapters.postgres.audit import PostgresAuditLog
 from incidentpilot.adapters.redis_cache import RedisCache
+from incidentpilot.adapters.redis_client import redis_client
 from incidentpilot.adapters.redis_event_log import RedisRunEventLog
 from incidentpilot.adapters.redis_idempotency import RedisIdempotencyStore
 from incidentpilot.adapters.redis_queue import RedisRunQueue
@@ -64,6 +65,7 @@ from incidentpilot.agents.prompts import PromptRegistry
 from incidentpilot.agents.registry import agent_registry
 from incidentpilot.api import RunService, create_app
 from incidentpilot.api.accounts import AccountService
+from incidentpilot.api.app import EVENTS_WAIT_S
 from incidentpilot.api.approvals import FixReview
 from incidentpilot.api.demo import DemoService
 from incidentpilot.api.limits import ApiLimits, Group
@@ -154,7 +156,7 @@ async def index_documents(settings: Settings | None = None) -> tuple[int, int]:
     if resolved.database_url is None:
         msg = "INCIDENTPILOT_DATABASE_URL is not set"
         raise RuntimeError(msg)
-    engine = create_engine(resolved.database_url.get_secret_value())
+    engine = create_engine(resolved.database_url.get_secret_value(), query_timeout_s=None)
     try:
         await migrate(engine)
         search = retriever(PgVectorIndex(engine))
@@ -187,7 +189,7 @@ async def worker_runtime(
         msg = "INCIDENTPILOT_DATABASE_URL is not set"
         raise RuntimeError(msg)
     engine = create_engine(resolved.database_url.get_secret_value())
-    redis = Redis.from_url(resolved.redis_url.get_secret_value())
+    redis = redis_client(resolved.redis_url.get_secret_value())
     try:
         await migrate(engine)
         store = PostgresStateStore(engine)
@@ -486,7 +488,7 @@ async def api_runtime(
         else:
             engine = create_engine(resolved.database_url.get_secret_value())
             stack.push_async_callback(engine.dispose)
-            redis = Redis.from_url(resolved.redis_url.get_secret_value())
+            redis = redis_client(resolved.redis_url.get_secret_value())
             stack.push_async_callback(redis.aclose)
             await migrate(engine)
             store, queue = PostgresStateStore(engine), RedisRunQueue(redis)
@@ -495,7 +497,11 @@ async def api_runtime(
             probes = {"postgres": partial(ping_postgres, engine), "redis": redis.ping}
             idempotency = RedisIdempotencyStore(redis)
             keys = run_keys(resolved, redis) if resolved.demo_enabled else None
-            log = event_log(redis, resolved)
+            waiting = redis_client(
+                resolved.redis_url.get_secret_value(), blocks_for_s=EVENTS_WAIT_S
+            )
+            stack.push_async_callback(waiting.aclose)
+            log = event_log(waiting, resolved)
             memory = incident_memory(engine, resolved)
             cache = run_cache(resolved, redis)
 
@@ -534,7 +540,7 @@ async def limits_runtime(settings: Settings, runs: RunService) -> AsyncIterator[
     if settings.database_url is None:
         yield ApiLimits(counter, runs.idempotency, runs.clock, per_minute)
         return
-    redis = Redis.from_url(settings.redis_url.get_secret_value())
+    redis = redis_client(settings.redis_url.get_secret_value())
     try:
         counter = RedisRequestCounter(redis)
         yield ApiLimits(counter, runs.idempotency, runs.clock, per_minute)
@@ -647,7 +653,7 @@ async def run_worker(settings: Settings | None = None) -> int:
 
 
 async def _work(resolved: Settings, clock: Clock, stop: asyncio.Event) -> int:
-    redis = Redis.from_url(resolved.redis_url.get_secret_value())
+    redis = redis_client(resolved.redis_url.get_secret_value())
     try:
         events = FanOutEventSink([LoggingEventSink(), event_log(redis, resolved)])
         return await _work_with(resolved, events, clock, stop)
@@ -664,7 +670,7 @@ async def _work_with(
         injection_classifier(resolved) as screen,
         httpx.AsyncClient(timeout=resolved.llm_timeout_s) as http,
     ):
-        redis = Redis.from_url(resolved.redis_url.get_secret_value())
+        redis = redis_client(resolved.redis_url.get_secret_value())
         cache = run_cache(resolved, redis)
         engine = memory_engine(resolved)
         memory = incident_memory(engine, resolved) if engine is not None else None
