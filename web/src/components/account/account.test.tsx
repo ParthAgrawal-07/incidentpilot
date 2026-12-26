@@ -2,6 +2,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { nextPage } from "@/lib/api";
 import type { HistoryEntry } from "@/lib/types";
 
 import { DeleteAccount } from "./DeleteAccount";
@@ -93,6 +94,53 @@ it("lists runs with what each one found", () => {
   expect(first?.textContent).toContain("Took 42 seconds");
   expect(second?.textContent).toContain("It did not name a root cause.");
   expect(second?.textContent).toContain("Ended early");
+});
+
+it("shows older investigations, once each, until there are no more", async () => {
+  const run = (id: string, day: number): HistoryEntry => ({
+    run_id: id,
+    preset: "charges-fail",
+    title: `Run ${id}`,
+    started_at: `2026-12-${day}T12:00:00Z`,
+    status: "succeeded",
+    finding: "a cause",
+    seconds: 40,
+  });
+  const pages: Record<string, Response> = {
+    "/v1/account/runs?before=a": new Response(JSON.stringify([run("r2", 19), run("r3", 18)]), {
+      headers: { Link: '</v1/account/runs?before=b>; rel="next"' },
+    }),
+    "/v1/account/runs?before=b": new Response(JSON.stringify([run("r4", 17)])),
+  };
+  const down = vi.fn(async (path: string) => pages[path] ?? new Response(null, { status: 503 }));
+  vi.stubGlobal("fetch", down);
+  const names = () => screen.getAllByRole("link").map((link) => link.querySelector("b")?.textContent);
+
+  const { rerender } = render(<HistoryList runs={[run("r1", 20), run("r2", 19)]} older="/v1/account/runs?before=a" />);
+  await press("Show older");
+  expect(names()).toEqual(["Run r1", "Run r2", "Run r3"]);
+
+  // A new run pushes r2 off the first page; it stays in the list.
+  rerender(<HistoryList runs={[run("r0", 21), run("r1", 20)]} older="/v1/account/runs?before=z" />);
+  expect(names()).toEqual(["Run r0", "Run r1", "Run r2", "Run r3"]);
+  await press("Show older");
+  expect(names()).toEqual(["Run r0", "Run r1", "Run r2", "Run r3", "Run r4"]);
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
+it("says when older investigations could not load, and lets you try again", async () => {
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }));
+  render(<HistoryList runs={[]} older="/v1/account/runs?before=a" />);
+  await press("Show older");
+  expect(screen.getByRole("status").textContent).toContain("could not load");
+  expect(screen.getByRole("button", { name: "Show older" })).toBeTruthy();
+});
+
+it("follows a next page only on this site", () => {
+  expect(nextPage('</v1/account/runs?limit=2&before=x>; rel="next"')).toBe("/v1/account/runs?limit=2&before=x");
+  expect(nextPage('<//evil.example/x>; rel="next"')).toBeNull();
+  expect(nextPage('<https://evil.example/x>; rel="next"')).toBeNull();
+  expect(nextPage(null)).toBeNull();
 });
 
 it("deletes nothing without the right password", async () => {

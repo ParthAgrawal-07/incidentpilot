@@ -154,6 +154,7 @@ pipeline with a scripted model and Groq's base-plan rate limits simulated
 | Starting a run never waits for a model: the worker plans it first | [0051](docs/adr/0051-plan-in-the-worker.md) |
 | Several workers and API processes: drain on stop, heartbeats, readiness | [0049](docs/adr/0049-several-workers-and-api-processes.md) |
 | Named access keys with roles; an audit log of starts, decisions and refusals | [0048](docs/adr/0048-team-access-roles-and-audit-log.md) |
+| Long lists in pages, runs loaded in batches, Brotli for reports | [0054](docs/adr/0054-pages-batches-and-compression.md) |
 | JSON logs, request spans and an alert on the API's p95 latency | [0053](docs/adr/0053-json-logs-and-request-latency.md) |
 | Time limits on every call; circuit breakers for Groq and Cognito | [0052](docs/adr/0052-time-limits-and-circuit-breakers.md) |
 | Production needs a key to start runs; every caller has a request limit | [0050](docs/adr/0050-closed-by-default-and-request-limits.md) |

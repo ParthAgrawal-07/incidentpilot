@@ -5,6 +5,7 @@ from typing import Protocol
 from uuid import UUID
 
 from incidentpilot.domain.accounts import Account, StartedRun
+from incidentpilot.domain.paging import Mark
 
 
 class AccountStore(Protocol):
@@ -22,8 +23,10 @@ class AccountStore(Protocol):
 
     async def add_run(self, account_id: UUID, run: StartedRun) -> None: ...
 
-    async def runs(self, account_id: UUID, limit: int) -> list[StartedRun]:
-        """Newest first."""
+    async def runs(
+        self, account_id: UUID, limit: int, before: Mark | None = None
+    ) -> list[StartedRun]:
+        """Newest first, at most ``limit``, all older than ``before``."""
         ...
 
     async def delete(self, account_id: UUID) -> None:
