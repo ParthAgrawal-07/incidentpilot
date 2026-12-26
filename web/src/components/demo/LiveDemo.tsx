@@ -89,7 +89,7 @@ export function LiveDemo() {
       setMessage("That does not look like a Groq key. It starts with gsk_.");
       return;
     }
-    setSending(true);
+    setSending(true); // shows the first stage at once; a refusal below takes it back
     setMessage("");
     const body = ownKey ? { preset, groq_api_key: ownKey } : { preset };
     const answer = await callApi<DemoStatus>("/v1/demo/runs", body);
@@ -109,12 +109,15 @@ export function LiveDemo() {
     }
   }
 
-  const view = demoView(status ?? { current: null, own_key: false, error: null }, mine);
+  const known = status ?? { current: null, own_key: false, error: null };
+  const view = sending
+    ? demoView({ ...known, current: { preset, stage: "warming_up", run_id: null } }, true)
+    : demoView(known, mine);
   const at = STAGES.findIndex((stage) => stage.id === view.stage);
   const service = PRESETS.find((option) => option.id === preset)?.service ?? "";
   return (
     <form id="demo" className="demo" onSubmit={start} aria-labelledby="demo-title">
-      <fieldset disabled={sending || view.stage !== null}>
+      <fieldset disabled={view.stage !== null}>
         <legend id="demo-title">What should go wrong?</legend>
         {PRESETS.map((option) => (
           <label key={option.id} className="choice">
@@ -131,28 +134,28 @@ export function LiveDemo() {
             </span>
           </label>
         ))}
-        {status?.own_key && (
-          <OwnKey open={keyOpen} value={key} onOpen={setKeyOpen} onChange={setKey} />
-        )}
+        <div className="own-key-space">
+          {status?.own_key && (
+            <OwnKey open={keyOpen} value={key} onOpen={setKeyOpen} onChange={setKey} />
+          )}
+        </div>
       </fieldset>
       <div className="live">
         <ServiceMap picked={service} stage={view.stage} />
-        {view.stage && (
-          <ol className="steps">
-            {STAGES.map((stage, i) => (
-              <li
-                key={stage.id}
-                className={i < at ? "done" : i === at ? "now" : undefined}
-                aria-current={i === at ? "step" : undefined}
-              >
-                {stage.label}
-              </li>
-            ))}
-          </ol>
-        )}
+        <ol className="steps">
+          {STAGES.map((stage, i) => (
+            <li
+              key={stage.id}
+              className={i < at ? "done" : i === at ? "now" : undefined}
+              aria-current={i === at ? "step" : undefined}
+            >
+              {stage.label}
+            </li>
+          ))}
+        </ol>
         <div className="go">
-          <button type="submit" disabled={sending || offline || view.disabled}>
-            {sending ? "Starting demo…" : view.button}
+          <button type="submit" disabled={offline || view.disabled}>
+            {view.button}
           </button>
           <p role="status">
             {offline ? OFFLINE : (!view.stage && message) || view.note}

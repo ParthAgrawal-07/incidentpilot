@@ -5,6 +5,7 @@ import { Citations } from "@/components/run/Citations";
 import { EvidenceItem } from "@/components/run/EvidenceItem";
 import { alternatives, headline, readable, sourceName, story, type CitedEvidence } from "@/lib/report";
 import type { Report } from "@/lib/types";
+import { useDebounced } from "@/lib/useDebounced";
 
 interface ReportPartProps {
   report: Report;
@@ -94,6 +95,8 @@ export function Story({ report, index, onOpen }: ReportPartProps) {
   );
 }
 
+const SEARCH_PAUSE_MS = 200;
+
 interface EvidenceListProps extends Omit<ReportPartProps, "onOpen"> {
   opened: ReadonlySet<string>;
   onToggle: (key: string, open: boolean) => void;
@@ -102,7 +105,8 @@ interface EvidenceListProps extends Omit<ReportPartProps, "onOpen"> {
 }
 
 export function EvidenceList({ report, index, opened, onToggle, search, onSearch }: EvidenceListProps) {
-  const query = search.trim().toLowerCase();
+  // The box follows every key; the list waits for a pause, because evidence can be long.
+  const query = useDebounced(search, SEARCH_PAUSE_MS).trim().toLowerCase();
   const items = [...index.values()].filter((item) =>
     !query || [item.source, sourceName(item.source), item.id, item.query, item.summary, ...item.citedBy]
       .some((text) => text?.toLowerCase().includes(query)),
