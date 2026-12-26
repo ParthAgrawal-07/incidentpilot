@@ -9,13 +9,13 @@ read the run, so a long run does not rewrite every earlier step's evidence on ea
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Table, delete, func, select, update
+from sqlalchemy import Row, Table, delete, func, select, update
 from sqlalchemy.dialects.postgresql import Insert, insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
@@ -33,6 +33,8 @@ from incidentpilot.domain.run import Run, RunStatus, StepResult
 
 HEADER = "\x00header"
 """Key of the header's digest among a run's step digests (no step id starts with NUL)."""
+BATCH = 50
+"""Runs read together by ``load_runs``: whole runs, evidence included, are held in memory."""
 MAX_REMEMBERED_RUNS = 1024
 """Runs whose written digests are kept; older ones are written in full on their next save."""
 
@@ -116,30 +118,22 @@ class PostgresStateStore:
 
     async def load_run(self, run_id: UUID) -> Run | None:
         async with self._engine.connect() as connection:
-            header = await connection.scalar(select(runs.c.document).where(runs.c.id == run_id))
-            if header is None:
-                return None
-            steps = (
-                await connection.execute(select(run_steps).where(run_steps.c.run_id == run_id))
-            ).all()
-            findings = await _items(connection, run_findings, run_id)
-            evidence = await _items(connection, run_evidence, run_id)
-        run = from_rows(
-            header,
-            (
-                StepRows(
-                    step_id=row.step_id,
-                    position=row.position,
-                    definition=row.definition,
-                    state=row.state,
-                    findings=tuple(findings.get(row.step_id, ())),
-                    evidence=tuple(evidence.get(row.step_id, ())),
-                )
-                for row in steps
-            ),
-        )
-        self._remember(run.id, to_rows(run))
+            run = (await _load(connection, [run_id])).get(run_id)
+        if run is not None:
+            self._remember(run.id, to_rows(run))
         return run
+
+    async def load_runs(self, run_ids: Sequence[UUID]) -> list[Run]:
+        """Four queries for every ``BATCH`` runs, however many steps they have (ADR-0054)."""
+        found: dict[UUID, Run] = {}
+        async with self._engine.connect() as connection:
+            for start in range(0, len(run_ids), BATCH):
+                found |= await _load(connection, run_ids[start : start + BATCH])
+        for run_id in found:
+            # Working out what each row held is only worth it for a run about to be saved.
+            # Without it, a save after this writes the whole run, which is always right.
+            self._written.pop(run_id, None)
+        return [found[run_id] for run_id in run_ids if run_id in found]
 
     async def runs_with_status(self, *statuses: RunStatus) -> list[Run]:
         """Every run in one of these statuses, oldest first (for indexing, not for workers)."""
@@ -150,8 +144,7 @@ class PostgresStateStore:
         )
         async with self._engine.connect() as connection:
             ids = (await connection.scalars(query)).all()
-        loaded = [await self.load_run(run_id) for run_id in ids]
-        return [run for run in loaded if run is not None and run.status in statuses]
+        return [run for run in await self.load_runs(ids) if run.status in statuses]
 
     async def get_step_result(self, key: str) -> StepResult | None:
         async with self._engine.connect() as connection:
@@ -214,16 +207,46 @@ async def _write_step(connection: AsyncConnection, run_id: UUID, step: StepRows)
             )
 
 
+async def _load(connection: AsyncConnection, run_ids: Sequence[UUID]) -> dict[UUID, Run]:
+    headers = (
+        await connection.execute(select(runs.c.id, runs.c.document).where(runs.c.id.in_(run_ids)))
+    ).all()
+    if not headers:
+        return {}
+    steps: dict[UUID, list[Row[Any]]] = {}
+    for row in await connection.execute(select(run_steps).where(run_steps.c.run_id.in_(run_ids))):
+        steps.setdefault(row.run_id, []).append(row)
+    findings = await _items(connection, run_findings, run_ids)
+    evidence = await _items(connection, run_evidence, run_ids)
+    return {
+        run_id: from_rows(
+            document,
+            (
+                StepRows(
+                    step_id=row.step_id,
+                    position=row.position,
+                    definition=row.definition,
+                    state=row.state,
+                    findings=tuple(findings.get((run_id, row.step_id), ())),
+                    evidence=tuple(evidence.get((run_id, row.step_id), ())),
+                )
+                for row in steps.get(run_id, ())
+            ),
+        )
+        for run_id, document in headers
+    }
+
+
 async def _items(
-    connection: AsyncConnection, table: Table, run_id: UUID
-) -> dict[str, list[dict[str, Any]]]:
-    """A run's findings or evidence, grouped by step, each in order."""
+    connection: AsyncConnection, table: Table, run_ids: Sequence[UUID]
+) -> dict[tuple[UUID, str], list[dict[str, Any]]]:
+    """The runs' findings or evidence, grouped by run and step, each in order."""
     rows = await connection.execute(
-        select(table.c.step_id, table.c.item)
-        .where(table.c.run_id == run_id)
-        .order_by(table.c.step_id, table.c.position)
+        select(table.c.run_id, table.c.step_id, table.c.item)
+        .where(table.c.run_id.in_(run_ids))
+        .order_by(table.c.run_id, table.c.step_id, table.c.position)
     )
-    grouped: dict[str, list[dict[str, Any]]] = {}
-    for step_id, item in rows:
-        grouped.setdefault(step_id, []).append(item)
+    grouped: dict[tuple[UUID, str], list[dict[str, Any]]] = {}
+    for run_id, step_id, item in rows:
+        grouped.setdefault((run_id, step_id), []).append(item)
     return grouped

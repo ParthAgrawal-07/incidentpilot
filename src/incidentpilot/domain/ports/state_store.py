@@ -1,5 +1,6 @@
 """Persistence port for runs and step results (checkpoints)."""
 
+from collections.abc import Sequence
 from contextlib import AbstractAsyncContextManager
 from typing import Protocol, runtime_checkable
 from uuid import UUID
@@ -20,6 +21,10 @@ class StateStore(Protocol):
 
     async def load_run(self, run_id: UUID) -> Run | None:
         """Return the last saved version, or None when the run was never saved."""
+        ...
+
+    async def load_runs(self, run_ids: Sequence[UUID]) -> list[Run]:
+        """The runs that exist, in the order asked for, in a fixed number of round trips."""
         ...
 
     async def get_step_result(self, key: str) -> StepResult | None:

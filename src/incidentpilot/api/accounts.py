@@ -12,8 +12,9 @@ from pydantic import BaseModel, Field, SecretStr
 from incidentpilot.api.demo import PRESETS
 from incidentpilot.api.report import build_report
 from incidentpilot.api.salt import salted
-from incidentpilot.api.service import RunNotFoundError, RunService
+from incidentpilot.api.service import RunService
 from incidentpilot.domain.accounts import Account, StartedRun
+from incidentpilot.domain.paging import Mark
 from incidentpilot.domain.ports.account_store import AccountStore
 from incidentpilot.domain.ports.identity import IdentityProvider, TooManyAttemptsError
 from incidentpilot.domain.run import RunStatus
@@ -21,7 +22,7 @@ from incidentpilot.domain.run import RunStatus
 SESSION_LIFE = timedelta(days=14)
 WINDOW_S = 15 * 60
 HISTORY = 30
-"""Runs shown in the history."""
+"""Runs on one page of the history."""
 
 
 class HistoryEntry(BaseModel):
@@ -109,12 +110,17 @@ class AccountService:
         started = StartedRun(run_id=run_id, preset=preset, started_at=self._runs.clock.now())
         await self._store.add_run(account_id, started)
 
-    async def history(self, account: Account) -> list[HistoryEntry]:
+    async def history(
+        self, account: Account, limit: int = HISTORY, before: Mark | None = None
+    ) -> tuple[list[HistoryEntry], Mark | None]:
+        """One page of the person's runs, newest first, and where the next one starts."""
+        page = await self._store.runs(account.id, limit + 1, before)
+        more, page = len(page) > limit, page[:limit]
+        runs = {run.id: run for run in await self._runs.store.load_runs([s.run_id for s in page])}
         entries: list[HistoryEntry] = []
-        for started in await self._store.runs(account.id, HISTORY):
-            try:
-                run = await self._runs.get(started.run_id)
-            except RunNotFoundError:
+        for started in page:
+            run = runs.get(started.run_id)
+            if run is None:
                 continue
             cause = build_report(run).root_cause
             preset = PRESETS.get(started.preset)
@@ -130,7 +136,8 @@ class AccountService:
                     seconds=run.usage.wall_s,
                 )
             )
-        return entries
+        last = page[-1] if more else None
+        return entries, Mark(last.started_at, last.run_id) if last is not None else None
 
     async def delete(self, visitor: str, account: Account, password: SecretStr) -> None:
         """Delete the person here and at the identity provider. The password must be right."""

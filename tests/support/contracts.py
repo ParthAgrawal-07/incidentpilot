@@ -92,6 +92,23 @@ class StateStoreContract:
         assert await store.load_run(first.id) == first
         assert await store.load_run(second.id) == second
 
+    async def test_many_runs_load_whole_and_in_the_order_asked_for(self, store: StateStore) -> None:
+        runs = []
+        for n in range(3):
+            run = new_run(step("logs"), step("critic", "logs")).move_to(RunStatus.RUNNING)
+            done = StepState(
+                status=StepStatus.SUCCEEDED, attempts=1, output={"n": n}, findings=(finding(),)
+            )
+            runs.append(run.with_step("logs", done))
+            await store.save_run(runs[-1])
+        wanted = [runs[2].id, uuid4(), runs[0].id]
+        assert await store.load_runs(wanted) == [runs[2], runs[0]]
+        assert await store.load_runs([]) == []
+
+        changed = (await store.load_runs([runs[1].id]))[0].move_to(RunStatus.SUCCEEDED)
+        await store.save_run(changed)
+        assert await store.load_run(changed.id) == changed
+
     async def test_unknown_step_result_is_none(self, store: StateStore) -> None:
         assert await store.get_step_result("nope:a") is None
 

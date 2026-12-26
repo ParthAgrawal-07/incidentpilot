@@ -197,6 +197,7 @@ pre { margin: 0; padding: 1.5rem 1.7rem; background: var(--surface); color: var(
 .runs .found { overflow-wrap: anywhere; }
 .runs .state { text-align: right; }
 .empty { margin-top: 2.4rem; padding: clamp(1.8rem, 4vw, 3.5rem); background: var(--surface); border-radius: 14px; box-shadow: 0 0 0 1px var(--line); }
+.more { margin-top: 1.4rem; display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; }
 .empty .button { margin-top: 1.4rem; }
 .danger { margin-top: clamp(3rem, 6vw, 5rem); border-top: 1px solid var(--line); padding-top: 1.4rem; }
 .danger summary { cursor: pointer; font-weight: 600; padding-block: .5rem; }

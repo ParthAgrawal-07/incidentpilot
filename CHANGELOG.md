@@ -26,6 +26,9 @@ The first complete release: six one-week sprints, 34 architecture decisions.
   call. Upgrade the API and the workers together.
 
 ### Added
+- **Pages, batches and Brotli** (ADR-0054): the run history has "Show older", the audit log can be
+  read to its beginning, a history page takes 5 queries instead of 121, and reports are sent
+  compressed.
 - **JSON logs and p95 latency** (ADR-0053): production logs are JSON with the run and trace id, and
   reach Loki; request durations by route are in `GET /metrics`, with an "IncidentPilot / API"
   dashboard and an `ApiSlow` alert when a route's p95 stays above 1 s.

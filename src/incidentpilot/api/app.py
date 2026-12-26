@@ -24,6 +24,7 @@ from incidentpilot.api.approvals import (
     FixesDisabledError,
     NotWaitingError,
 )
+from incidentpilot.api.compression import CompressionMiddleware
 from incidentpilot.api.deadline import REQUEST_TIMEOUT_S, DeadlineMiddleware
 from incidentpilot.api.demo import (
     DemoBusyError,
@@ -35,6 +36,7 @@ from incidentpilot.api.demo import (
 )
 from incidentpilot.api.events import run_events
 from incidentpilot.api.limits import VISITOR, ApiLimits, RateLimitMiddleware
+from incidentpilot.api.paging import Before, link_next
 from incidentpilot.api.problems import ProblemError, install_problem_handlers, problem_responses
 from incidentpilot.api.report import build_report, report_markdown
 from incidentpilot.api.schemas import (
@@ -59,6 +61,7 @@ from incidentpilot.api.webhook import SIGNATURE_HEADER, authorized, bearer_match
 from incidentpilot.domain.access import AccessList, Action
 from incidentpilot.domain.audit import ALERTMANAGER, AuditEvent, Outcome
 from incidentpilot.domain.fix import Decision
+from incidentpilot.domain.paging import Mark
 from incidentpilot.domain.run import Run, RunStatus
 from incidentpilot.orchestrator.caching import prometheus_text
 
@@ -155,6 +158,7 @@ def create_app(
     app.state.demo = demo
     app.state.accounts = accounts
     app.state.limits = limits
+    app.add_middleware(CompressionMiddleware)
     app.add_middleware(DeadlineMiddleware, timeout_s=request_timeout_s)
     app.add_middleware(RateLimitMiddleware)
     requests = RequestMetrics()
@@ -547,15 +551,19 @@ def create_app(
 
     decide_responses = problem_responses(401, 403, 404, 409, 422, 502, 503)
 
-    @app.get("/v1/audit", tags=["audit"], responses=problem_responses(401, 403, 503))
+    @app.get("/v1/audit", tags=["audit"], responses=problem_responses(401, 403, 422, 503))
     async def read_audit(
         svc: Service,
+        request: Request,
+        response: Response,
+        before: Before = None,
         limit: Annotated[int, Query(ge=1, le=500)] = 100,
         actor: Annotated[str | None, Query(max_length=100)] = None,
         action: Annotated[str | None, Query(max_length=50)] = None,
         authorization: Annotated[str | None, Header()] = None,
     ) -> list[AuditEvent]:
-        """Who started runs and decided fixes, and what was refused, newest first. Admins only."""
+        """Who started runs and decided fixes, and what was refused, newest first. Admins
+        only. The ``Link`` header has the next page."""
         if access is None or svc.audit is None:
             raise ProblemError(
                 503,
@@ -564,7 +572,9 @@ def create_app(
                 "set INCIDENTPILOT_ACCESS_FILE with at least one admin",
             )
         member = await member_for(svc, access, authorization, Action.READ_AUDIT, "audit")
-        events = await svc.audit.recent(limit, actor=actor, action=action)
+        events = await svc.audit.recent(limit + 1, actor=actor, action=action, before=before)
+        more, events = len(events) > limit, events[:limit]
+        link_next(request, response, Mark(events[-1].at, events[-1].id) if more else None)
         await audit(svc, Action.READ_AUDIT, Outcome.ALLOWED, member=member, target="audit")
         return events
 

@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from incidentpilot.adapters.postgres.accounts import PostgresAccountStore
 from incidentpilot.adapters.postgres.tables import accounts, runs, sessions
 from incidentpilot.domain.accounts import Account, StartedRun
+from incidentpilot.domain.paging import Mark
 
 pytestmark = pytest.mark.integration
 NOW = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
@@ -38,7 +39,9 @@ async def test_sessions_history_and_deletion(engine: AsyncEngine) -> None:
         await store.add_run(ada.id, started)  # told twice, listed once
     await store.add_run(bob.id, StartedRun(run_id=others, preset="p", started_at=NOW))
     assert [run.run_id for run in await store.runs(ada.id, 10)] == [second, first]
-    assert len(await store.runs(ada.id, 1)) == 1
+    (newest,) = await store.runs(ada.id, 1)
+    older = await store.runs(ada.id, 10, Mark(newest.started_at, newest.run_id))
+    assert [run.run_id for run in older] == [first]
 
     await store.close_sessions_of(ada.email)
     assert await store.session_account("a2", NOW) is None

@@ -3,13 +3,14 @@
 import asyncio
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from uuid import UUID, uuid4
 
 from incidentpilot.domain.accounts import Account, StartedRun
 from incidentpilot.domain.events import RunEvent
 from incidentpilot.domain.models import Incident
+from incidentpilot.domain.paging import Mark
 from incidentpilot.domain.ports.event_log import LoggedEvent
 from incidentpilot.domain.ports.run_queue import Claim
 from incidentpilot.domain.run import Run, StepResult
@@ -42,6 +43,9 @@ class InMemoryStateStore:
 
     async def load_run(self, run_id: UUID) -> Run | None:
         return self.runs.get(run_id)
+
+    async def load_runs(self, run_ids: Sequence[UUID]) -> list[Run]:
+        return [self.runs[run_id] for run_id in run_ids if run_id in self.runs]
 
     async def get_step_result(self, key: str) -> StepResult | None:
         return self.results.get(key)
@@ -243,9 +247,13 @@ class InMemoryAccountStore:
     async def add_run(self, account_id: UUID, run: StartedRun) -> None:
         self.history.setdefault(account_id, []).append(run)
 
-    async def runs(self, account_id: UUID, limit: int) -> list[StartedRun]:
-        held = self.history.get(account_id, [])
-        return sorted(held, key=lambda run: run.started_at, reverse=True)[:limit]
+    async def runs(
+        self, account_id: UUID, limit: int, before: Mark | None = None
+    ) -> list[StartedRun]:
+        held = sorted(
+            self.history.get(account_id, []), key=lambda r: (r.started_at, r.run_id), reverse=True
+        )
+        return [r for r in held if before is None or (r.started_at, r.run_id) < before][:limit]
 
     async def delete(self, account_id: UUID) -> None:
         self.accounts.pop(account_id, None)

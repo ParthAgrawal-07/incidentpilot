@@ -69,6 +69,9 @@ sequenceDiagram
 A request that takes over 30 s is answered with 504 `request-timeout`, except the event stream,
 approving or rejecting a fix and deleting an account (ADR-0052).
 
+`GET /v1/account/runs` and `GET /v1/audit` are read in pages: follow the `Link` header's
+`rel="next"` address until there is none (ADR-0054).
+
 Once the critic has run (IP-15), the report's `reviewed` is true, its findings and root cause
 are the verified ones, and `verified` holds the full `RootCauseReport` with rejected claims and
 a timeline. `GET /v1/runs/{id}/report.md` returns the same report as Markdown.

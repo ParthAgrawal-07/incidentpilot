@@ -113,6 +113,7 @@ classDiagram
         <<port>>
         +save_run(run)
         +load_run(id) Run
+        +load_runs(ids) Run[]
         +get_step_result(key) StepResult
         +put_step_result(key, result)
     }

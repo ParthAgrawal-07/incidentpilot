@@ -10,6 +10,7 @@ import logging
 from collections import deque
 
 from incidentpilot.domain.audit import AuditEvent
+from incidentpilot.domain.paging import Mark
 
 logger = logging.getLogger("incidentpilot.audit")
 
@@ -33,10 +34,15 @@ class InMemoryAuditLog:
         log_event(event)
 
     async def recent(
-        self, limit: int, *, actor: str | None = None, action: str | None = None
+        self,
+        limit: int,
+        *,
+        actor: str | None = None,
+        action: str | None = None,
+        before: Mark | None = None,
     ) -> list[AuditEvent]:
         found: list[AuditEvent] = []
-        for event in reversed(self._events):
+        for event in self._older_than(before):
             if actor is not None and event.actor != actor:
                 continue
             if action is not None and event.action != action:
@@ -45,3 +51,13 @@ class InMemoryAuditLog:
             if len(found) >= limit:
                 break
         return found
+
+    def _older_than(self, before: Mark | None) -> list[AuditEvent]:
+        """Newest first, in the order they were recorded."""
+        events = list(reversed(self._events))
+        if before is None:
+            return events
+        for index, event in enumerate(events):
+            if event.id == before.id:
+                return events[index + 1 :]
+        return [event for event in events if event.at < before.at]  # it was dropped meanwhile

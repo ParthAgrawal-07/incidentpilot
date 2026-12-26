@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from incidentpilot.adapters.audit import log_event
 from incidentpilot.adapters.postgres.tables import audit_events
 from incidentpilot.domain.audit import AuditEvent
+from incidentpilot.domain.paging import Mark
 
 
 class PostgresAuditLog:
@@ -20,9 +21,17 @@ class PostgresAuditLog:
         log_event(event)
 
     async def recent(
-        self, limit: int, *, actor: str | None = None, action: str | None = None
+        self,
+        limit: int,
+        *,
+        actor: str | None = None,
+        action: str | None = None,
+        before: Mark | None = None,
     ) -> list[AuditEvent]:
-        query = select(audit_events).order_by(audit_events.c.at.desc()).limit(limit)
+        newest = (audit_events.c.at.desc(), audit_events.c.id.desc())
+        query = select(audit_events).order_by(*newest).limit(limit)
+        if before is not None:
+            query = query.where(tuple_(audit_events.c.at, audit_events.c.id) < before)
         if actor is not None:
             query = query.where(audit_events.c.actor == actor)
         if action is not None:
