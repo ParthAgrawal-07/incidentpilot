@@ -5,12 +5,13 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from incidentpilot.adapters.postgres.tables import account_runs, accounts, runs, sessions
 from incidentpilot.domain.accounts import Account, StartedRun
+from incidentpilot.domain.paging import Mark
 
 
 class PostgresAccountStore:
@@ -58,13 +59,17 @@ class PostgresAccountStore:
                 .on_conflict_do_nothing()
             )
 
-    async def runs(self, account_id: UUID, limit: int) -> list[StartedRun]:
+    async def runs(
+        self, account_id: UUID, limit: int, before: Mark | None = None
+    ) -> list[StartedRun]:
         query = (
             select(account_runs.c.run_id, account_runs.c.preset, account_runs.c.started_at)
             .where(account_runs.c.account_id == account_id)
-            .order_by(account_runs.c.started_at.desc())
+            .order_by(account_runs.c.started_at.desc(), account_runs.c.run_id.desc())
             .limit(limit)
         )
+        if before is not None:
+            query = query.where(tuple_(account_runs.c.started_at, account_runs.c.run_id) < before)
         async with self._engine.begin() as db:
             rows = (await db.execute(query)).all()
         return [

@@ -13,8 +13,9 @@ export const metadata: Metadata = {
 };
 
 export default async function HistoryPage() {
-  const runs = await history();
-  if (runs === null) redirect("/signin");
+  const page = await history();
+  if (page === null) redirect("/signin");
+  const { runs, older } = page;
   return (
     <div className="page">
       <div className="bar">
@@ -30,7 +31,7 @@ export default async function HistoryPage() {
         {runs.length > 0 ? (
           <>
             <p className="lead">Newest first. Open one to read its report.</p>
-            <HistoryList runs={runs} />
+            <HistoryList runs={runs} older={older} />
           </>
         ) : (
           <div className="empty">

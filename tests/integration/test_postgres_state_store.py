@@ -276,3 +276,25 @@ async def test_the_migration_moves_old_runs_into_rows_and_back(engine: AsyncEngi
     async with engine.connect() as connection:
         restored = await connection.scalar(select(runs.c.document).where(runs.c.id == plain.id))
     assert Run.model_validate(restored) == plain
+
+
+async def test_a_page_of_runs_takes_the_same_queries_as_one_run(engine: AsyncEngine) -> None:
+    """The run history used to send four queries per run (ADR-0054)."""
+    store = PostgresStateStore(engine)
+    saved = [new_run(step("a"), step("b")) for _ in range(30)]
+    for run in saved:
+        await store.save_run(run)
+    sent: list[str] = []
+
+    def count(_c: object, _cur: object, statement: str, *_: object) -> None:
+        sent.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", count)
+    try:
+        await store.load_runs([saved[0].id])
+        one = len(sent)
+        sent.clear()
+        assert await store.load_runs([run.id for run in saved]) == saved
+        assert len(sent) == one == 4
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", count)

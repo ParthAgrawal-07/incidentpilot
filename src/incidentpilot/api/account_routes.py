@@ -10,11 +10,12 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Annotated
 
-from fastapi import APIRouter, Cookie, Depends, Header, Request, Response, status
+from fastapi import APIRouter, Cookie, Depends, Header, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 
-from incidentpilot.api.accounts import SESSION_LIFE, AccountService, HistoryEntry
+from incidentpilot.api.accounts import HISTORY, SESSION_LIFE, AccountService, HistoryEntry
 from incidentpilot.api.limits import VISITOR
+from incidentpilot.api.paging import Before, link_next
 from incidentpilot.api.problems import ProblemError, problem_responses
 from incidentpilot.domain.accounts import Account
 from incidentpilot.domain.ports.identity import (
@@ -185,10 +186,19 @@ async def account(person: SignedIn) -> AccountView:
     return AccountView(email=person.email)
 
 
-@router.get("/account/runs", responses=problem_responses(401, 404))
-async def history(person: SignedIn, accounts: Accounts) -> list[HistoryEntry]:
-    """The demos this person started, newest first."""
-    return await accounts.history(person)
+@router.get("/account/runs", responses=problem_responses(401, 404, 422))
+async def history(
+    person: SignedIn,
+    accounts: Accounts,
+    request: Request,
+    response: Response,
+    before: Before = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = HISTORY,
+) -> list[HistoryEntry]:
+    """The demos this person started, newest first. The ``Link`` header has the next page."""
+    entries, older = await accounts.history(person, limit, before)
+    link_next(request, response, older)
+    return entries
 
 
 @router.post(

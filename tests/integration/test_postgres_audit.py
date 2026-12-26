@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from incidentpilot.adapters.postgres.audit import PostgresAuditLog
 from incidentpilot.domain.audit import AuditEvent, Outcome
+from incidentpilot.domain.paging import Mark
 
 pytestmark = pytest.mark.integration
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
@@ -37,3 +38,19 @@ async def test_events_are_kept_and_read_newest_first(engine: AsyncEngine) -> Non
     assert newest[0].team == "platform"
     assert newest[0].outcome is Outcome.ALLOWED
     assert len(await log.recent(1)) == 1
+
+
+async def test_pages_join_up_even_when_events_share_a_time(engine: AsyncEngine) -> None:
+    log = PostgresAuditLog(engine)
+    at = NOW + timedelta(days=1)
+    for n in range(7):
+        event = AuditEvent(
+            at=at, actor="pager", action="runs:start", target=str(n), outcome=Outcome.ALLOWED
+        )
+        await log.record(event)
+    seen: list[str | None] = []
+    before: Mark | None = None
+    while page := await log.recent(3, actor="pager", before=before):
+        seen += [e.target for e in page]
+        before = Mark(page[-1].at, page[-1].id)
+    assert sorted(seen, key=str) == [str(n) for n in range(7)]
