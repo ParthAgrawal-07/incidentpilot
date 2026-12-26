@@ -26,6 +26,14 @@ deploy() {
   make deploy-up "${overlays[@]}" && make deploy-smoke
 }
 
+# A release can change the database, and a rollback never changes it back (see below), so save it
+# while the old release still runs. No backup, no deploy: nothing has been touched yet.
+make deploy-backup "${overlays[@]}" || {
+  echo "Backup failed; not deploying $target" >&2
+  git reset --keep "$previous"
+  exit 1
+}
+
 if deploy; then
   echo "Deployed $target"
   # The release is live and tested, so a failed cleanup must not fail the job.

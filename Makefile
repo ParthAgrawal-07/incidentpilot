@@ -7,7 +7,8 @@ SRC := src tests demo tools benchmark comparisons
 	test-gui test-load test-stress test-mutation test-stack test-live \
 	up down demo-up demo-down demo-load demo-smoke dashboards obs-check obs-smoke \
 	access-key bench-list bench-one bench-all bench bench-compare bench-offline profile bench-generate bench-check clean api worker e2e eval-retrieval index \
-	deploy-up deploy-down deploy-logs deploy-index deploy-smoke deploy-clean
+	deploy-up deploy-down deploy-logs deploy-index deploy-smoke deploy-clean \
+	deploy-backup deploy-backups deploy-restore
 COMPOSE := docker compose -f demo/docker-compose.yml
 # One-VM deploy (docs/deploy.md). FIXES=1 adds fix proposals and gives the worker Docker;
 # PUBLIC=1 adds the read-only public proxy (ADR-0035).
@@ -135,6 +136,20 @@ deploy-index: ## Index runbooks and resolved incidents in the one-VM deploy's Po
 
 deploy-smoke: ## Check the running one-VM deploy: API, worker, git checkout, webhook, index
 	./scripts/deploy_smoke.sh
+
+deploy-backup: ## Back up the one-VM deploy's Postgres now and test that it restores (daily by itself)
+	@if $(DEPLOY) ps --status running --services | grep -qx postgres; then \
+		$(DEPLOY) run --rm --no-deps backup once; \
+	else echo "Postgres is not running, so there is nothing to back up"; fi
+
+deploy-backups: ## List the backups, newest first
+	@$(DEPLOY) run --rm --no-deps backup list
+
+deploy-restore: ## Put a backup in place of the database: make deploy-restore FILE=incidentpilot-....dump
+	@test -n "$(FILE)" || { echo "Say which one: make deploy-restore FILE=... (see make deploy-backups)"; exit 1; }
+	$(DEPLOY) stop api worker backup
+	$(DEPLOY) run --rm --no-deps backup restore "$(FILE)"; status=$$?; \
+		$(DEPLOY) up --detach --wait && exit $$status
 
 deploy-clean: ## Free disk after a deploy: untagged images, and build cache above 1 GB (keeps volumes)
 	docker image prune --force
