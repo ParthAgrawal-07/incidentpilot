@@ -53,4 +53,5 @@ stood in the way of running more than one copy:
   managed, replicated stores (for example RDS Multi-AZ and ElastiCache with a replica) and two
   VMs behind a load balancer using `/readyz`. Those cost money and are an operator decision.
 - The public demo keeps its in-progress state in the API process, so the demo should run with
-  one API process; the rest of the API holds no state between requests.
+  one API process; the rest of the API holds no state between requests. (Changed by
+  [ADR-0056](0056-several-api-processes-behind-a-load-balancer.md).)

@@ -166,12 +166,12 @@ async def test_bad_keys_are_refused_without_repeating_them_and_cannot_be_tested_
         answers = [await post(KEY) for _ in range(3)]
     assert [a.status_code for a in answers] == [422, 422, 429]
     assert all(KEY not in a.text for a in answers)
-    assert env.demo.status().current is None
+    assert (await env.demo.status()).current is None
 
 
 async def test_a_server_without_key_storage_takes_no_keys() -> None:
     env = Env()
-    assert env.demo.status().own_key is False
+    assert (await env.demo.status()).own_key is False
     transport = httpx.ASGITransport(app=create_app(env.runs, demo=env.demo))
     async with httpx.AsyncClient(transport=transport, base_url="http://api") as client:
         body = {"preset": "charges-fail", "groq_api_key": KEY}

@@ -1,0 +1,21 @@
+# Several API processes behind a load balancer on the one VM (ADR-0056): `make deploy-up APIS=2`.
+# The balancer takes over the API's address on the VM, 127.0.0.1:8800, and the public proxy uses it
+# too. Alertmanager and Prometheus keep asking for the name "api", which has one address per copy.
+
+services:
+  api:
+    # Copies cannot share one port of the VM.
+    ports: !reset []
+
+  balancer:
+    image: caddy:2.10-alpine
+    ports: ["127.0.0.1:8800:8800"]
+    volumes: ["./Caddyfile.balanced:/etc/caddy/Caddyfile:ro"]
+    depends_on:
+      api: { condition: service_healthy }
+    mem_limit: 64m
+    # The same limit as every service in compose.deploy.yaml.
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+    restart: unless-stopped

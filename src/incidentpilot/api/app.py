@@ -356,7 +356,7 @@ def create_app(
     @app.get("/v1/demo", tags=["demo"], responses=problem_responses(404))
     async def demo_status(live: Demo) -> DemoStatus:
         """The failures a visitor can pick, and the demo in progress, if any."""
-        return live.status()
+        return await live.status()
 
     @app.post(
         "/v1/demo/runs",

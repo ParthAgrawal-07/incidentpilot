@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 import httpx
 import pytest
 
+from incidentpilot.adapters.demo_board import InMemoryDemoBoard
 from incidentpilot.adapters.demo_environment import HttpDemoEnvironment
 from incidentpilot.adapters.memory import (
     InMemoryIdempotencyStore,
@@ -30,6 +31,7 @@ from incidentpilot.api.demo import (
 from incidentpilot.api.schemas import AlertmanagerPayload
 from incidentpilot.domain.ports.run_keys import RunKeyStore
 from incidentpilot.domain.run import RunStatus
+from tests.support.contracts import Advance, DemoBoardContract
 
 NOW = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
 
@@ -94,9 +96,11 @@ class Env:
         )
         self.gate = asyncio.Event()
         self.gate.set()
+        self.board = InMemoryDemoBoard()
         self.demo = DemoService(
             self.runs,
             self.shop,
+            self.board,
             daily_limit=daily_limit,
             visitor_limit=visitor_limit,
             own_key_limit=2,
@@ -105,7 +109,7 @@ class Env:
         )
 
     async def _sleep(self, _: float) -> None:
-        current = self.demo.status().current
+        current = (await self.demo.status()).current
         assert current is not None
         if not self.stages or self.stages[-1] is not current.stage:
             self.stages.append(current.stage)
@@ -135,7 +139,7 @@ async def test_a_demo_breaks_the_shop_investigates_and_restores_it() -> None:
         "restored",
     ]
     assert len(env.store.runs) == 1
-    assert env.demo.status().current is None
+    assert (await env.demo.status()).current is None
 
 
 async def test_only_one_demo_runs_at_a_time() -> None:
@@ -173,12 +177,12 @@ async def test_the_visitor_limit_leaves_other_visitors_alone() -> None:
 async def test_a_demo_that_cannot_start_gives_its_slot_back_and_says_so() -> None:
     env = Env(Shop(refuses=True), daily_limit=1)
     await env.play()
-    assert env.demo.status().error
+    assert (await env.demo.status()).error
     assert env.shop.log[-1] == "restored"
     env.shop.refuses = False
     await env.play()
     assert len(env.store.runs) == 1
-    assert env.demo.status().error is None
+    assert (await env.demo.status()).error is None
 
 
 async def test_an_unknown_preset_takes_no_slot() -> None:
@@ -286,7 +290,7 @@ async def test_immediate_shutdown_does_not_orphan_the_demo_lock() -> None:
     env = Env()
     await env.demo.start("charges-fail", "a")
     await env.demo.aclose()
-    assert env.demo.status().current is None
+    assert (await env.demo.status()).current is None
     await env.play(visitor="b")
 
 
@@ -303,10 +307,10 @@ async def test_an_unconfirmed_reset_retries_then_keeps_the_lock_until_expiry(
     await env.play()
     assert env.shop.log.count("reset") == 2
     if recovers:
-        assert not env.demo.status().error
+        assert not (await env.demo.status()).error
         await env.play(visitor="b")
     else:
-        assert env.demo.status().error
+        assert (await env.demo.status()).error
         with pytest.raises(DemoBusyError):
             await env.demo.start("orders-time-out", "b")
 
@@ -322,4 +326,65 @@ async def test_quota_store_failure_does_not_skip_shop_cleanup(
     monkeypatch.setattr(env.runs.idempotency, "forget", unavailable)
     await env.play()
     assert env.shop.log[-1] == "restored"
-    assert env.demo.status().current is None
+    assert (await env.demo.status()).current is None
+
+
+class TestInMemoryDemoBoard(DemoBoardContract):
+    @pytest.fixture
+    def time(self) -> list[float]:
+        return [0.0]
+
+    @pytest.fixture
+    def board(self, time: list[float]) -> InMemoryDemoBoard:
+        return InMemoryDemoBoard(monotonic=lambda: time[0])
+
+    @pytest.fixture
+    def advance(self, time: list[float]) -> Advance:
+        async def advance(seconds: float) -> None:
+            time[0] += seconds
+
+        return advance
+
+
+async def test_another_api_process_shows_the_same_demo_and_starts_no_second_one() -> None:
+    env = Env()
+    env.gate.clear()
+    # The same shared stores, a service of its own: what a second API process has.
+    other = DemoService(env.runs, env.shop, env.board)
+    begun = await env.demo.start("stock-is-slow", "a")
+    assert begun.current is not None
+    assert (await other.status()).current == begun.current
+    with pytest.raises(DemoBusyError):
+        await other.start("charges-fail", "b")
+
+    env.gate.set()
+    await env.demo.wait()
+    assert (await other.status()).current is None
+
+
+async def test_why_a_demo_failed_is_known_in_every_process() -> None:
+    env = Env(Shop(refuses=True))
+    await env.play()
+    other = DemoService(env.runs, env.shop, env.board)
+    assert (await other.status()).error
+
+
+async def test_a_board_that_is_down_stops_neither_the_demo_nor_the_page() -> None:
+    class DownBoard:
+        async def write(self, text: str, ttl_s: float) -> None:
+            raise ConnectionError
+
+        async def read(self) -> str | None:
+            raise ConnectionError
+
+    env = Env()
+    env.demo._board = DownBoard()
+    env.gate.clear()
+    await env.demo.start("charges-fail", "a")
+    current = (await env.demo.status()).current
+    assert current is not None
+    assert current.stage is DemoStage.WARMING_UP
+    env.gate.set()
+    await env.demo.wait()
+    assert env.shop.log[-1] == "restored"
+    assert (await env.demo.status()).current is None

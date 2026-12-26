@@ -23,6 +23,7 @@ from incidentpilot.adapters.change_request import GitHubChangeRequest, LocalGitC
 from incidentpilot.adapters.clock import SystemClock
 from incidentpilot.adapters.codebase import RepoCodebase
 from incidentpilot.adapters.cognito import CognitoIdentity
+from incidentpilot.adapters.demo_board import InMemoryDemoBoard, RedisDemoBoard
 from incidentpilot.adapters.demo_environment import HttpDemoEnvironment
 from incidentpilot.adapters.events import FanOutEventSink, LoggingEventSink
 from incidentpilot.adapters.fixed_temperature import FixedTemperatureLLM
@@ -78,6 +79,7 @@ from incidentpilot.domain.ports.audit_log import AuditLog
 from incidentpilot.domain.ports.cache import Cache
 from incidentpilot.domain.ports.change_request import ChangeRequestPort
 from incidentpilot.domain.ports.clock import Clock
+from incidentpilot.domain.ports.demo_board import DemoBoard
 from incidentpilot.domain.ports.event_log import RunEventLog
 from incidentpilot.domain.ports.event_sink import EventSink
 from incidentpilot.domain.ports.heartbeat import Heartbeats
@@ -582,11 +584,18 @@ async def demo_runtime(
     if not settings.demo_enabled:
         yield None
         return
-    async with httpx.AsyncClient(timeout=5.0) as http:
+    async with AsyncExitStack() as stack:
+        http = await stack.enter_async_context(httpx.AsyncClient(timeout=5.0))
+        board: DemoBoard = InMemoryDemoBoard()
+        if settings.database_url is not None:
+            redis = redis_client(settings.redis_url.get_secret_value())
+            stack.push_async_callback(redis.aclose)
+            board = RedisDemoBoard(redis)
         services = [s.name for s in load_service_catalog(settings.catalog_path).services]
         demo = DemoService(
             runs,
             HttpDemoEnvironment(http, settings.demo_service_url, services),
+            board,
             daily_limit=settings.demo_daily_limit,
             visitor_limit=settings.demo_visitor_limit,
             own_key_limit=settings.demo_own_key_limit,
