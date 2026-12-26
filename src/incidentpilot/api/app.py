@@ -54,7 +54,7 @@ from incidentpilot.api.service import (
     RunNotFoundError,
     RunService,
 )
-from incidentpilot.api.telemetry import RequestMetrics, TelemetryMiddleware
+from incidentpilot.api.telemetry import TRACING, RequestMetrics, TelemetryMiddleware
 from incidentpilot.api.webhook import SIGNATURE_HEADER, authorized, bearer_matches
 from incidentpilot.domain.access import AccessList, Action
 from incidentpilot.domain.audit import ALERTMANAGER, AuditEvent, Outcome
@@ -149,6 +149,7 @@ def create_app(
         version=_version(),
         summary="Start incident investigations and read their evidence-backed reports.",
         lifespan=lifespan,
+        telemetry=TRACING,
     )
     app.state.service = service
     app.state.demo = demo

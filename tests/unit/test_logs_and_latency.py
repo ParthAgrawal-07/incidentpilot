@@ -11,12 +11,20 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from opentelemetry import trace
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import SpanKind
 
 from incidentpilot.adapters.json_logs import JsonFormatter, setup_logging
+from incidentpilot.adapters.tracing import tracer_provider
 from incidentpilot.api import create_app
 from incidentpilot.config import Environment, Settings
-from incidentpilot.orchestrator.tracing import current_run_id, run_span, tracer, working_on
+from incidentpilot.orchestrator.tracing import (
+    current_run_id,
+    run_span,
+    working_on,
+)
 from tests.unit import test_api
 from tests.unit.test_tracing import spans
 
@@ -156,22 +164,44 @@ async def test_durations_are_counted_by_route_and_never_by_run(client: httpx.Asy
     assert 'le="1.0"' in metrics
 
 
+@pytest.fixture
+def requests_traced(monkeypatch: pytest.MonkeyPatch) -> InMemorySpanExporter:
+    """FastAPI sends its spans to the global provider, which a process can set only once."""
+    exporter = InMemorySpanExporter()
+    provider = tracer_provider("test", SimpleSpanProcessor(exporter))
+    monkeypatch.setattr(trace, "get_tracer_provider", lambda: provider)
+    return exporter
+
+
 async def test_a_request_is_one_span_and_one_line(
-    client: httpx.AsyncClient, spans: Any, lines: io.StringIO
+    client: httpx.AsyncClient, requests_traced: InMemorySpanExporter, lines: io.StringIO
 ) -> None:
     await client.get(f"/v1/runs/{uuid4()}?token=secret", headers={"X-Demo-Visitor": "203.0.113.9"})
     await client.get("/healthz")
 
-    (span,) = [s for s in spans.get_finished_spans() if s.kind is SpanKind.SERVER]
+    (span,) = requests_traced.get_finished_spans()
+    assert span.kind is SpanKind.SERVER
     assert span.name == "GET /v1/runs/{run_id}"
+    assert span.attributes is not None
     assert span.attributes["http.response.status_code"] == 404
+    assert "203.0.113.9" not in str(dict(span.attributes))
     (line,) = [entry for entry in read(lines) if entry["logger"] == "incidentpilot.request"]
     assert line["route"] == "/v1/runs/{run_id}"
     assert line["status"] == 404
     assert line["duration_ms"] >= 0
-    assert line["trace_id"] == f"{span.context.trace_id:032x}"
+    assert line["trace_id"] == trace.format_trace_id(span.context.trace_id)
     assert "secret" not in lines.getvalue()
     assert "203.0.113.9" not in lines.getvalue()
+
+
+async def test_without_a_collector_a_request_line_names_no_trace(
+    client: httpx.AsyncClient, lines: io.StringIO, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(trace, "get_tracer_provider", trace.NoOpTracerProvider)
+    await client.get(f"/v1/runs/{uuid4()}")
+    (line,) = [entry for entry in read(lines) if entry["logger"] == "incidentpilot.request"]
+    assert line["status"] == 404
+    assert "trace_id" not in line
 
 
 async def test_a_crash_counts_as_a_500() -> None:
@@ -194,8 +224,3 @@ async def test_the_live_stream_does_not_count_as_a_slow_request(client: httpx.As
     assert (await client.get(f"/v1/runs/{run_id}/events")).status_code == 503  # keeps no events
     metrics = (await client.get("/metrics")).text
     assert not any("events" in series for series in counts(metrics))
-
-
-def test_the_tracer_is_quiet_without_a_collector() -> None:
-    with tracer().start_as_current_span("x") as span:
-        assert not span.is_recording()

@@ -7,7 +7,8 @@
 ## Context
 IncidentPilot watches the demo services' metrics, logs and traces, but not its own API. Its logs
 were plain text on stdout, `INCIDENTPILOT_LOG_LEVEL` was read and never used, and nothing measured
-how long a request took. Runs have traces (ADR-0023); requests had none.
+how long a request took. Runs have traces (ADR-0023). FastAPI traces requests by itself, but it
+did so for every health check too, with extra spans for each dependency.
 
 ## Decision
 **Logs.** In production every line is one JSON object with time, level, logger, service and
@@ -15,11 +16,12 @@ message, plus the `run_id` while a run is worked and `trace_id` and `span_id` in
 Elsewhere lines stay plain text; `INCIDENTPILOT_LOG_JSON` overrides either. The log level setting
 now works. On the VM, Alloy ships the API's and worker's lines to Loki as `job="incidentpilot"`.
 
-**Requests.** One middleware records each request three ways: a duration in a Prometheus
-histogram by method, route template and status, a server span, and one log line. Health checks
-and scrapes are left out. The live event stream lasts as long as a run, so it has a span and a
-line but no duration. Client addresses, headers and query strings are never recorded, so uvicorn's
-own access log, which has addresses, is off.
+**Requests.** One middleware records each request twice: a duration in a Prometheus histogram by
+method, route template and status, and one log line. FastAPI's own span is kept, one per request,
+and the log line has its trace id. Health checks and scrapes are left out of all three. The live
+event stream lasts as long as a run, so it has a span and a line but no duration. Log lines have
+no client address, header or query string, so uvicorn's own access log, which has addresses, is
+off. Spans have the query string, never the address; Jaeger is not public.
 
 **p95.** Prometheus on the VM scrapes every API process and records the p95 per route over 5
 minutes. `ApiSlow` fires when a route stays above 1 s for 5 minutes. The "IncidentPilot / API"
@@ -32,7 +34,7 @@ makes IncidentPilot investigate itself and spend model quota while it is struggl
 | Option | Pros | Cons | Why not |
 | --- | --- | --- | --- |
 | structlog | nicer API for fields | every module's logging changes | the standard library's `extra` and one formatter do it |
-| OpenTelemetry auto-instrumentation | no code | more packages; spans for every health check | one middleware covers what we use |
+| FastAPI's own metrics and logs | no code | need an OpenTelemetry metrics and log collector | Prometheus and Loki already run |
 | OpenTelemetry metrics | one SDK for all signals | needs a collector for metrics | Prometheus already runs and scrapes |
 | A summary (quantiles in the process) | exact p95 per process | cannot be added up across processes | the histogram can |
 
