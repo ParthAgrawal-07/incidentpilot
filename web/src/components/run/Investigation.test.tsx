@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 
@@ -27,7 +27,7 @@ it("filters observations by query and preserves their original citation numbers"
   const total = rows().length;
   const search = screen.getByRole("searchbox");
   await user.type(search, "service=\"orders\"");
-  expect(rows().length).toBeLessThan(total);
+  await waitFor(() => expect(rows().length).toBeLessThan(total)); // after a pause in the typing
   expect(rows().some((row) => row.textContent?.includes("#9"))).toBe(true);
   await user.click(screen.getByRole("button", { name: "Clear search" }));
   expect(rows()).toHaveLength(total);
