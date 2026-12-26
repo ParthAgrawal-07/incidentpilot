@@ -53,6 +53,7 @@ from incidentpilot.adapters.redis_event_log import RedisRunEventLog
 from incidentpilot.adapters.redis_idempotency import RedisIdempotencyStore
 from incidentpilot.adapters.redis_queue import RedisRunQueue
 from incidentpilot.adapters.redis_run_keys import RedisRunKeyStore
+from incidentpilot.adapters.request_counter import InMemoryRequestCounter, RedisRequestCounter
 from incidentpilot.adapters.sandbox import DockerSandbox
 from incidentpilot.adapters.tracing import tracing
 from incidentpilot.agents.base import AgentDeps
@@ -65,8 +66,9 @@ from incidentpilot.api import RunService, create_app
 from incidentpilot.api.accounts import AccountService
 from incidentpilot.api.approvals import FixReview
 from incidentpilot.api.demo import DemoService
+from incidentpilot.api.limits import ApiLimits, Group
 from incidentpilot.api.service import OwnKeys, Probe
-from incidentpilot.config import Optimization, Settings
+from incidentpilot.config import Environment, Optimization, Settings
 from incidentpilot.domain.budget import Budget
 from incidentpilot.domain.memory import RESOLVED, past_incident
 from incidentpilot.domain.ports.audit_log import AuditLog
@@ -81,6 +83,7 @@ from incidentpilot.domain.ports.incident_memory import IncidentMemory
 from incidentpilot.domain.ports.injection_classifier import InjectionClassifier
 from incidentpilot.domain.ports.llm_client import LLMClient
 from incidentpilot.domain.ports.notifier import Notifier
+from incidentpilot.domain.ports.request_counter import RequestCounter
 from incidentpilot.domain.ports.run_queue import RunQueue
 from incidentpilot.domain.ports.state_store import StateStore
 from incidentpilot.domain.ports.tool_port import ToolPort
@@ -509,6 +512,26 @@ async def api_runtime(
 
 
 @asynccontextmanager
+async def limits_runtime(settings: Settings, runs: RunService) -> AsyncIterator[ApiLimits]:
+    """Request limits (ADR-0050): counted in Redis with a database, else in this process."""
+    per_minute = {
+        Group.READ: settings.rate_limit_reads,
+        Group.WRITE: settings.rate_limit_writes,
+        Group.WEBHOOK: settings.rate_limit_webhook,
+    }
+    counter: RequestCounter = InMemoryRequestCounter()
+    if settings.database_url is None:
+        yield ApiLimits(counter, runs.idempotency, runs.clock, per_minute)
+        return
+    redis = Redis.from_url(settings.redis_url.get_secret_value())
+    try:
+        counter = RedisRequestCounter(redis)
+        yield ApiLimits(counter, runs.idempotency, runs.clock, per_minute)
+    finally:
+        await redis.aclose()
+
+
+@asynccontextmanager
 async def account_runtime(
     settings: Settings, runs: RunService
 ) -> AsyncIterator[AccountService | None]:
@@ -583,17 +606,20 @@ def create_api(
                 api_runtime(resolved, llm=llm, tools=tools) as service,
                 account_runtime(resolved, service) as accounts,
                 demo_runtime(resolved, service, accounts) as demo,
+                limits_runtime(resolved, service) as limits,
             ):
                 state = app.state
                 state.service, state.demo, state.accounts = service, demo, accounts
+                state.limits = limits
                 yield
-                state.service = state.demo = state.accounts = None
+                state.service = state.demo = state.accounts = state.limits = None
 
     return create_app(
         webhook_secret=resolved.webhook_secret,
         approval_token=resolved.approval_token,
         lifespan=lifespan,
         access=load_access(resolved.access_file) if resolved.access_file is not None else None,
+        open_starts=resolved.environment is not Environment.PRODUCTION,
     )
 
 

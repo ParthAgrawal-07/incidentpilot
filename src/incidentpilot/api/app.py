@@ -17,7 +17,7 @@ from fastapi.responses import PlainTextResponse, RedirectResponse, StreamingResp
 from pydantic import SecretStr, ValidationError
 
 from incidentpilot.api.access import audit, member_for, require
-from incidentpilot.api.account_routes import VISITOR, Session, router
+from incidentpilot.api.account_routes import Session, router
 from incidentpilot.api.accounts import AccountService
 from incidentpilot.api.approvals import (
     ChangeRequestFailedError,
@@ -33,6 +33,7 @@ from incidentpilot.api.demo import (
     UnknownPresetError,
 )
 from incidentpilot.api.events import run_events
+from incidentpilot.api.limits import VISITOR, ApiLimits, RateLimitMiddleware
 from incidentpilot.api.problems import ProblemError, install_problem_handlers, problem_responses
 from incidentpilot.api.report import build_report, report_markdown
 from incidentpilot.api.schemas import (
@@ -127,6 +128,8 @@ def create_app(
     accounts: AccountService | None = None,
     lifespan: Lifespan | None = None,
     access: AccessList | None = None,
+    open_starts: bool = True,
+    limits: ApiLimits | None = None,
 ) -> FastAPI:
     """The API. Pass ``service`` directly (tests) or set ``app.state.service`` in ``lifespan``.
 
@@ -134,7 +137,8 @@ def create_app(
     approve and reject routes refuse every request when no ``approval_token`` is configured.
     With an ``access`` list (ADR-0048), starting runs and deciding fixes need a member's key
     with a role that allows it, the shared approval token is no longer accepted, and the
-    audit log can be read by admins.
+    audit log can be read by admins. With no list, ``open_starts`` False (production, ADR-0050)
+    refuses ``POST /v1/runs`` instead of leaving it open. ``limits`` caps requests per caller.
     """
     app = FastAPI(
         title="IncidentPilot API",
@@ -145,6 +149,8 @@ def create_app(
     app.state.service = service
     app.state.demo = demo
     app.state.accounts = accounts
+    app.state.limits = limits
+    app.add_middleware(RateLimitMiddleware)
     install_problem_handlers(app)
     app.include_router(router)
 
@@ -211,8 +217,17 @@ def create_app(
     ) -> RunView:
         """Plan an investigation of the alert and queue it. Safe to retry with the same key.
 
-        With an access list, needs a key with the responder role or higher."""
+        With an access list, needs a key with the responder role or higher. In production it
+        always does: without a list nobody can start a run here (alerts still can)."""
         target = f"alert:{body.alert.name}:{body.alert.service}"
+        if access is None and not open_starts:
+            await audit(svc, Action.START_RUNS, Outcome.DENIED, target=target, detail="no list")
+            raise ProblemError(
+                503,
+                "starting-runs-disabled",
+                "Starting runs needs an access list",
+                "set INCIDENTPILOT_ACCESS_FILE (docs/deploy.md, Team access)",
+            )
         member = await require(svc, access, authorization, Action.START_RUNS, target)
         key = (idempotency_key or "").strip()
         if not key or len(key) > MAX_KEY_LENGTH:

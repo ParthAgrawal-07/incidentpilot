@@ -8,6 +8,11 @@ All notable changes, newest first. The format follows
 
 The first complete release: six one-week sprints, 34 architecture decisions.
 
+### Security
+- **Closed by default, with request limits** (ADR-0050): in production `POST /v1/runs` needs an
+  access list, and every `/v1` caller has a limit per minute (600 reads, 60 writes), shared by
+  all API processes, answered with 429 and `Retry-After`.
+
 ### Added
 - **Several workers and API processes** (ADR-0049): a stopped worker lets its run finish for up
   to 25 s and otherwise hands it back for another worker to resume, workers send heartbeats,
