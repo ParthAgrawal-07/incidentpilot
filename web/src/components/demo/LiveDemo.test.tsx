@@ -100,3 +100,29 @@ it("points to the recordings when the server is down", async () => {
   expect(await screen.findByText(/offline right now. The recorded investigations/)).toBeTruthy();
   expect((await button("Break the shop")).disabled).toBe(true);
 });
+
+it("shows the first stage at once, and takes it back when the demo did not start", async () => {
+  let refuse = (_: Response) => {};
+  vi.stubGlobal("fetch", (_path: string, options: RequestInit = {}) =>
+    options.method === "POST"
+      ? new Promise<Response>((resolve) => (refuse = resolve))
+      : Promise.resolve(new Response(JSON.stringify(FREE))),
+  );
+  render(<LiveDemo />);
+  await userEvent.click(await button("Break the shop"));
+  // The server has not answered yet.
+  expect((await button("Preparing the incident")).disabled).toBe(true);
+  expect(screen.getByText("Sending normal shoppers").getAttribute("aria-current")).toBe("step");
+
+  refuse(new Response("{}", { status: 500 }));
+  expect((await button("Break the shop")).disabled).toBe(false);
+  expect(screen.getByText("Sending normal shoppers").getAttribute("aria-current")).toBeNull();
+  expect(screen.getByText(/The demo did not start/)).toBeTruthy();
+});
+
+it("keeps the stages and the place for a key on the page from the start", () => {
+  serve(FREE);
+  const { container } = render(<LiveDemo />);
+  expect(container.querySelectorAll(".steps li")).toHaveLength(3);
+  expect(container.querySelector(".own-key-space")).not.toBeNull();
+});
