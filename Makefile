@@ -11,10 +11,17 @@ SRC := src tests demo tools benchmark comparisons
 	deploy-backup deploy-backups deploy-restore
 COMPOSE := docker compose -f demo/docker-compose.yml
 # One-VM deploy (docs/deploy.md). FIXES=1 adds fix proposals and gives the worker Docker;
-# PUBLIC=1 adds the read-only public proxy (ADR-0035).
+# PUBLIC=1 adds the read-only public proxy (ADR-0035). WORKERS=n and APIS=n run several copies, the
+# APIs behind a load balancer (ADR-0056); .env can hold them, so that every target and the
+# automatic deploy agree.
+WORKERS ?= $(shell sed -n 's/^DEPLOY_WORKERS=//p' .env 2>/dev/null | tail -n 1)
+APIS ?= $(shell sed -n 's/^DEPLOY_APIS=//p' .env 2>/dev/null | tail -n 1)
+BALANCED := $(filter-out 0 1,$(APIS))
+SCALE := $(if $(WORKERS),--scale worker=$(WORKERS)) $(if $(BALANCED),--scale api=$(APIS))
 DEPLOY := HOST_UID=$$(id -u) HOST_GID=$$(id -g) DOCKER_GID=$$(stat -c %g /var/run/docker.sock 2>/dev/null) \
+	$(if $(BALANCED),API_UPSTREAM=balancer:8800) \
 	docker compose -f compose.yaml -f compose.deploy.yaml $(if $(FIXES),-f compose.fixes.yaml) \
-	$(if $(PUBLIC),-f compose.public.yaml)
+	$(if $(PUBLIC),-f compose.public.yaml) $(if $(BALANCED),-f compose.balanced.yaml)
 PROMTOOL := docker run --rm -v $(CURDIR)/observability/prometheus:/etc/prometheus:ro -w /etc/prometheus \
 	--entrypoint promtool prom/prometheus:v3.1.0
 AMTOOL := docker run --rm -v $(CURDIR)/observability/alertmanager:/a \
@@ -122,8 +129,8 @@ up: ## Start everything: demo services, observability, alert sink (Grafana on :3
 down: ## Stop everything started by `make up`
 	docker compose down
 
-deploy-up: ## One-VM deploy: the stack plus API, worker, Postgres, Redis on 127.0.0.1 (FIXES=1, PUBLIC=1, WORKERS=n)
-	$(DEPLOY) up --build --detach --wait $(if $(WORKERS),--scale worker=$(WORKERS))
+deploy-up: ## One-VM deploy: the stack plus API, worker, Postgres, Redis on 127.0.0.1 (FIXES=1, PUBLIC=1, WORKERS=n, APIS=n)
+	$(DEPLOY) up --build --detach --wait $(SCALE)
 
 deploy-down: ## Stop the one-VM deploy (data volumes are kept)
 	$(DEPLOY) down
@@ -149,7 +156,7 @@ deploy-restore: ## Put a backup in place of the database: make deploy-restore FI
 	@test -n "$(FILE)" || { echo "Say which one: make deploy-restore FILE=... (see make deploy-backups)"; exit 1; }
 	$(DEPLOY) stop api worker backup
 	$(DEPLOY) run --rm --no-deps backup restore "$(FILE)"; status=$$?; \
-		$(DEPLOY) up --detach --wait && exit $$status
+		$(DEPLOY) up --detach --wait $(SCALE) && exit $$status
 
 deploy-clean: ## Free disk after a deploy: untagged images, and build cache above 1 GB (keeps volumes)
 	docker image prune --force

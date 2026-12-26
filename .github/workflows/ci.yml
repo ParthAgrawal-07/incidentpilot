@@ -135,6 +135,12 @@ jobs:
         run: |
           make deploy-restore FILE="$(make --silent deploy-backups | head -n 1)"
           make deploy-smoke
+      - name: Two API processes behind the load balancer
+        run: |
+          echo DEPLOY_APIS=2 >> .env
+          make deploy-up
+          make deploy-smoke
+          scripts/balancer_smoke.sh
       - name: Fix overlay renders
         run: HOST_UID=1000 HOST_GID=1000 DOCKER_GID=999 docker compose -f compose.yaml -f compose.deploy.yaml -f compose.fixes.yaml config --quiet
       - name: Logs on failure
