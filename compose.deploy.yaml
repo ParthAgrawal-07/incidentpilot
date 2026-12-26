@@ -86,6 +86,35 @@ services:
     logging: *logging
     restart: unless-stopped
 
+  # A tested backup of Postgres every day (ADR-0055). The files land beside the checkout, not in
+  # it, because the API and the worker can read the checkout. `down -v` does not delete them.
+  # Restore one with `make deploy-restore FILE=...`.
+  backup:
+    image: pgvector/pgvector:pg16
+    entrypoint: ["/usr/local/bin/backup.sh"]
+    command: ["loop"]
+    init: true
+    environment:
+      PGHOST: postgres
+      PGUSER: incidentpilot
+      PGDATABASE: incidentpilot
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
+      BACKUP_EVERY_H: ${BACKUP_EVERY_H:-24}
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
+    labels: { incidentpilot.app: "true" }
+    volumes:
+      - ./scripts/backup.sh:/usr/local/bin/backup.sh:ro
+      - ${BACKUP_DIR:-../incidentpilot-backups}:/backups
+    healthcheck:
+      <<: *health-timing
+      test: ["CMD", "/usr/local/bin/backup.sh", "healthy"]
+    # The API creates the tables first.
+    depends_on:
+      api: { condition: service_healthy }
+    mem_limit: 128m
+    logging: *logging
+    restart: unless-stopped
+
   redis:
     image: redis:7-alpine
     # The run queue must never lose a job to eviction.
