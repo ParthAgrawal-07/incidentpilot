@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Checks a running one-VM deploy (`make deploy-up`, docs/deploy.md) without calling the LLM:
 # the API answers, the worker stays up, git can read the mounted checkout, Alertmanager can
-# reach the API's webhook with the shared secret, Prometheus scrapes the API, Postgres indexes
-# the runbooks, a span from the app reaches Jaeger under its run's trace id, a run event written
-# by the worker can be read by the API, the run page is served, and no port but the public
-# proxy's (ADR-0035) is open beyond 127.0.0.1.
+# reach the API's webhook with the shared secret, Prometheus scrapes the API, a tested backup
+# exists, Postgres indexes the runbooks, a span from the app reaches Jaeger under its run's trace
+# id, a run event written by the worker can be read by the API, the run page is served, and no
+# port but the public proxy's (ADR-0035) is open beyond 127.0.0.1.
 set -euo pipefail
 
 COMPOSE=(docker compose -f compose.yaml -f compose.deploy.yaml)
@@ -62,6 +62,10 @@ for _ in $(seq 1 30); do
 done
 [ "$up" -ge 1 ] || { echo "no API process is up in Prometheus"; exit 1; }
 ok "$up up"
+
+check "a tested backup of Postgres is there"
+"${COMPOSE[@]}" exec -T backup backup.sh healthy || { "${COMPOSE[@]}" logs --tail=20 backup; exit 1; }
+ok "$("${COMPOSE[@]}" exec -T backup backup.sh list | head -n 1)"
 
 check "runbooks indexed in Postgres (pgvector)"
 indexed=$("${COMPOSE[@]}" exec -T worker python -m incidentpilot index 2>&1 | tail -n 1)

@@ -35,8 +35,8 @@ export function DeleteAccount() {
     <details className="danger">
       <summary>Delete account</summary>
       <p className="lead">
-        This deletes your account, your history and the reports in it. Links you shared stop working. It
-        cannot be undone.
+        This deletes your account, your history and the reports in it. Links you shared stop working.
+        It cannot be undone. Backup copies are gone within 15 days.
       </p>
       <form className="form" onSubmit={remove}>
         <label>

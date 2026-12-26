@@ -131,6 +131,10 @@ jobs:
         run: make deploy-up
       - name: Smoke test
         run: make deploy-smoke
+      - name: Restore the newest backup and check the deploy again
+        run: |
+          make deploy-restore FILE="$(make --silent deploy-backups | head -n 1)"
+          make deploy-smoke
       - name: Fix overlay renders
         run: HOST_UID=1000 HOST_GID=1000 DOCKER_GID=999 docker compose -f compose.yaml -f compose.deploy.yaml -f compose.fixes.yaml config --quiet
       - name: Logs on failure

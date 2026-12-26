@@ -144,7 +144,7 @@ that signs people in by email and verifies the address with a code, and an app c
 secret that allows `ALLOW_USER_PASSWORD_AUTH` and prevents user existence errors. Put its id in
 `INCIDENTPILOT_COGNITO_CLIENT_ID` and its region in `INCIDENTPILOT_COGNITO_REGION`. Cognito's own
 sender is limited to 50 emails a day; connect Amazon SES for more. Signed-in visitors keep a history of
-their demos, so back up Postgres.
+their demos, so keep the daily [backups](#backups) on.
 
 A run's page is then `https://<project>.vercel.app/run?run=<run id>`.
 
@@ -275,7 +275,8 @@ change. Remove `EC2_DEPLOY_ROLE_ARN` to pause future deployments.
 The VM checks the current remote tip under a lock and fast-forwards to the tested SHA.
 A failed `make deploy-up` or `make deploy-smoke` triggers an attempt to restore the prior
 checkout, rebuild, and test it. The job remains failed even after successful recovery.
-Database migrations and volumes are left intact. Back up before schema changes and keep
+The old release's database is backed up before anything is changed, and without that backup the
+deployment stops. Database migrations and volumes are left intact, so keep
 migrations compatible with the previous application release. If a job times out or is
 cancelled, check the SSM command and VM state before retrying. A remote command may
 continue after GitHub stops waiting.
@@ -289,12 +290,41 @@ not fail the job.
 git pull && make deploy-up        # rebuilds what changed (add PUBLIC=1 if you use it)
 make deploy-clean                 # frees disk: untagged images, build cache above 1 GB
 make deploy-down                  # stops everything; the data volumes stay
-docker compose -f compose.yaml -f compose.deploy.yaml exec -T postgres \
-  pg_dump -U incidentpilot incidentpilot > backup.sql
 ```
 
 Run `make deploy-clean` after a manual update. It removes untagged images from the whole
 machine and never touches volumes. Each container keeps at most 30 MB of logs. Do not use
 `docker system prune --volumes` or `docker compose down -v`: they can delete the database.
+
+### Backups
+
+The `backup` container saves Postgres once a day ([ADR-0055](adr/0055-daily-tested-backups.md)). Each
+backup is restored into a scratch database first, and only one that restores is kept. The newest 14
+stay in `../incidentpilot-backups`, beside the checkout. `docker ps` shows the container as
+`unhealthy` when the newest backup is more than 26 hours old.
+
+```bash
+make deploy-backup                # one more, now (the automatic deploy does this first)
+make deploy-backups               # list them, newest first
+make deploy-restore FILE=incidentpilot-20261226T020000Z.dump
+```
+
+Give `deploy-restore` the same `PUBLIC=1`, `FIXES=1` and `WORKERS=n` as `deploy-up`. It stops the API
+and the workers, puts the backup in place and starts them again; the API then migrates an older
+backup to its own schema. The database it replaced stays in Postgres as
+`incidentpilot_before_<time>`. Drop that one when everything looks right:
+
+```bash
+docker compose -f compose.yaml -f compose.deploy.yaml exec postgres \
+  psql -U incidentpilot -c 'drop database incidentpilot_before_<time>'
+```
+
+Sign-in sessions are left out, so people sign in again after a restore. Redis is not backed up:
+it holds the queue and the events of live runs. `BACKUP_EVERY_H`, `BACKUP_KEEP` and `BACKUP_DIR` in
+`.env` change the defaults.
+
+These files are on the same disk as the database, so they undo a bad release or a mistake but do
+not survive losing the VM. Copy the folder to another machine now and then, for example with
+`scp`; it is readable by root only, because it holds people's email addresses.
 
 For a whole-machine backup, take a snapshot of the instance's EBS volume in the EC2 console.

@@ -33,6 +33,8 @@ flowchart LR
             worker[worker<br/>MCP tool servers as child processes]
         end
         proxy[proxy: Caddy :443<br/>only with compose.public.yaml]
+        backup[backup: pg_dump every day,<br/>restored into a scratch database]
+        files[[../incidentpilot-backups on the VM]]
         pg[(Postgres + pgvector<br/>runs, documents)]
         redis[(Redis<br/>run queue)]
         repo[[this checkout at /repo]]
@@ -53,14 +55,16 @@ flowchart LR
     alloy -- "push logs" --> loki
     prom -- "firing alerts" --> am
     am -- "webhook, bearer secret" --> api
-    api -- "plan, queue" --> redis
+    api -- "queue" --> redis
     api --> pg
+    backup -- "dump, test restore" --> pg
+    backup --> files
     worker -- "claim runs" --> redis
     worker -- "checkpoints, incident memory" --> pg
     worker -- "PromQL, LogQL, alerts" --> obs
     worker -- "git log, diffs, runbooks" --> repo
     worker -. "fix sandbox" .-> sock
-    api -- "LLM calls" --> groq
+    api -. "checks a visitor's own key" .-> groq
     worker -- "LLM calls" --> groq
     api -- "spans" --> jaeger
     worker -- "spans" --> jaeger
