@@ -215,7 +215,8 @@ def create_app(
         ] = None,
         authorization: Annotated[str | None, Header()] = None,
     ) -> RunView:
-        """Plan an investigation of the alert and queue it. Safe to retry with the same key.
+        """Queue an investigation of the alert and answer at once; a worker plans it first
+        (ADR-0051), so new steps appear on the run. Safe to retry with the same key.
 
         With an access list, needs a key with the responder role or higher. In production it
         always does: without a list nobody can start a run here (alerts still can)."""

@@ -8,7 +8,7 @@ One OpenTelemetry trace per run, with the run's UUID as the trace id
 ```mermaid
 flowchart LR
     subgraph api[API process]
-        svc[RunService<br/>run_span plan, decision]
+        svc[RunService<br/>run_span decision]
     end
     subgraph worker[Worker process]
         sched[DagScheduler<br/>run_span step id]
@@ -36,7 +36,7 @@ flowchart LR
 ```mermaid
 flowchart TB
     trace[trace = run id]
-    plan[plan] --> lplan[llm plan<br/>model, prompt planner/v3, tokens, cost]
+    plan[step plan] --> lplan[llm plan<br/>model, prompt planner/v3, tokens, cost]
     step1[step logs-payments] --> agent1[agent logs]
     agent1 --> tool1[tool search_logs<br/>source, items, truncated]
     agent1 --> l1[llm summarize<br/>model, prompt logs/v2, tokens, cost]
@@ -49,6 +49,6 @@ flowchart TB
     trace --> decision
 ```
 
-`plan`, each `step` attempt and `decision` are root spans of the same trace: they run in
+Each `step` attempt, planning included, and `decision` are root spans of the same trace: they run in
 different processes, possibly hours apart, and need nothing passed between them because the
 trace id comes from the run id.

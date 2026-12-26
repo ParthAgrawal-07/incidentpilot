@@ -59,7 +59,7 @@ from incidentpilot.adapters.tracing import tracing
 from incidentpilot.agents.base import AgentDeps
 from incidentpilot.agents.fix import FixAgent
 from incidentpilot.agents.guard import ToolResultGuard, default_guard
-from incidentpilot.agents.planner import Planner
+from incidentpilot.agents.planner import PlanAgent, Planner
 from incidentpilot.agents.prompts import PromptRegistry
 from incidentpilot.agents.registry import agent_registry
 from incidentpilot.api import RunService, create_app
@@ -67,7 +67,7 @@ from incidentpilot.api.accounts import AccountService
 from incidentpilot.api.approvals import FixReview
 from incidentpilot.api.demo import DemoService
 from incidentpilot.api.limits import ApiLimits, Group
-from incidentpilot.api.service import OwnKeys, Probe
+from incidentpilot.api.service import Probe
 from incidentpilot.config import Environment, Optimization, Settings
 from incidentpilot.domain.budget import Budget
 from incidentpilot.domain.memory import RESOLVED, past_incident
@@ -136,6 +136,13 @@ def incident_memory(engine: AsyncEngine | None, settings: Settings) -> IncidentM
         return None
     index: DocumentIndex = InMemoryIndex() if engine is None else PgVectorIndex(engine)
     return RetrievalIncidentMemory(retriever(index), min_score=settings.incident_memory_min_score)
+
+
+def memory_engine(settings: Settings) -> AsyncEngine | None:
+    """A small pool for the planner's look at past incidents, or None without a database."""
+    if settings.database_url is None or not settings.incident_memory_enabled:
+        return None
+    return create_engine(settings.database_url.get_secret_value(), pool_size=2)
 
 
 async def index_documents(settings: Settings | None = None) -> tuple[int, int]:
@@ -272,12 +279,13 @@ def run_keys(settings: Settings, redis: Redis) -> RedisRunKeyStore | None:
 def default_budget(settings: Settings) -> Budget:
     """The budget of a run that asks for none.
 
-    Beyond the plan's steps: the critic, its three follow-ups and its recheck, and a fix.
+    Beyond the plan's steps: planning, the critic, its three follow-ups and its recheck, and a
+    fix.
     """
     return Budget(
         max_tokens=settings.run_max_tokens,
         max_cost_usd=settings.run_max_cost_usd,
-        max_steps=settings.plan_max_steps + 6,
+        max_steps=settings.plan_max_steps + 7,
         max_wall_s=settings.run_max_wall_s,
     )
 
@@ -350,6 +358,22 @@ def investigator_handlers(
     return agent_registry(deps, fix).handlers()
 
 
+def plan_agent(
+    llm: LLMClient, settings: Settings, cache: Cache | None, memory: IncidentMemory | None
+) -> PlanAgent:
+    """The first step of every run (ADR-0051)."""
+    planner = Planner(
+        TracedLLMClient(cached_llm(llm, settings, cache)),
+        PromptRegistry(),
+        max_steps=settings.plan_max_steps,
+        template_alerts=settings.template_alerts,
+        memory=memory,
+        similar_limit=settings.similar_incidents,
+        early_exit_confidence=settings.early_exit_threshold(),
+    )
+    return PlanAgent(planner, load_service_catalog(settings.catalog_path))
+
+
 def run_cache(settings: Settings, redis: Redis | None = None) -> Cache | None:
     """The cache behind the ``cache`` optimization (ADR-0034), or None in v1. In Redis when
     given one, so the API and every worker share entries and counters; else in this process."""
@@ -406,14 +430,14 @@ async def api_runtime(
     """The RunService behind the API.
 
     With INCIDENTPILOT_DATABASE_URL set, runs are saved in Postgres and queued in Redis for
-    separate worker processes (``python -m incidentpilot worker``). Without it (local mode)
-    everything lives in this process: in-memory storage and one worker in the background,
-    so a laptop needs no database. ``llm`` and ``tools`` replace the real ones in tests.
+    separate worker processes (``python -m incidentpilot worker``), which make every model
+    call, so the API then needs no model key (ADR-0051). Without it (local mode) everything
+    lives in this process: in-memory storage and one worker in the background, so a laptop
+    needs no database. ``llm`` and ``tools`` replace the real ones in tests.
     """
     resolved = settings or Settings()
     clock = SystemClock()
     async with AsyncExitStack() as stack:
-        model = llm if llm is not None else await stack.enter_async_context(llm_client(resolved))
         store: StateStore
         queue: RunQueue
         idempotency: IdempotencyStore
@@ -421,6 +445,9 @@ async def api_runtime(
         log: RunEventLog
         keys: RedisRunKeyStore | None = None
         if resolved.database_url is None:
+            model = (
+                llm if llm is not None else await stack.enter_async_context(llm_client(resolved))
+            )
             log = InMemoryRunEventLog(max_events=resolved.event_log_max_events)
             events = FanOutEventSink([LoggingEventSink(), log])
             store, queue = InMemoryStateStore(), InMemoryRunQueue()
@@ -433,7 +460,10 @@ async def api_runtime(
             port = tools if tools is not None else await stack.enter_async_context(tool_port())
             screen = await stack.enter_async_context(injection_classifier(resolved))
             scheduler = DagScheduler(
-                investigator_handlers(port, model, events, clock, resolved, screen, cache),
+                {
+                    PlanAgent.action: plan_agent(model, resolved, cache, memory),
+                    **investigator_handlers(port, model, events, clock, resolved, screen, cache),
+                },
                 store,
                 events,
                 clock,
@@ -469,30 +499,11 @@ async def api_runtime(
             memory = incident_memory(engine, resolved)
             cache = run_cache(resolved, redis)
 
-        def planner(client: LLMClient) -> Planner:
-            return Planner(
-                TracedLLMClient(cached_llm(client, resolved, cache)),
-                PromptRegistry(),
-                max_steps=resolved.plan_max_steps,
-                template_alerts=resolved.template_alerts,
-                memory=memory,
-                similar_limit=resolved.similar_incidents,
-                early_exit_confidence=resolved.early_exit_threshold(),
-            )
-
-        own_keys: OwnKeys | None = None
-        if keys is not None:
-            key_http = await stack.enter_async_context(
-                httpx.AsyncClient(timeout=resolved.llm_timeout_s)
-            )
-            own_keys = OwnKeys(keys, lambda key: planner(groq_client(key_http, key, resolved)))
         fixes: FixReview | None = None
         if resolved.fix_enabled:
             http = await stack.enter_async_context(httpx.AsyncClient(timeout=30.0))
             fixes = FixReview(RepoCodebase(resolved.repo_root), change_requests(resolved, http))
         yield RunService(
-            planner(model),
-            load_service_catalog(resolved.catalog_path),
             store,
             queue,
             idempotency,
@@ -504,7 +515,7 @@ async def api_runtime(
             events=log,
             cache=cache,
             alerts_start_runs=not resolved.demo_enabled,
-            own_keys=own_keys,
+            own_keys=keys,
             audit=audit,
             probes=probes,
             heartbeats=beats,
@@ -557,7 +568,7 @@ async def demo_runtime(
         yield None
         return
     async with httpx.AsyncClient(timeout=5.0) as http:
-        services = [service.name for service in runs.catalog.services]
+        services = [s.name for s in load_service_catalog(settings.catalog_path).services]
         demo = DemoService(
             runs,
             HttpDemoEnvironment(http, settings.demo_service_url, services),
@@ -655,9 +666,14 @@ async def _work_with(
     ):
         redis = Redis.from_url(resolved.redis_url.get_secret_value())
         cache = run_cache(resolved, redis)
+        engine = memory_engine(resolved)
+        memory = incident_memory(engine, resolved) if engine is not None else None
 
         def build(client: LLMClient) -> Mapping[str, StepHandler]:
-            return investigator_handlers(tools, client, events, clock, resolved, screen, cache)
+            return {
+                PlanAgent.action: plan_agent(client, resolved, cache, memory),
+                **investigator_handlers(tools, client, events, clock, resolved, screen, cache),
+            }
 
         handlers = build(llm)
         keys = run_keys(resolved, redis)
@@ -669,6 +685,8 @@ async def _work_with(
             return await _serve(handlers, resolved, events, stop)
         finally:
             await redis.aclose()
+            if engine is not None:
+                await engine.dispose()
 
 
 async def _serve(

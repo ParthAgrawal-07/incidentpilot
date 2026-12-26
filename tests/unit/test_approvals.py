@@ -11,14 +11,11 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from incidentpilot.adapters.fake_llm import FakeLLM
 from incidentpilot.adapters.memory import (
     InMemoryIdempotencyStore,
     InMemoryRunQueue,
     InMemoryStateStore,
 )
-from incidentpilot.agents.planner import Planner
-from incidentpilot.agents.prompts import PromptRegistry
 from incidentpilot.api import RunService, create_app
 from incidentpilot.api.approvals import (
     ChangeRequestFailedError,
@@ -27,7 +24,6 @@ from incidentpilot.api.approvals import (
     NotWaitingError,
 )
 from incidentpilot.api.problems import PROBLEM_JSON
-from incidentpilot.domain.catalog import ServiceCatalog, ServiceInfo
 from incidentpilot.domain.findings import RootCauseCategory
 from incidentpilot.domain.fix import (
     FIX_ACTION,
@@ -116,8 +112,6 @@ class Env:
         self.store = InMemoryStateStore()
         self.idem = InMemoryIdempotencyStore()
         self.service = RunService(
-            Planner(FakeLLM(), PromptRegistry()),
-            ServiceCatalog.of(ServiceInfo(name="payments")),
             self.store,
             InMemoryRunQueue(),
             self.idem,

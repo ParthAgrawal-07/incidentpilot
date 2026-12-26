@@ -11,21 +11,17 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from incidentpilot.adapters.fake_llm import FakeLLM
 from incidentpilot.adapters.memory import (
     InMemoryIdempotencyStore,
     InMemoryRunQueue,
     InMemoryStateStore,
 )
-from incidentpilot.agents.planner import Planner
-from incidentpilot.agents.prompts import PromptRegistry
-from incidentpilot.agents.quoting import unquote
 from incidentpilot.api import RunService, create_app
 from incidentpilot.api.problems import PROBLEM_JSON
 from incidentpilot.api.webhook import SIGNATURE_HEADER, sign
 from incidentpilot.domain.budget import Budget
-from incidentpilot.domain.catalog import ServiceCatalog, ServiceInfo
-from incidentpilot.domain.run import RunStatus
+from incidentpilot.domain.models import Alert
+from incidentpilot.domain.run import Run, RunStatus
 
 NOW = datetime(2026, 12, 15, 20, 5, tzinfo=UTC)
 SECRET = SecretStr("webhook-test-secret-0123456789")
@@ -36,10 +32,6 @@ ALERT: dict[str, Any] = {
     "summary": "5xx above 5%",
     "starts_at": "2026-12-15T20:00:00Z",
 }
-PLAN = {
-    "rationale": "look at payments",
-    "steps": [{"id": "logs-payments", "kind": "logs", "service": "payments", "question": "?"}],
-}
 
 
 class Clock:
@@ -48,14 +40,11 @@ class Clock:
 
 
 class Env:
-    def __init__(self, llm: FakeLLM) -> None:
-        self.llm = llm
+    def __init__(self) -> None:
         self.store = InMemoryStateStore()
         self.queue = InMemoryRunQueue()
         self.idem = InMemoryIdempotencyStore()
         self.service = RunService(
-            Planner(llm, PromptRegistry()),
-            ServiceCatalog.of(ServiceInfo(name="payments")),
             self.store,
             self.queue,
             self.idem,
@@ -66,7 +55,7 @@ class Env:
 
 @pytest.fixture
 def env() -> Env:
-    return Env(FakeLLM(responder=lambda _: PLAN))
+    return Env()
 
 
 @pytest.fixture
@@ -96,21 +85,22 @@ def assert_problem(response: httpx.Response, status: int, slug: str | None = Non
 # ---- POST /v1/runs -------------------------------------------------------------------------
 
 
-async def test_a_new_run_is_planned_saved_and_queued(env: Env, client: httpx.AsyncClient) -> None:
+async def test_a_new_run_is_saved_and_queued_to_be_planned(
+    env: Env, client: httpx.AsyncClient
+) -> None:
     response = await client.post("/v1/runs", json={"alert": ALERT}, headers=key())
 
     assert response.status_code == 202
     body = response.json()
     assert response.headers["location"] == f"/v1/runs/{body['id']}"
     assert body["status"] == "pending"
-    assert body["prompts"] == ["planner/v3"]
+    assert body["prompts"] == []  # no model was called yet
     assert body["budget"]["max_steps"] == 10
-    assert [s["id"] for s in body["steps"]] == ["logs-payments", "critic"]
-    assert body["steps"][0]["action"] == "logs_agent"
+    assert [(s["id"], s["action"]) for s in body["steps"]] == [("plan", "planner")]
     assert list(env.queue.pending) == list(env.store.runs) == [UUID(body["id"])]
 
 
-async def test_the_same_key_returns_the_same_run_without_planning_again(
+async def test_the_same_key_returns_the_same_run_and_queues_it_once(
     env: Env, client: httpx.AsyncClient
 ) -> None:
     headers = key()
@@ -120,7 +110,6 @@ async def test_the_same_key_returns_the_same_run_without_planning_again(
     assert again.status_code == 200
     assert again.headers["idempotent-replayed"] == "true"
     assert again.json()["id"] == first.json()["id"]
-    assert len(env.llm.requests) == 1
     assert len(env.queue.pending) == 1
 
 
@@ -163,20 +152,17 @@ async def test_an_invalid_body_lists_the_fields(client: httpx.AsyncClient) -> No
     assert response.json()["errors"][0]["loc"] == ["body", "alert", "severity"]
 
 
-async def test_a_request_still_being_planned_answers_409(
-    env: Env, client: httpx.AsyncClient
-) -> None:
-    planning, release = asyncio.Event(), asyncio.Event()
+async def test_a_request_still_being_saved_answers_409(env: Env, client: httpx.AsyncClient) -> None:
+    saving, release = asyncio.Event(), asyncio.Event()
 
-    async def slow(alert: Any, catalog: Any, budget: Budget | None = None) -> Any:
-        planning.set()
+    async def slow(run: Run) -> None:
+        saving.set()
         await release.wait()
-        raise AssertionError  # never reached in this test
 
-    env.service.planner.plan = slow  # type: ignore[method-assign]
+    env.store.save_run = slow  # type: ignore[method-assign]
     headers = key()
     first = asyncio.create_task(client.post("/v1/runs", json={"alert": ALERT}, headers=headers))
-    await planning.wait()
+    await saving.wait()
 
     second = await client.post("/v1/runs", json={"alert": ALERT}, headers=headers)
 
@@ -187,23 +173,23 @@ async def test_a_request_still_being_planned_answers_409(
 
 async def test_a_failed_request_frees_its_key(env: Env, client: httpx.AsyncClient) -> None:
     calls = 0
-    real = env.service.planner.plan
+    real = env.store.save_run
 
-    async def flaky(alert: Any, catalog: Any, budget: Budget | None = None) -> Any:
+    async def flaky(run: Run) -> None:
         nonlocal calls
         calls += 1
         if calls == 1:
-            raise RuntimeError("planner crashed")
-        return await real(alert, catalog, budget)
+            raise RuntimeError("store crashed")
+        await real(run)
 
-    env.service.planner.plan = flaky  # type: ignore[method-assign]
+    env.store.save_run = flaky  # type: ignore[method-assign]
     headers = key()
 
     failed = await client.post("/v1/runs", json={"alert": ALERT}, headers=headers)
     retried = await client.post("/v1/runs", json={"alert": ALERT}, headers=headers)
 
     assert_problem(failed, 500)
-    assert "planner crashed" not in failed.text
+    assert "store crashed" not in failed.text
     assert retried.status_code == 202
 
 
@@ -321,8 +307,8 @@ async def test_a_firing_alert_starts_a_run(env: Env, client: httpx.AsyncClient) 
     run = await env.store.load_run(UUID(outcome["run_id"]))
     assert run is not None
     assert run.status is RunStatus.PENDING
-    plan_input = json.loads(unquote(env.llm.requests[0].messages[1].content))
-    assert plan_input["alert"]["name"] == "HighErrorRate"
+    alert = Alert.model_validate(run.graph.step("plan").inputs["alert"])
+    assert alert.name == "HighErrorRate"
 
 
 async def test_a_signed_body_is_accepted(client: httpx.AsyncClient) -> None:
@@ -388,7 +374,7 @@ async def test_wrong_credentials_are_401(
 
     assert_problem(response, 401, "unauthorized")
     assert response.headers["www-authenticate"] == "Bearer"
-    assert env.llm.requests == []
+    assert env.store.runs == {}
 
 
 async def test_a_signature_over_another_body_is_401(client: httpx.AsyncClient) -> None:

@@ -1,7 +1,8 @@
 # HTTP API and alert webhook (IP-14)
 
-The API is a driving adapter: routes turn HTTP into calls on `RunService`, which plans a run,
-saves it and queues it for a worker (ADR-0015).
+The API is a driving adapter: routes turn HTTP into calls on `RunService`, which saves
+a run and queues it. A worker plans it first ([ADR-0051](../adr/0051-plan-in-the-worker.md)), so
+no request waits for a model.
 
 ## Classes
 
@@ -20,7 +21,6 @@ classDiagram
     }
     class InMemoryIdempotencyStore
     class RedisIdempotencyStore
-    class Planner
     class StateStore { <<port>> }
     class RunQueue { <<port>> }
     class ProblemError {
@@ -28,7 +28,6 @@ classDiagram
         +str slug
         +str title
     }
-    RunService --> Planner
     RunService --> StateStore
     RunService --> RunQueue
     RunService --> IdempotencyStore
@@ -45,7 +44,6 @@ sequenceDiagram
     participant API as api (FastAPI)
     participant S as RunService
     participant I as IdempotencyStore
-    participant P as Planner
     participant St as StateStore
     participant Q as RunQueue
     participant W as Worker
@@ -54,8 +52,7 @@ sequenceDiagram
     API->>S: start(alert, key, budget)
     S->>I: remember(key, run id + body digest)
     alt key is new
-        S->>P: plan(alert)
-        S->>St: save(run)
+        S->>St: save(run with the step "plan")
         S->>Q: enqueue(run id)
         API-->>C: 202 Accepted, Location
     else same body seen before
@@ -64,7 +61,7 @@ sequenceDiagram
         API-->>C: 422 problem+json
     end
     W->>Q: lease
-    W->>St: load, run steps, save
+    W->>St: load, run "plan", add the planned steps, run them, save
     C->>API: GET /v1/runs/{id}/report
     API-->>C: findings, root cause, evidence, verified report
 ```

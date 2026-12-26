@@ -15,7 +15,6 @@ from pydantic import SecretStr
 from incidentpilot.adapters.groq.key_check import GroqKeyCheck
 from incidentpilot.adapters.redis_run_keys import RedisRunKeyStore
 from incidentpilot.api import create_app
-from incidentpilot.api.service import OwnKeys
 from incidentpilot.domain.ports.run_keys import RunKeyGoneError
 from incidentpilot.domain.run import StepResult
 from incidentpilot.orchestrator.context import StepContext
@@ -125,11 +124,7 @@ def own_key_env(redis: FakeRedis, *, accepted: bool = True, daily_limit: int = 0
     async def check(_: SecretStr) -> bool:
         return accepted
 
-    planners: list[Env] = []
-    own = OwnKeys(store(redis), lambda _: planners[0].runs.planner)
-    env = Env(daily_limit=daily_limit, own_keys=own, key_check=check)
-    planners.append(env)
-    return env
+    return Env(daily_limit=daily_limit, own_keys=store(redis), key_check=check)
 
 
 async def test_a_demo_on_an_own_key_ignores_the_daily_limit_and_leaves_no_key(

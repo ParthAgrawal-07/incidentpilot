@@ -182,7 +182,7 @@ async def test_a_broken_counter_lets_requests_through(
 
 @pytest.fixture
 def env() -> test_api.Env:
-    return test_api.Env(FakeLLM(responder=lambda _: test_api.PLAN))
+    return test_api.Env()
 
 
 @pytest.fixture
@@ -218,7 +218,7 @@ async def test_reads_writes_and_the_webhook_are_counted_apart(client: httpx.Asyn
     assert (await client.get("/healthz")).status_code == 200
 
 
-async def test_a_refused_start_plans_nothing(env: test_api.Env, client: httpx.AsyncClient) -> None:
+async def test_a_refused_start_saves_nothing(env: test_api.Env, client: httpx.AsyncClient) -> None:
     for _ in range(3):
         last = await client.post("/v1/runs", json={"alert": test_api.ALERT}, headers=test_api.key())
     assert last.status_code == 429
@@ -246,7 +246,7 @@ async def test_the_environment_decides_whether_starts_are_open(
     environment: Environment, status: int
 ) -> None:
     settings = Settings(_env_file=None, environment=environment, webhook_secret=SecretStr("s" * 32))
-    app = create_api(settings, llm=FakeLLM(responder=lambda _: test_api.PLAN), tools=FakeTools({}))
+    app = create_api(settings, llm=FakeLLM(), tools=FakeTools({}))
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://api") as c,

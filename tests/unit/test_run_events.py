@@ -12,21 +12,17 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 
-from incidentpilot.adapters.fake_llm import FakeLLM
 from incidentpilot.adapters.memory import (
     InMemoryIdempotencyStore,
     InMemoryRunEventLog,
     InMemoryRunQueue,
     InMemoryStateStore,
 )
-from incidentpilot.agents.planner import Planner
-from incidentpilot.agents.prompts import PromptRegistry
 from incidentpilot.api import RunService, create_app
 from incidentpilot.api.app import UI_DIR
 from incidentpilot.api.events import run_events, sse_event
 from incidentpilot.api.problems import PROBLEM_JSON
 from incidentpilot.domain.budget import Usage
-from incidentpilot.domain.catalog import ServiceCatalog, ServiceInfo
 from incidentpilot.domain.events import (
     FixDecided,
     RunEvent,
@@ -219,8 +215,6 @@ class Env:
         self.store = InMemoryStateStore()
         self.log: InMemoryRunEventLog | None = InMemoryRunEventLog() if with_log else None
         self.service = RunService(
-            Planner(FakeLLM(), PromptRegistry()),
-            ServiceCatalog.of(ServiceInfo(name="payments")),
             self.store,
             InMemoryRunQueue(),
             InMemoryIdempotencyStore(),

@@ -17,6 +17,11 @@ from incidentpilot.domain.graph import GraphError, Step, StepId, TaskGraph, chec
 from incidentpilot.domain.models import Alert
 
 _STEP_ID: TypeAdapter[str] = TypeAdapter(StepId)
+PLAN_STEP_ID = "plan"
+PLAN_ACTION = "planner"
+PLAN_WALL_S = 180.0
+"""How long planning may take before the default plan is used instead."""
+
 _SLUG_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789")
 
 
@@ -111,6 +116,9 @@ def build_graph(spec: PlanSpec, alert: Alert, catalog: ServiceCatalog, max_steps
                 "'-' or '_', starting with a letter, at most 64 characters"
             )
             raise PlanError(msg) from None
+        if planned.id == PLAN_STEP_ID:
+            msg = f"the step id {PLAN_STEP_ID!r} is taken; choose another"
+            raise PlanError(msg)
         kind = _kind(planned)
         service = _service(planned, alert, catalog)
         steps.append(
@@ -126,6 +134,21 @@ def build_graph(spec: PlanSpec, alert: Alert, catalog: ServiceCatalog, max_steps
     except GraphError as exc:
         raise PlanError(str(exc)) from exc
     return TaskGraph(steps=tuple(steps))
+
+
+def planning_graph(alert: Alert) -> TaskGraph:
+    """The graph of a run that is not planned yet: one step, which plans it (ADR-0051).
+
+    Its result adds the investigation's steps to the run.
+    """
+    return TaskGraph.of(
+        Step(
+            id=PLAN_STEP_ID,
+            action=PLAN_ACTION,
+            inputs={"service": alert.service, "alert": alert.model_dump(mode="json")},
+            timeout_s=PLAN_WALL_S + 30,
+        )
+    )
 
 
 def _slug(name: str) -> str:

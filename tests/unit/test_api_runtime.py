@@ -119,10 +119,10 @@ async def test_an_alert_becomes_a_finished_run_with_a_grounded_report(app: FastA
     assert report["reviewed"] is True
     assert report["verified"]["category"] == "code_change"
     assert report["verified"]["rejected_claims"] == []
-    assert report["steps"][0]["dropped_claims"] == 1
+    assert report["steps"][1]["dropped_claims"] == 1
     assert report["evidence_quality"]["reviewed"] is True
     assert report["evidence_quality"]["supported"] == 1
-    assert [s["id"] for s in report["steps"]] == ["logs-payments", "critic"]
+    assert [s["id"] for s in report["steps"]] == ["plan", "logs-payments", "critic"]
     assert report["prompts"] == ["planner/v3", "logs/v2", "critic/v5"]
     assert report["usage"]["tokens"] == 450
     assert report["trace_id"] == UUID(run_id).hex
@@ -139,7 +139,7 @@ def test_the_default_budget_comes_from_settings() -> None:
     budget = default_budget(settings)
 
     assert budget.max_tokens == 10
-    assert budget.max_steps == 9  # the plan, the critic and its follow-ups
+    assert budget.max_steps == 10  # planning, the plan, the critic and its follow-ups
 
 
 def test_the_command_line_starts_the_api(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -9,8 +9,11 @@ from uuid import uuid4
 
 import pytest
 
+from incidentpilot.adapters.clock import SystemClock
+from incidentpilot.adapters.events import LoggingEventSink
 from incidentpilot.adapters.fake_llm import FakeLLM
-from incidentpilot.agents.planner import Plan, Planner, PlanSource
+from incidentpilot.adapters.memory import InMemoryStateStore
+from incidentpilot.agents.planner import Plan, PlanAgent, Planner, PlanSource
 from incidentpilot.agents.prompts import PromptRegistry
 from incidentpilot.agents.quoting import unquote
 from incidentpilot.domain.budget import Budget, Usage
@@ -18,11 +21,13 @@ from incidentpilot.domain.catalog import ServiceCatalog, ServiceInfo
 from incidentpilot.domain.llm import LLMRequest, LLMTask, LLMUnavailableError, ModelPrice
 from incidentpilot.domain.memory import PastIncident
 from incidentpilot.domain.models import Alert, Severity
-from incidentpilot.domain.plan import PlanSpec, default_plan
+from incidentpilot.domain.plan import PlanSpec, default_plan, planning_graph
 from incidentpilot.domain.ranking import RankingContext
 from incidentpilot.domain.recurrence import Precedent
 from incidentpilot.domain.review import PAST_INPUT, RANKING_INPUT
-from incidentpilot.domain.run import RunStatus
+from incidentpilot.domain.run import Run, RunStatus, StepResult
+from incidentpilot.orchestrator.context import StepContext, StepHandler
+from incidentpilot.orchestrator.scheduler import DagScheduler
 
 NOW = datetime(2026, 12, 15, 20, 5, tzinfo=UTC)
 ALERT = Alert(
@@ -351,3 +356,62 @@ async def test_the_review_step_carries_the_similar_incidents_to_compare_with() -
         raw = plan.graph.step("critic").inputs[PAST_INPUT]
         assert isinstance(raw, list)
         assert [Precedent.model_validate(p) for p in raw] == [PAST.precedent()]
+
+
+# ---- planning as a run's first step (ADR-0051) ---------------------------------------------
+
+
+async def run_planning(llm: FakeLLM, budget: Budget | None = None) -> tuple[Run, list[StepContext]]:
+    """A run as the API starts it, executed by a scheduler with stand-in specialists."""
+    ran: list[StepContext] = []
+
+    async def specialist(ctx: StepContext) -> StepResult:
+        ran.append(ctx)
+        return StepResult()
+
+    handlers: dict[str, StepHandler] = dict.fromkeys(
+        ("logs_agent", "metrics_agent", "code_agent"), specialist
+    )
+    handlers[PlanAgent.action] = PlanAgent(planner(llm), CATALOG)
+    store = InMemoryStateStore()
+    scheduler = DagScheduler(handlers, store, LoggingEventSink(), SystemClock())
+    run = Run.create(planning_graph(ALERT), created_at=NOW, budget=budget or Budget())
+    return await scheduler.execute(run), ran
+
+
+async def test_the_first_step_plans_the_run_and_adds_the_planned_steps() -> None:
+    run, ran = await run_planning(FakeLLM({LLMTask.PLAN: [GOOD]}))
+
+    assert run.status is RunStatus.SUCCEEDED
+    assert run.graph.ids == {"plan", "metrics-orders", "logs-payments", "code-orders"}
+    assert {ctx.step.id for ctx in ran} == run.graph.ids - {"plan"}
+    assert run.steps["plan"].output["source"] == "model"
+    assert run.steps["plan"].output["prompt"] == "planner/v3"
+    assert run.usage.tokens > 0  # planning counts against the run's own budget
+
+
+async def test_a_run_is_planned_without_the_model_when_the_model_is_down() -> None:
+    def down(_: LLMRequest[Any]) -> dict[str, Any]:
+        raise LLMUnavailableError("no model")
+
+    run, ran = await run_planning(FakeLLM(responder=down))
+
+    assert run.status is RunStatus.SUCCEEDED
+    assert run.steps["plan"].output["source"] == "fallback"
+    assert ran
+
+
+async def test_planning_that_would_break_the_budget_uses_the_default_plan() -> None:
+    llm = FakeLLM({LLMTask.PLAN: [GOOD]})
+    run, _ = await run_planning(llm, Budget(max_tokens=1))
+
+    assert run.steps["plan"].output["source"] == "fallback"
+    assert run.steps["plan"].output["problems"] == ["planning budget exhausted"]
+
+
+async def test_a_plan_may_not_reuse_the_planning_steps_id() -> None:
+    taken = {"steps": [{"id": "plan", "kind": "logs", "service": "orders"}]}
+    plan = await planner(FakeLLM({LLMTask.PLAN: [taken, GOOD]})).plan(ALERT, CATALOG)
+
+    assert plan.source is PlanSource.RETRY
+    assert "'plan' is taken" in plan.problems[0]
