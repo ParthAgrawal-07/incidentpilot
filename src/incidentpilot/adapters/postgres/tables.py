@@ -166,6 +166,15 @@ account_runs = Table(
     Index("ix_account_runs_account", "account_id", "started_at"),
 )
 
+# Flags someone changed from their default (ADR-0060).
+feature_flags = Table(
+    "feature_flags",
+    metadata,
+    Column("name", String(50), primary_key=True),
+    Column("enabled", Boolean, nullable=False),
+    Column("changed_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+)
+
 # Append-only audit log (ADR-0048). Nothing in the app updates or deletes a row.
 audit_events = Table(
     "audit_events",

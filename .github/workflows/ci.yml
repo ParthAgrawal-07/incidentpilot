@@ -135,6 +135,11 @@ jobs:
         run: |
           make deploy-restore FILE="$(make --silent deploy-backups | head -n 1)"
           make deploy-smoke
+      - name: Switch a feature flag off and back
+        run: |
+          make deploy-flags NAME=sign_up TO=off
+          make --silent deploy-flags | grep -E '^sign_up +off +changed'
+          make deploy-flags NAME=sign_up TO=default
       - name: Two API processes behind the load balancer
         run: |
           echo DEPLOY_APIS=2 >> .env

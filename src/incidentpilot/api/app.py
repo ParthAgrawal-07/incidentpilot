@@ -107,10 +107,12 @@ def get_service(request: Request) -> RunService:
 Service = Annotated[RunService, Depends(get_service)]
 
 
-def get_demo(request: Request) -> DemoService:
+async def get_demo(request: Request) -> DemoService:
     demo: DemoService | None = getattr(request.app.state, "demo", None)
     if demo is None:
         raise ProblemError(404, "demo-disabled", "There is no live demo on this server", None)
+    if not await demo.open():
+        raise ProblemError(503, "demo-paused", "The live demo is switched off for now", None)
     return demo
 
 
@@ -353,7 +355,7 @@ def create_app(
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
-    @app.get("/v1/demo", tags=["demo"], responses=problem_responses(404))
+    @app.get("/v1/demo", tags=["demo"], responses=problem_responses(404, 503))
     async def demo_status(live: Demo) -> DemoStatus:
         """The failures a visitor can pick, and the demo in progress, if any."""
         return await live.status()

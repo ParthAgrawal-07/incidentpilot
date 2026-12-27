@@ -50,6 +50,7 @@ from incidentpilot.adapters.postgres import (
 )
 from incidentpilot.adapters.postgres.accounts import PostgresAccountStore
 from incidentpilot.adapters.postgres.audit import PostgresAuditLog
+from incidentpilot.adapters.postgres.flags import PostgresFlagStore
 from incidentpilot.adapters.redis_cache import RedisCache
 from incidentpilot.adapters.redis_client import redis_client
 from incidentpilot.adapters.redis_event_log import RedisRunEventLog
@@ -70,10 +71,13 @@ from incidentpilot.api.accounts import AccountService
 from incidentpilot.api.app import EVENTS_WAIT_S
 from incidentpilot.api.approvals import FixReview
 from incidentpilot.api.demo import DemoService
+from incidentpilot.api.flags import FeatureFlags
 from incidentpilot.api.limits import ApiLimits, Group
 from incidentpilot.api.service import Probe
 from incidentpilot.config import Environment, Optimization, Settings
+from incidentpilot.domain.audit import AuditEvent, Outcome
 from incidentpilot.domain.budget import Budget
+from incidentpilot.domain.flags import DEFAULTS, Flag
 from incidentpilot.domain.memory import RESOLVED, past_incident
 from incidentpilot.domain.ports.audit_log import AuditLog
 from incidentpilot.domain.ports.cache import Cache
@@ -179,6 +183,36 @@ async def index_documents(settings: Settings | None = None) -> tuple[int, int]:
         for incident in incidents:
             await memory.remember(incident)
         return len(sections), len(incidents)
+    finally:
+        await engine.dispose()
+
+
+async def feature_flags(
+    change: tuple[Flag, bool | None] | None = None, settings: Settings | None = None
+) -> dict[Flag, tuple[bool, bool]]:
+    """Every flag as (on, set by someone), after an optional change, which the audit log keeps."""
+    resolved = settings or Settings()
+    if resolved.database_url is None:
+        msg = "INCIDENTPILOT_DATABASE_URL is not set, so there are no flags to change"
+        raise RuntimeError(msg)
+    engine = create_engine(resolved.database_url.get_secret_value(), pool_size=1)
+    try:
+        store = PostgresFlagStore(engine)
+        if change is not None:
+            flag, on = change
+            await store.write(flag, on)
+            await PostgresAuditLog(engine).record(
+                AuditEvent(
+                    at=SystemClock().now(),
+                    actor="command line",
+                    action="flags:change",
+                    target=f"flag:{flag}",
+                    outcome=Outcome.ALLOWED,
+                    detail={True: "on", False: "off", None: "default"}[on],
+                )
+            )
+        held = await store.read()
+        return {flag: (held.get(flag, on), flag in held) for flag, on in DEFAULTS.items()}
     finally:
         await engine.dispose()
 
@@ -468,6 +502,7 @@ async def api_runtime(
             audit: AuditLog = InMemoryAuditLog(resolved.audit_max_events)
             beats: Heartbeats = InMemoryHeartbeats()
             probes: dict[str, Probe] = {}
+            flags = FeatureFlags()
             idempotency = InMemoryIdempotencyStore()
             cache = run_cache(resolved)
             port = tools if tools is not None else await stack.enter_async_context(tool_port())
@@ -504,6 +539,7 @@ async def api_runtime(
             await migrate(engine)
             store, queue = PostgresStateStore(engine), RedisRunQueue(redis)
             audit = PostgresAuditLog(engine)
+            flags = FeatureFlags(PostgresFlagStore(engine))
             beats = RedisHeartbeats(redis)
             probes = {"postgres": partial(ping_postgres, engine), "redis": redis.ping}
             idempotency = RedisIdempotencyStore(redis)
@@ -536,6 +572,7 @@ async def api_runtime(
             audit=audit,
             probes=probes,
             heartbeats=beats,
+            flags=flags,
         )
 
 

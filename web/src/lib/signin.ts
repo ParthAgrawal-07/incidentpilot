@@ -84,6 +84,7 @@ const PROBLEMS: ReadonlyMap<string, string> = new Map([
   ["wrong-code", "This code is wrong or too old. Check it, or send a new one."],
   ["weak-password", "This password is too easy to guess. Choose a different one."],
   ["too-many-attempts", "Too many attempts. Wait 15 minutes, then try again."],
+  ["sign-up-paused", "New accounts are paused for now. You can still run a demo without one."],
   ["accounts-disabled", "Accounts are not available on this server."],
   ["offline", "No connection. Check your network and try again."],
 ]);
