@@ -45,7 +45,7 @@ export function Traces() {
         </g>
       ))}
       <g className="flag">
-        <circle cx="404" cy="245" r="6" fill="var(--mark)" />
+        <circle cx="404" cy="245" r="6" fill="var(--mark-ink)" />
         <path d="M404 262V214" />
         <rect x="250" y="176" width="156" height="40" rx="5" />
         <text x="328" y="203" textAnchor="middle">

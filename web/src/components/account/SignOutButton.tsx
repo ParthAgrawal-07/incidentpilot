@@ -4,25 +4,28 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { callApi } from "@/lib/api";
+import { toast } from "@/lib/toast";
 
 export function SignOutButton({ email }: { email: string }) {
   const router = useRouter();
-  const [state, setState] = useState<"ready" | "busy" | "failed">("ready");
+  const [busy, setBusy] = useState(false);
 
   async function signOut() {
-    setState("busy");
+    setBusy(true);
     const answer = await callApi("/v1/auth/logout", {});
     if (!answer.ok) {
-      setState("failed");
+      setBusy(false);
+      toast("You are still signed in. The server did not answer, so try again.", { bad: true });
       return;
     }
+    toast("You are signed out.");
     router.push("/");
     router.refresh();
   }
 
   return (
-    <button type="button" className="link" title={email} disabled={state === "busy"} onClick={signOut}>
-      {state === "failed" ? "Could not sign out. Try again" : "Sign out"}
+    <button type="button" className="link" title={email} disabled={busy} onClick={signOut}>
+      Sign out
     </button>
   );
 }

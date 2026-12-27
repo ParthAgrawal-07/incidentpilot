@@ -24,6 +24,7 @@ export function LiveDemo() {
   const [message, setMessage] = useState("");
   const [keyOpen, setKeyOpen] = useState(false);
   const [key, setKey] = useState("");
+  const [keyWrong, setKeyWrong] = useState("");
   const started = useRef(false);
   const starts = useRef(0);
   const busy = Boolean(status?.current);
@@ -77,6 +78,12 @@ export function LiveDemo() {
     };
   }, [show, busy]);
 
+  /** Says it at the key and goes there, once the form takes input again. */
+  function markKey(text: string) {
+    setKeyWrong(text);
+    requestAnimationFrame(() => document.getElementById("groq-key")?.focus());
+  }
+
   async function start(event: FormEvent) {
     event.preventDefault();
     const running = status?.current;
@@ -86,11 +93,12 @@ export function LiveDemo() {
     }
     const ownKey = keyOpen ? key.trim() : "";
     if (ownKey && !GROQ_KEY.test(ownKey)) {
-      setMessage("That does not look like a Groq key. It starts with gsk_.");
+      markKey("That does not look like a Groq key. It starts with gsk_.");
       return;
     }
     setSending(true); // shows the first stage at once; a refusal below takes it back
     setMessage("");
+    setKeyWrong("");
     const body = ownKey ? { preset, groq_api_key: ownKey } : { preset };
     const answer = await callApi<DemoStatus>("/v1/demo/runs", body);
     setSending(false);
@@ -103,6 +111,8 @@ export function LiveDemo() {
       setMessage("Someone else just started a demo. You can watch it in a moment.");
       const now = await callApi<DemoStatus>("/v1/demo");
       if (now.data) show(now.data);
+    } else if (answer.problem === "key-refused") {
+      markKey(refusal(answer.status, true));
     } else {
       setMessage(refusal(answer.status, ownKey !== ""));
       if (answer.status === 429 && !ownKey && status?.own_key) setKeyOpen(true);
@@ -136,7 +146,16 @@ export function LiveDemo() {
         ))}
         <div className="own-key-space">
           {status?.own_key && (
-            <OwnKey open={keyOpen} value={key} onOpen={setKeyOpen} onChange={setKey} />
+            <OwnKey
+              open={keyOpen}
+              value={key}
+              problem={keyWrong}
+              onOpen={setKeyOpen}
+              onChange={(value) => {
+                setKey(value);
+                setKeyWrong("");
+              }}
+            />
           )}
         </div>
       </fieldset>

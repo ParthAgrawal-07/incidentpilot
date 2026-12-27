@@ -26,6 +26,9 @@ The first complete release: six one-week sprints, 34 architecture decisions.
   call. Upgrade the API and the workers together.
 
 ### Added
+- **A light theme, short messages and clearer forms** (ADR-0057): a button in the header switches
+  between dark and light and is remembered, signing out or deleting an account says so, a live
+  investigation says when it is finished, and every wrong field is marked at once, right where it is.
 - **Several API processes** (ADR-0056): `DEPLOY_APIS=2` runs two behind a Caddy load balancer. The
   live demo's progress moved to Redis, so any of them can show it, and processes that start
   together no longer race to migrate the database.

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { nextPage } from "@/lib/api";
+import { wrongFields } from "@/lib/signin";
 import type { HistoryEntry } from "@/lib/types";
 
 import { DeleteAccount } from "./DeleteAccount";
@@ -32,6 +33,12 @@ afterEach(() => {
 });
 
 const press = (name: string) => userEvent.click(screen.getByRole("button", { name }));
+/** What a field says is wrong with it, the way a screen reader finds it. */
+function problemAt(field: HTMLElement): string {
+  expect(field.getAttribute("aria-invalid")).toBe("true");
+  const ids = (field.getAttribute("aria-describedby") ?? "").split(" ");
+  return document.getElementById(ids.at(-1) ?? "")?.textContent ?? "";
+}
 const title = () => screen.getByRole("heading", { level: 1 }).textContent;
 
 it("creates an account, confirms the code and then signs in", async () => {
@@ -39,9 +46,12 @@ it("creates an account, confirms the code and then signs in", async () => {
   await userEvent.type(screen.getByLabelText("Email"), "ada@example.org");
   await userEvent.type(screen.getByLabelText(/Choose a password/), "too short");
   await press("Create account");
-  expect(screen.getByRole("alert").textContent).toContain("at least 10 characters");
+  const password = screen.getByLabelText(/Choose a password/);
+  expect(problemAt(password)).toContain("at least 10 characters");
+  expect(document.activeElement).toBe(password);
   expect(sent).toEqual([]);
-  await userEvent.type(screen.getByLabelText(/Choose a password/), " no more");
+  await userEvent.type(password, " no more");
+  expect(password.getAttribute("aria-invalid")).toBeNull();
   await press("Create account");
   expect(title()).toBe("Check your email");
   await userEvent.type(screen.getByLabelText("Code from the email"), "123456");
@@ -54,6 +64,33 @@ it("creates an account, confirms the code and then signs in", async () => {
     ["/v1/auth/confirm", { email: "ada@example.org", code: "123456" }],
   ]);
   expect(localStorage.length + sessionStorage.length).toBe(0);
+});
+
+it("marks every wrong field at once and goes to the first", async () => {
+  render(<SignInForm first="reset" />);
+  await press("Save new password");
+  const [email, code, password] = ["Email", "Code from the email", "New password"].map((name) =>
+    screen.getByLabelText(name),
+  ) as [HTMLElement, HTMLElement, HTMLElement];
+  expect(problemAt(email)).toContain("Enter your email address");
+  expect(problemAt(code)).toContain("6 digits");
+  expect(problemAt(password)).toBe("Choose a password.");
+  expect(document.activeElement).toBe(email);
+  expect(sent).toEqual([]);
+});
+
+it("puts what the server refused at its field", async () => {
+  answers["/v1/auth/confirm"] = { status: 422, problem: "wrong-code" };
+  render(<SignInForm first="confirm" />);
+  await userEvent.type(screen.getByLabelText("Email"), "ada@example.org");
+  await userEvent.type(screen.getByLabelText("Code from the email"), "000000");
+  await press("Confirm email");
+  expect(problemAt(screen.getByLabelText("Code from the email"))).toContain("wrong or too old");
+  expect(screen.getByRole("alert").textContent).toBe("");
+  expect(wrongFields("invalid-request", ["email"])).toEqual({
+    email: "Enter your email address, like ada@example.org.",
+  });
+  expect(wrongFields("too-many-attempts", [])).toEqual({});
 });
 
 it("explains a wrong password, and sends an unconfirmed address to the code", async () => {
@@ -150,6 +187,6 @@ it("deletes nothing without the right password", async () => {
   await userEvent.type(screen.getByLabelText("Your password"), "nope");
   await press("Delete my account");
   expect(sent).toEqual([["/v1/account/delete", { password: "nope" }]]);
-  expect(screen.getByRole("alert").textContent).toContain("Nothing was deleted");
+  expect(problemAt(screen.getByLabelText("Your password"))).toBe("Wrong password. Nothing was deleted.");
   expect(router.push).not.toHaveBeenCalled();
 });

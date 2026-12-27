@@ -97,19 +97,38 @@ export interface Typed {
   password: string;
 }
 
-/** The first thing wrong with what was typed, or null. */
-export function check(step: Step, typed: Typed): { field: keyof Typed; message: string } | null {
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(typed.email)) {
-    return { field: "email", message: "Enter your email address, like ada@example.org." };
-  }
-  if (step.code && !/^\d{6}$/.test(typed.code)) {
-    return { field: "code", message: "Enter the 6 digits from the email." };
-  }
-  if (step.newPassword && typed.password.length < 10) {
-    return { field: "password", message: "Use at least 10 characters for the password." };
-  }
+/** What is wrong with each field; nothing for the fields that are fine. */
+export type Wrong = Partial<Record<keyof Typed, string>>;
+
+export const FIELDS = ["email", "code", "password"] as const satisfies readonly (keyof Typed)[];
+
+const BAD_EMAIL = "Enter your email address, like ada@example.org.";
+const BAD_CODE = "Enter the 6 digits from the email.";
+const SHORT_PASSWORD = "Use at least 10 characters for the password.";
+
+/** Everything wrong with what was typed, so that people can fix it all in one go. */
+export function check(step: Step, typed: Typed): Wrong {
+  const wrong: Wrong = {};
+  if (typed.email.length > 254 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(typed.email)) wrong.email = BAD_EMAIL;
+  if (step.code && !/^\d{6}$/.test(typed.code)) wrong.code = BAD_CODE;
   if (step.password && !typed.password) {
-    return { field: "password", message: "Enter your password." };
+    wrong.password = step.newPassword ? "Choose a password." : "Enter your password.";
+  } else if (step.newPassword && typed.password.length < 10) {
+    wrong.password = SHORT_PASSWORD;
+  } else if (step.password && typed.password.length > 128) {
+    wrong.password = "Use at most 128 characters for the password.";
   }
-  return null;
+  return wrong;
+}
+
+/** Where a refusal by the server belongs. Empty: it is about no field, or no one field. */
+export function wrongFields(problem: string, fields: readonly string[]): Wrong {
+  if (problem === "wrong-code") return { code: explain(problem) };
+  if (problem === "weak-password") return { password: explain(problem) };
+  if (problem !== "invalid-request") return {};
+  const wrong: Wrong = {};
+  if (fields.includes("email")) wrong.email = BAD_EMAIL;
+  if (fields.includes("code")) wrong.code = BAD_CODE;
+  if (fields.includes("password")) wrong.password = "This password cannot be used. Choose a different one.";
+  return wrong;
 }
