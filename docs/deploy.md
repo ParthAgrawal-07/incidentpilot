@@ -162,6 +162,27 @@ Each worker can use up to 768 MB, so a second one needs more memory than a t4g.m
 (for example a t4g.large). A deploy that stops a worker lets its run finish for up to 25 s
 and otherwise hands it to the other worker.
 
+## More than one API process (optional)
+
+The API keeps nothing between requests, so any number of copies can answer
+([ADR-0056](adr/0056-several-api-processes-behind-a-load-balancer.md)). Two of them behind a load
+balancer on the VM:
+
+```bash
+echo DEPLOY_APIS=2 >> .env        # .env, so the automatic deploy and every target know
+make deploy-up
+scripts/balancer_smoke.sh         # kills one copy and checks that no request fails
+```
+
+The balancer (Caddy, `Caddyfile.balanced`) takes over `127.0.0.1:8800`, and the public proxy goes
+through it. `DEPLOY_WORKERS=2` works the same way. Each copy can use up to 768 MB, so this too needs
+more than a t4g.medium. To go back to one, run `make deploy-down`, take the line out and run
+`make deploy-up`.
+
+Two copies on one VM share the load and survive a crash of one of them, not the loss of the VM.
+For that, run the same image on a second VM, put a load balancer that asks `/readyz` in front, and
+move Postgres and Redis to replicated services. All three cost money every month.
+
 ## Team access and audit log
 
 Without this, alerts still start runs, but nobody can start one with `POST /v1/runs`

@@ -1,16 +1,17 @@
 # Several workers and API processes
 
 Runs are checkpointed in Postgres and leased from Redis, so any worker can run or resume any
-run. Workers drain when stopped, say they are alive, and the API reports readiness (ADR-0049).
+run. Workers drain when stopped, say they are alive, and the API reports readiness (ADR-0049). An API
+process keeps nothing between requests that another one needs (ADR-0056).
 
 ## Deployment
 
 ```mermaid
 flowchart LR
-    lb[Load balancer or gateway] -- /readyz --> api1[API]
-    lb -- /readyz --> api2[API]
+    lb[Load balancer: Caddy on the VM with APIS=2] --> api1[API]
+    lb --> api2[API]
     api1 & api2 --> pg[(Postgres: runs, checkpoints, audit)]
-    api1 & api2 --> rd[(Redis: queue, leases, heartbeats, limits)]
+    api1 & api2 --> rd[(Redis: queue, leases, heartbeats, limits, demo board)]
     w1[Worker 1] & w2[Worker 2] & w3[Worker 3] --> rd
     w1 & w2 & w3 --> pg
 ```

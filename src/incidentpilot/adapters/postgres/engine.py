@@ -8,7 +8,7 @@ from importlib.resources import files
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Connection, NullPool
+from sqlalchemy import Connection, NullPool, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
 _SYNC_PREFIXES = ("postgresql://", "postgres://", "postgresql+psycopg2://", "postgresql+psycopg://")
@@ -67,8 +67,16 @@ def alembic_config(url: str | None = None) -> Config:
     return config
 
 
+_MIGRATING = 5_560_056
+"""The advisory lock held while migrating. Any number will do, as long as nothing else uses it."""
+
+
 async def migrate(engine: AsyncEngine, revision: str = "head") -> None:
-    """Upgrade the database to ``revision`` (default: the latest)."""
+    """Upgrade the database to ``revision`` (default: the latest).
+
+    One at a time: of several API processes that start together, one migrates and the others
+    wait, then find nothing left to do (ADR-0056).
+    """
 
     def upgrade(connection: Connection) -> None:
         config = alembic_config()
@@ -76,6 +84,7 @@ async def migrate(engine: AsyncEngine, revision: str = "head") -> None:
         command.upgrade(config, revision)
 
     async with _unhurried(engine) as connection:
+        await connection.execute(text("select pg_advisory_xact_lock(:lock)"), {"lock": _MIGRATING})
         await connection.run_sync(upgrade)
 
 

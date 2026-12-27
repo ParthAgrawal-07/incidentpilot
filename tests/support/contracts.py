@@ -19,6 +19,7 @@ from incidentpilot.domain.budget import Budget, Usage
 from incidentpilot.domain.events import StepStarted
 from incidentpilot.domain.findings import Evidence, Finding, RootCauseCategory
 from incidentpilot.domain.llm import LLMError
+from incidentpilot.domain.ports.demo_board import DemoBoard
 from incidentpilot.domain.ports.event_log import RunEventLog
 from incidentpilot.domain.ports.idempotency import IdempotencyStore
 from incidentpilot.domain.ports.llm_client import LLMClient
@@ -412,3 +413,22 @@ class RequestCounterContract:
     async def test_hits_at_the_same_time_are_all_counted(self, counter: RequestCounter) -> None:
         counts = await asyncio.gather(*(counter.hit("a", 30) for _ in range(20)))
         assert sorted(c.seen for c in counts) == list(range(1, 21))
+
+
+class DemoBoardContract:
+    """What every DemoBoard must do. Needs ``board`` and ``advance`` fixtures."""
+
+    async def test_an_empty_board_says_nothing(self, board: DemoBoard) -> None:
+        assert await board.read() is None
+
+    async def test_the_last_text_is_what_everyone_reads(self, board: DemoBoard) -> None:
+        await board.write("first", 30)
+        await board.write("breaking: é", 30)
+        assert await board.read() == "breaking: é"
+
+    async def test_a_text_disappears_after_its_time(
+        self, board: DemoBoard, advance: Advance
+    ) -> None:
+        await board.write("old", 0.2)
+        await advance(0.4)
+        assert await board.read() is None
