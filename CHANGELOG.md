@@ -9,6 +9,9 @@ All notable changes, newest first. The format follows
 The first complete release: six one-week sprints, 34 architecture decisions.
 
 ### Security
+- **Row level security** (ADR-0059): the account tables open only to the person asking. Each account
+  query runs as a role that sees one person's rows, so a query that forgets its filter finds nothing
+  of anyone else's.
 - **Closed by default, with request limits** (ADR-0050): in production `POST /v1/runs` needs an
   access list, and every `/v1` caller has a limit per minute (600 reads, 60 writes), shared by
   all API processes, answered with 429 and `Retry-After`.
@@ -18,6 +21,8 @@ The first complete release: six one-week sprints, 34 architecture decisions.
 - The live event stream no longer breaks when a run is quiet for 5 s (ADR-0052).
 
 ### Changed
+- A Postgres pool now opens at most 10 connections (4 for accounts and incident memory) instead of
+  15 and 12, so that several API processes and workers cannot use up the server's 100.
 - **Time limits and circuit breakers** (ADR-0052): requests, Postgres and Redis calls end after a
   while instead of hanging, and a Groq model or Cognito that fails five times in a row is skipped
   for 30 s.

@@ -1,26 +1,59 @@
-"""AccountStore on Postgres: accounts, hashed sessions and run history (ADR-0038)."""
+"""AccountStore on Postgres: accounts, hashed sessions and run history (ADR-0038).
+
+Every transaction gives up the database user's rights for those of ``incidentpilot_person`` and says
+who is asking. Row level security then shows that person's rows only (ADR-0059), so a query that
+forgets its ``where`` finds nothing of anyone else's.
+"""
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import delete, select, tuple_, update
+from sqlalchemy import delete, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from incidentpilot.adapters.postgres.tables import account_runs, accounts, runs, sessions
 from incidentpilot.domain.accounts import Account, StartedRun
 from incidentpilot.domain.paging import Mark
+
+PERSON_ROLE = "incidentpilot_person"
+
+
+async def _name(
+    db: AsyncConnection, *, account: str = "", session: str = "", email: str = ""
+) -> None:
+    """Say who is asking, until the transaction ends. All three each time, so none is left over."""
+    await db.execute(
+        select(
+            func.set_config("role", PERSON_ROLE, True),
+            func.set_config("incidentpilot.account", account, True),
+            func.set_config("incidentpilot.session", session, True),
+            func.set_config("incidentpilot.email", email, True),
+        )
+    )
 
 
 class PostgresAccountStore:
     def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine
 
+    @asynccontextmanager
+    async def transaction(
+        self, *, account: UUID | None = None, session: str = "", email: str = ""
+    ) -> AsyncIterator[AsyncConnection]:
+        """A transaction that can only see the rows of the person named."""
+        async with self._engine.begin() as db:
+            named = "" if account is None else str(account)
+            await _name(db, account=named, session=session, email=email)
+            yield db
+
     async def open_session(self, account: Account, token_hash: str, expires_at: datetime) -> None:
         person = insert(accounts).values(id=account.id, email=account.email)
-        async with self._engine.begin() as db:
+        async with self.transaction(account=account.id) as db:
             await db.execute(
                 person.on_conflict_do_update(
                     index_elements=[accounts.c.id], set_={"email": account.email}
@@ -38,21 +71,23 @@ class PostgresAccountStore:
             .join(sessions, sessions.c.account_id == accounts.c.id)
             .where(sessions.c.token_hash == token_hash, sessions.c.expires_at > now)
         )
-        async with self._engine.begin() as db:
+        async with self.transaction(session=token_hash) as db:
             row = (await db.execute(query)).one_or_none()
         return None if row is None else Account(id=row.id, email=row.email)
 
     async def close_session(self, token_hash: str) -> None:
-        async with self._engine.begin() as db:
+        async with self.transaction(session=token_hash) as db:
             await db.execute(delete(sessions).where(sessions.c.token_hash == token_hash))
 
     async def close_sessions_of(self, email: str) -> None:
         people = select(accounts.c.id).where(accounts.c.email == email)
-        async with self._engine.begin() as db:
-            await db.execute(delete(sessions).where(sessions.c.account_id.in_(people)))
+        async with self.transaction(email=email) as db:
+            for person in (await db.execute(people)).scalars().all():
+                await _name(db, account=str(person))
+                await db.execute(delete(sessions).where(sessions.c.account_id == person))
 
     async def add_run(self, account_id: UUID, run: StartedRun) -> None:
-        async with self._engine.begin() as db:
+        async with self.transaction(account=account_id) as db:
             await db.execute(
                 insert(account_runs)
                 .values(account_id=account_id, **run.model_dump())
@@ -70,7 +105,7 @@ class PostgresAccountStore:
         )
         if before is not None:
             query = query.where(tuple_(account_runs.c.started_at, account_runs.c.run_id) < before)
-        async with self._engine.begin() as db:
+        async with self.transaction(account=account_id) as db:
             rows = (await db.execute(query)).all()
         return [
             StartedRun(run_id=row.run_id, preset=row.preset, started_at=row.started_at)
@@ -84,11 +119,11 @@ class PostgresAccountStore:
             .values(hidden_at=at)
             .returning(account_runs.c.run_id)
         )
-        async with self._engine.begin() as db:
+        async with self.transaction(account=account_id) as db:
             return (await db.execute(query)).one_or_none() is not None
 
     async def delete(self, account_id: UUID) -> None:
         own = select(account_runs.c.run_id).where(account_runs.c.account_id == account_id)
-        async with self._engine.begin() as db:
+        async with self.transaction(account=account_id) as db:
             await db.execute(delete(runs).where(runs.c.id.in_(own)))
             await db.execute(delete(accounts).where(accounts.c.id == account_id))
