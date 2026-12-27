@@ -109,6 +109,9 @@ def test_the_command_lists_and_changes_flags(
         asked.append(change)
         return {Flag.DEMO: (True, False), Flag.SIGN_UP: (False, True)}
 
+    # Real log lines would stay on for every later test, on a stream that pytest has closed.
+    logs: list[str] = []
+    monkeypatch.setattr("incidentpilot.bootstrap.logs", logs.append)
     monkeypatch.setattr("incidentpilot.bootstrap.feature_flags", fake)
     assert main(["flags"]) == 0
     listed = [line.split() for line in capsys.readouterr().out.splitlines()]
@@ -116,6 +119,7 @@ def test_the_command_lists_and_changes_flags(
     for to in ("off", "on", "default"):
         assert main(["flags", "sign_up", to]) == 0
     assert asked == [None, *((Flag.SIGN_UP, on) for on in (False, True, None))]
+    assert logs == ["flags"] * 4
     for wrong in (["flags", "sign_up"], ["flags", "nonsense", "on"], ["flags", "demo", "maybe"]):
         with pytest.raises(SystemExit):
             main(wrong)
