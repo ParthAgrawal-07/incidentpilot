@@ -26,6 +26,10 @@ The first complete release: six one-week sprints, 34 architecture decisions.
   call. Upgrade the API and the workers together.
 
 ### Added
+- **A calmer website**: grey placeholders while the history and a live run load, the demo shows its
+  first stage the moment you press the button (and takes it back if it did not start), nothing
+  jumps when the server's answer arrives, evidence search waits for a pause in the typing, and
+  pages fade into each other unless the visitor asked for less motion.
 - **Daily backups that are tested** (ADR-0055): the one-VM deploy saves Postgres every day and
   before each automatic deploy, restores each backup into a scratch database before it counts, and
   keeps 14. `make deploy-backup`, `deploy-backups` and `deploy-restore`.

@@ -101,7 +101,9 @@ legend { float: left; width: 100%; font-weight: 650; font-size: 1.2rem; margin-b
 .choice input:focus-visible { outline: 0; }
 fieldset:disabled .choice { cursor: default; }
 fieldset:disabled .choice:not(:has(:checked)) { opacity: .5; background: none; }
-.own-key { clear: both; padding: 1rem 1rem 0; }
+/* The space is there before the server says whether visitors may use their own key. */
+.own-key-space { clear: both; min-height: 3.4rem; }
+.own-key { padding: 1rem 1rem 0; }
 .own-key summary { cursor: pointer; font-weight: 600; padding-block: .4rem; }
 .own-key label { display: block; margin-top: .6rem; font-weight: 600; }
 .own-key input { font: inherit; width: 100%; min-height: 2.9rem; padding: .5rem .8rem; margin-top: .35rem; border: 1px solid var(--edge); border-radius: 8px; color: var(--ink); background: var(--canvas); }
@@ -123,7 +125,7 @@ fieldset:disabled .choice:not(:has(:checked)) { opacity: .5; background: none; }
 .steps .now::after { content: "…"; }
 .steps .done { text-decoration: line-through; }
 .go { display: flex; flex-wrap: wrap; gap: .9rem 1.3rem; align-items: center; }
-.go p { flex: 1 1 15rem; color: var(--soft); line-height: 1.4; }
+.go p { flex: 1 1 15rem; min-height: 2.8em; color: var(--soft); line-height: 1.4; }
 
 /* What it does: cards of two sizes, each with the product in it or just the fact */
 .cards { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 1rem; margin-top: clamp(2rem, 4vw, 3.5rem); }
@@ -190,7 +192,7 @@ pre { margin: 0; padding: 1.5rem 1.7rem; background: var(--surface); color: var(
 .history .head { display: flex; flex-wrap: wrap; gap: 1.2rem 2rem; align-items: end; justify-content: space-between; }
 .runs { margin-top: 2.4rem; }
 .runs li { border-top: 1px solid var(--line); }
-.runs a { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 7fr) minmax(8rem, auto); gap: .3rem 2.5rem; padding: 1.4rem .8rem; margin-inline: -.8rem; border-radius: 10px; text-decoration: none; }
+.runs a, .runs .row { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 7fr) minmax(8rem, auto); gap: .3rem 2.5rem; padding: 1.4rem .8rem; margin-inline: -.8rem; border-radius: 10px; text-decoration: none; }
 .runs a:hover { background: var(--surface); }
 .runs b { font-weight: 650; }
 .runs .when, .runs .state { color: var(--soft); }
@@ -222,11 +224,28 @@ pre { margin: 0; padding: 1.5rem 1.7rem; background: var(--surface); color: var(
   .top .button { padding-inline: .85rem; }
   .top nav { order: 3; width: 100%; gap: 0 1.2rem; justify-content: space-between; font-size: .96rem; }
   .actions .button, .go button, .form button, .ask .actions { width: 100%; }
-  .runs a { grid-template-columns: minmax(0, 1fr) auto; }
+  .runs a, .runs .row { grid-template-columns: minmax(0, 1fr) auto; }
   .runs .found { grid-column: 1 / -1; order: 3; }
   .scores th, .scores td { padding-right: .6rem; }
 }
+/* Text on its way: components/common/Skeleton.tsx */
+.skeleton { display: grid; gap: .7rem; align-content: start; }
+.skeleton > span { height: 1rem; border-radius: 5px; background: var(--raised); }
+.skeleton > span:last-child:not(:only-child) { width: 60%; }
+.skeleton.title > span { height: 2.4rem; width: min(24rem, 80%); margin-block: .6rem; }
+@media (prefers-reduced-motion: no-preference) {
+  .skeleton > span { animation: waiting 1.4s ease-in-out infinite alternate; }
+  @keyframes waiting { to { opacity: .45; } }
+}
+
+/* From page to page: app/template.tsx */
+::view-transition-old(.page) { animation: page-out .12s ease-in both; }
+::view-transition-new(.page) { animation: page-in .2s .08s ease-out both; }
+@keyframes page-out { to { opacity: 0; } }
+@keyframes page-in { from { opacity: 0; transform: translateY(6px); } }
+
 @media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
   html { scroll-behavior: auto; }
   *, ::before { transition: none !important; }
   .map.busy path { animation: none; }
