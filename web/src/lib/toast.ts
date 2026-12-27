@@ -23,8 +23,8 @@ function set(next: readonly Toast[]): void {
 export function toast(text: string, more: Partial<Pick<Toast, "bad" | "action">> = {}): number {
   last += 1;
   const next: Toast = { id: last, text, bad: more.bad ?? false, action: more.action };
-  // The same words twice would only be noise; the newer one has the working button.
-  set([...toasts.filter((old) => old.text !== text), next].slice(-MOST));
+  // The same words twice would only be noise, unless each has a button for its own thing.
+  set([...toasts.filter((old) => old.action || old.text !== text), next].slice(-MOST));
   return next.id;
 }
 

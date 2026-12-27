@@ -43,6 +43,14 @@ async def test_sessions_history_and_deletion(engine: AsyncEngine) -> None:
     older = await store.runs(ada.id, 10, Mark(newest.started_at, newest.run_id))
     assert [run.run_id for run in older] == [first]
 
+    assert await store.hide_run(ada.id, second, NOW)
+    assert not await store.hide_run(ada.id, others, NOW)  # someone else's
+    assert [run.run_id for run in await store.runs(ada.id, 10)] == [first]
+    assert [run.run_id for run in await store.runs(bob.id, 10)] == [others]
+    assert await store.hide_run(ada.id, second, None)
+    assert [run.run_id for run in await store.runs(ada.id, 10)] == [second, first]
+    assert await store.hide_run(ada.id, second, NOW)  # hidden runs go with the account too
+
     await store.close_sessions_of(ada.email)
     assert await store.session_account("a2", NOW) is None
     assert await store.session_account("b", NOW) == bob

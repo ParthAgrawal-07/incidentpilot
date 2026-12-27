@@ -2,6 +2,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { Toasts } from "@/components/common/Toasts";
 import { nextPage } from "@/lib/api";
 import { wrongFields } from "@/lib/signin";
 import type { HistoryEntry } from "@/lib/types";
@@ -162,7 +163,44 @@ it("shows older investigations, once each, until there are no more", async () =>
   expect(names()).toEqual(["Run r0", "Run r1", "Run r2", "Run r3"]);
   await press("Show older");
   expect(names()).toEqual(["Run r0", "Run r1", "Run r2", "Run r3", "Run r4"]);
-  expect(screen.queryByRole("button")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Show older" })).toBeNull();
+});
+
+const RUN: HistoryEntry = {
+  run_id: "r1",
+  preset: "charges-fail",
+  title: "Charges are failing",
+  started_at: "2026-12-19T12:00:00Z",
+  status: "succeeded",
+  finding: "a cause",
+  seconds: 40,
+};
+const listed = () => screen.queryAllByRole("link").map((link) => link.getAttribute("href"));
+
+it("removes a run from the history, and puts it back in its place", async () => {
+  const older = { ...RUN, run_id: "r0", title: "Stock checks are slow", started_at: "2026-12-18T12:00:00Z" };
+  const { rerender } = render(<><HistoryList runs={[RUN, older]} /><Toasts /></>);
+  const before = listed();
+  await press("Remove Charges are failing from your history");
+  expect(listed()).toEqual([before[1]]);
+  // Meanwhile the server renders the page again, without the removed run.
+  rerender(<><HistoryList runs={[older]} /><Toasts /></>);
+  await press("Undo");
+  expect(listed()).toEqual(before);
+  expect(sent).toEqual([
+    ["/v1/account/runs/remove", { run_id: "r1" }],
+    ["/v1/account/runs/restore", { run_id: "r1" }],
+  ]);
+  expect(router.refresh).toHaveBeenCalled();
+});
+
+it("keeps a run that the server did not remove", async () => {
+  answers["/v1/account/runs/remove"] = { status: 503 };
+  render(<><HistoryList runs={[RUN]} /><Toasts /></>);
+  await press("Remove Charges are failing from your history");
+  expect(listed()).toHaveLength(1);
+  const said = screen.getAllByRole("alert").map((one) => one.textContent).join(" ");
+  expect(said).toContain("could not be removed");
 });
 
 it("says when older investigations could not load, and lets you try again", async () => {
