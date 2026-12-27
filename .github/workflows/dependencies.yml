@@ -1,0 +1,43 @@
+name: Known vulnerabilities
+
+# Looks up every locked package in public lists of vulnerabilities. Weekly, because a new one can be
+# found in a version that has not changed, and when a pull request changes the packages.
+on:
+  schedule:
+    - cron: "0 3 * * 1" # Mondays 08:30 IST
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - uv.lock
+      - "**/package-lock.json"
+      - .github/workflows/dependencies.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependencies-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Python packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - run: uv audit --locked --preview-features audit-command
+
+  site:
+    name: website packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      # What visitors get was checked by CI already; this adds the build and test tools.
+      - run: npm audit --package-lock-only
+        working-directory: web

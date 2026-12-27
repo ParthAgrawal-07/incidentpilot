@@ -32,8 +32,8 @@ jobs:
     outputs:
       ids: ${{ steps.ids.outputs.ids }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
       - name: Scenario ids as JSON
@@ -60,8 +60,8 @@ jobs:
       matrix:
         scenario: ${{ fromJSON(needs.scenarios.outputs.ids) }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
       - name: Install dependencies
@@ -72,7 +72,7 @@ jobs:
         run: make bench-one SCENARIO=${{ matrix.scenario }}
       - name: Upload result
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: benchmark-${{ matrix.scenario }}
           path: benchmark/results/

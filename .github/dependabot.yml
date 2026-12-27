@@ -1,26 +1,51 @@
+# Weekly updates of everything this repository depends on, one pull request per kind. A pull request
+# runs all checks; nothing merges by itself. Security updates also come outside the schedule.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
-    schedule:
-      interval: weekly
-    commit-message:
-      prefix: ci
+    schedule: { interval: weekly }
+    commit-message: { prefix: ci }
+    groups:
+      actions: { patterns: ["*"] }
+
   - package-ecosystem: uv
     directory: /
-    schedule:
-      interval: weekly
-    commit-message:
-      prefix: build
+    schedule: { interval: weekly }
+    commit-message: { prefix: build }
     groups:
-      dev-tools:
-        dependency-type: development
+      dev-tools: { dependency-type: development }
+      # OpenTelemetry's packages only work together at the same version.
+      app: { dependency-type: production, update-types: [minor, patch] }
+
   - package-ecosystem: npm
-    directory: /web
-    schedule:
-      interval: weekly
-    commit-message:
-      prefix: build
+    directories: [/web, /tools/mermaid-check]
+    schedule: { interval: weekly }
+    commit-message: { prefix: build }
     groups:
-      site:
-        patterns: ["*"]
+      site: { patterns: ["*"] }
+    ignore:
+      # The types must match the Node.js that runs the site (22), not the newest one.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: docker
+    directories: [/, /demo, /sandbox]
+    schedule: { interval: weekly }
+    commit-message: { prefix: build }
+    groups:
+      base-images: { patterns: ["*"] }
+    ignore:
+      # pyproject.toml asks for Python 3.12, so a newer one is a change of its own.
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+
+  - package-ecosystem: docker-compose
+    directories: [/, /observability]
+    schedule: { interval: weekly }
+    commit-message: { prefix: build }
+    groups:
+      services: { patterns: ["*"] }
+    ignore:
+      # A new major version of Postgres cannot read the old one's files.
+      - dependency-name: pgvector/pgvector

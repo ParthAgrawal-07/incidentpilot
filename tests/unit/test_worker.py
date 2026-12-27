@@ -249,7 +249,7 @@ async def test_one_failed_renewal_is_retried(caplog: pytest.LogCaptureFixture) -
     assert finished.status is RunStatus.SUCCEEDED
     assert f"could not renew the lease on run {run.id}" in caplog.messages
     record = next(r for r in caplog.records if r.message.startswith("could not renew"))
-    assert record.exc_info is not None
+    assert record.exc_info
     assert isinstance(record.exc_info[1], ConnectionError)
     assert [c[0] for c in queue.calls].count("renew") >= 2
 
