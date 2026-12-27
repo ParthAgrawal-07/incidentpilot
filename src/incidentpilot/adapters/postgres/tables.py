@@ -161,6 +161,8 @@ account_runs = Table(
     Column("account_id", Uuid, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False),
     Column("preset", String(50), nullable=False),
     Column("started_at", DateTime(timezone=True), nullable=False),
+    # Set while the person has taken the run off their history (ADR-0058).
+    Column("hidden_at", DateTime(timezone=True)),
     Index("ix_account_runs_account", "account_id", "started_at"),
 )
 

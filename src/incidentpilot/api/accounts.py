@@ -139,6 +139,14 @@ class AccountService:
         last = page[-1] if more else None
         return entries, Mark(last.started_at, last.run_id) if last is not None else None
 
+    async def remove_run(self, account: Account, run_id: UUID) -> bool:
+        """Take a run off the person's history. Its report stays readable by its link."""
+        return await self._store.hide_run(account.id, run_id, self._runs.clock.now())
+
+    async def restore_run(self, account: Account, run_id: UUID) -> bool:
+        """Undo ``remove_run``."""
+        return await self._store.hide_run(account.id, run_id, None)
+
     async def delete(self, visitor: str, account: Account, password: SecretStr) -> None:
         """Delete the person here and at the identity provider. The password must be right."""
         await self._attempt(visitor, account.email)

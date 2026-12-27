@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Cookie, Depends, Header, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
@@ -66,6 +67,10 @@ class ResetPassword(Confirm):
 
 class DeleteAccount(_Body):
     password: Password
+
+
+class ListedRun(_Body):
+    run_id: UUID
 
 
 class AccountView(BaseModel):
@@ -199,6 +204,31 @@ async def history(
     entries, older = await accounts.history(person, limit, before)
     link_next(request, response, older)
     return entries
+
+
+@router.post(
+    "/account/runs/remove",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=problem_responses(401, 404, 422),
+)
+async def remove_run(body: ListedRun, person: SignedIn, accounts: Accounts) -> None:
+    """Take a run off this person's history (ADR-0058). ``/account/runs/restore`` undoes it."""
+    _known(await accounts.remove_run(person, body.run_id))
+
+
+@router.post(
+    "/account/runs/restore",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=problem_responses(401, 404, 422),
+)
+async def restore_run(body: ListedRun, person: SignedIn, accounts: Accounts) -> None:
+    """Put a removed run back where it was in the history."""
+    _known(await accounts.restore_run(person, body.run_id))
+
+
+def _known(found: bool) -> None:
+    if not found:
+        raise ProblemError(404, "run-not-listed", "This run is not in your history", None)
 
 
 @router.post(

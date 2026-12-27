@@ -132,6 +132,34 @@ async def test_a_signed_in_persons_demo_is_in_their_history_and_nobody_elses(
     assert len((await ada.get("/v1/account/runs")).json()) == 1
 
 
+async def test_a_run_can_be_taken_off_the_history_and_put_back(
+    site: Site, ada: httpx.AsyncClient
+) -> None:
+    for preset in ("stock-is-slow", "charges-fail"):
+        assert (await ada.post("/v1/demo/runs", json={"preset": preset})).status_code == 202
+        await site.env.demo.wait()
+        site.env.clock.time += timedelta(minutes=5)
+
+    async def listed() -> list[str]:
+        return [entry["run_id"] for entry in (await ada.get("/v1/account/runs")).json()]
+
+    newest, oldest = await listed()
+    body = {"run_id": newest}
+    assert (await ada.post("/v1/account/runs/remove", json=body)).status_code == 204
+    assert await listed() == [oldest]
+    assert (await ada.get(f"/v1/runs/{newest}")).status_code == 200  # a shared link still works
+    assert (await ada.post("/v1/account/runs/restore", json=body)).status_code == 204
+    assert await listed() == [newest, oldest]  # back in its old place
+
+    unknown = await ada.post("/v1/account/runs/remove", json={"run_id": str(uuid4())})
+    assert unknown.status_code == 404
+    async with site.browser() as stranger:
+        for path in ("remove", "restore"):
+            answer = await stranger.post(f"/v1/account/runs/{path}", json=body)
+            assert answer.status_code == 401
+    assert await listed() == [newest, oldest]
+
+
 async def test_signing_out_ends_the_session_on_the_server(
     site: Site, ada: httpx.AsyncClient
 ) -> None:

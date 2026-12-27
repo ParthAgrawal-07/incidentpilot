@@ -59,6 +59,13 @@ it("keeps the three newest and never says the same thing twice", () => {
   expect(current().map((one) => one.text)).toEqual(["b", "c", "d"]);
 });
 
+it("keeps one Undo for each thing, even when the words are the same", () => {
+  const action = { label: "Undo", run: vi.fn() };
+  toast("Removed.", { action });
+  toast("Removed.", { action });
+  expect(current()).toHaveLength(2);
+});
+
 it("changes the colours at once and remembers them", () => {
   render(<ThemeSwitch first="dark" />);
   fireEvent.click(screen.getByRole("button", { name: "Use light colours" }));

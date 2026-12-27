@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import delete, select, tuple_
+from sqlalchemy import delete, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -64,7 +64,7 @@ class PostgresAccountStore:
     ) -> list[StartedRun]:
         query = (
             select(account_runs.c.run_id, account_runs.c.preset, account_runs.c.started_at)
-            .where(account_runs.c.account_id == account_id)
+            .where(account_runs.c.account_id == account_id, account_runs.c.hidden_at.is_(None))
             .order_by(account_runs.c.started_at.desc(), account_runs.c.run_id.desc())
             .limit(limit)
         )
@@ -76,6 +76,16 @@ class PostgresAccountStore:
             StartedRun(run_id=row.run_id, preset=row.preset, started_at=row.started_at)
             for row in rows
         ]
+
+    async def hide_run(self, account_id: UUID, run_id: UUID, at: datetime | None) -> bool:
+        query = (
+            update(account_runs)
+            .where(account_runs.c.account_id == account_id, account_runs.c.run_id == run_id)
+            .values(hidden_at=at)
+            .returning(account_runs.c.run_id)
+        )
+        async with self._engine.begin() as db:
+            return (await db.execute(query)).one_or_none() is not None
 
     async def delete(self, account_id: UUID) -> None:
         own = select(account_runs.c.run_id).where(account_runs.c.account_id == account_id)

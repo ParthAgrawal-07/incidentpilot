@@ -228,6 +228,7 @@ class InMemoryAccountStore:
         self.accounts: dict[UUID, Account] = {}
         self.sessions: dict[str, tuple[UUID, datetime]] = {}
         self.history: dict[UUID, list[StartedRun]] = {}
+        self.hidden: set[UUID] = set()
 
     async def open_session(self, account: Account, token_hash: str, expires_at: datetime) -> None:
         self.accounts[account.id] = account
@@ -253,7 +254,17 @@ class InMemoryAccountStore:
         held = sorted(
             self.history.get(account_id, []), key=lambda r: (r.started_at, r.run_id), reverse=True
         )
-        return [r for r in held if before is None or (r.started_at, r.run_id) < before][:limit]
+        return [
+            r
+            for r in held
+            if r.run_id not in self.hidden and (before is None or (r.started_at, r.run_id) < before)
+        ][:limit]
+
+    async def hide_run(self, account_id: UUID, run_id: UUID, at: datetime | None) -> bool:
+        if run_id not in {run.run_id for run in self.history.get(account_id, [])}:
+            return False
+        (self.hidden.discard if at is None else self.hidden.add)(run_id)
+        return True
 
     async def delete(self, account_id: UUID) -> None:
         self.accounts.pop(account_id, None)

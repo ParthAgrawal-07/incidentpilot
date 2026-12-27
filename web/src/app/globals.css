@@ -207,8 +207,11 @@ input[aria-invalid="true"] { border-color: var(--bad); box-shadow: 0 0 0 1px var
 #state { margin-top: .8rem; }
 .history .head { display: flex; flex-wrap: wrap; gap: 1.2rem 2rem; align-items: end; justify-content: space-between; }
 .runs { margin-top: 2.4rem; }
-.runs li { border-top: 1px solid var(--line); }
-.runs a, .runs .row { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 7fr) minmax(8rem, auto); gap: .3rem 2.5rem; padding: 1.4rem .8rem; margin-inline: -.8rem; border-radius: 10px; text-decoration: none; }
+.runs:focus { outline: 0; }
+.runs li { border-top: 1px solid var(--line); display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 1.2rem; align-items: center; }
+.runs li > .link { color: var(--soft); }
+.runs li > .link:hover { color: var(--ink); }
+.runs a, .runs .row { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 7fr) minmax(8rem, auto); gap: .3rem 2.5rem; padding: 1.4rem .8rem; margin-left: -.8rem; border-radius: 10px; text-decoration: none; }
 .runs a:hover { background: var(--surface); }
 .runs b { font-weight: 650; }
 .runs .when, .runs .state { color: var(--soft); }
@@ -258,7 +261,9 @@ input[aria-invalid="true"] { border-color: var(--bad); box-shadow: 0 0 0 1px var
   .top .button { padding-inline: .85rem; }
   .top nav { order: 3; width: 100%; gap: 0 1.2rem; justify-content: space-between; font-size: .96rem; }
   .actions .button, .go button, .form button, .ask .actions { width: 100%; }
-  .runs a, .runs .row { grid-template-columns: minmax(0, 1fr) auto; }
+  .runs li { grid-template-columns: minmax(0, 1fr); padding-bottom: .5rem; }
+  .runs li > .link { justify-self: start; }
+  .runs a, .runs .row { grid-template-columns: minmax(0, 1fr) auto; padding-bottom: .5rem; margin-inline: -.8rem; }
   .runs .found { grid-column: 1 / -1; order: 3; }
   .scores th, .scores td { padding-right: .6rem; }
 }

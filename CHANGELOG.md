@@ -26,6 +26,8 @@ The first complete release: six one-week sprints, 34 architecture decisions.
   call. Upgrade the API and the workers together.
 
 ### Added
+- **Remove with Undo** (ADR-0058): an investigation can be taken off your history, and a message
+  offers Undo right after. Its report stays readable by its link.
 - **A light theme, short messages and clearer forms** (ADR-0057): a button in the header switches
   between dark and light and is remembered, signing out or deleting an account says so, a live
   investigation says when it is finished, and every wrong field is marked at once, right where it is.

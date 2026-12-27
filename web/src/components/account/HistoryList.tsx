@@ -2,16 +2,19 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { LocalTime } from "@/components/common/LocalTime";
 import { callApi } from "@/lib/api";
 import { runUrl } from "@/lib/demo";
+import { toast } from "@/lib/toast";
 import type { HistoryEntry } from "@/lib/types";
 
 const REFRESH_MS = 5000;
 
 const isWorking = (run: HistoryEntry) => run.status === "pending" || run.status === "running";
+const newestFirst = (a: HistoryEntry, b: HistoryEntry) =>
+  Date.parse(b.started_at) - Date.parse(a.started_at);
 
 function stateOf(run: HistoryEntry): string {
   if (isWorking(run)) return "Investigating";
@@ -19,6 +22,12 @@ function stateOf(run: HistoryEntry): string {
   if (run.status === "partial") return "Ended early";
   if (run.status === "failed") return "Failed";
   return run.status.replaceAll("_", " ");
+}
+
+/** ``more``, with the entries of ``held`` it does not have. The newer states in ``more`` win. */
+function joined(more: HistoryEntry[], held: HistoryEntry[]): HistoryEntry[] {
+  const known = new Set(more.map((run) => run.run_id));
+  return [...more, ...held.filter((run) => !known.has(run.run_id))].sort(newestFirst);
 }
 
 interface HistoryListProps {
@@ -30,16 +39,17 @@ interface HistoryListProps {
 
 export function HistoryList({ runs, older = null }: HistoryListProps) {
   const router = useRouter();
+  const list = useRef<HTMLUListElement>(null);
+  /** Everything shown so far that the server's first page may no longer have. */
   const [seen, setSeen] = useState<HistoryEntry[]>([]);
-  const [next, setNext] = useState<string | null>(null);
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
+  /** Where the next page is, once this list has loaded one itself. */
+  const [next, setNext] = useState<string | null | undefined>(undefined);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const working = runs.some(isWorking);
-  const address = seen.length === 0 ? older : next;
-
-  // Newer states win, and a run that a new one pushed off the first page stays in the list.
-  const fresh = new Set(runs.map((run) => run.run_id));
-  const all = [...runs, ...seen.filter((run) => !fresh.has(run.run_id))];
+  const address = next === undefined ? older : next;
+  const all = joined(runs, seen).filter((run) => !removed.has(run.run_id));
 
   async function showOlder() {
     if (address === null || loading) return;
@@ -47,10 +57,49 @@ export function HistoryList({ runs, older = null }: HistoryListProps) {
     const answer = await callApi<HistoryEntry[]>(address);
     setLoading(false);
     setFailed(!answer.ok);
-    if (!answer.ok || answer.data === null) return;
-    const known = new Set(all.map((run) => run.run_id));
-    setSeen([...all, ...answer.data.filter((run) => !known.has(run.run_id))]);
+    const page = answer.data;
+    if (!answer.ok || page === null) return;
+    setSeen((held) => joined(joined(runs, held), page));
     setNext(answer.next);
+  }
+
+  function mark(id: string, gone: boolean) {
+    setRemoved((held) => {
+      const changed = new Set(held);
+      if (gone) changed.add(id);
+      else changed.delete(id);
+      return changed;
+    });
+  }
+
+  /** Shows the change at once, and takes it back if the server did not take it. */
+  async function remove(run: HistoryEntry) {
+    setSeen((held) => joined(held, [run])); // for Undo, after the server has dropped it
+    mark(run.run_id, true);
+    list.current?.focus(); // the pressed button is gone
+    const answer = await callApi("/v1/account/runs/remove", { run_id: run.run_id });
+    if (!answer.ok) {
+      mark(run.run_id, false);
+      toast(`“${run.title}” could not be removed. Try again.`, { bad: true });
+      return;
+    }
+    toast(`Removed “${run.title}” from your history.`, {
+      action: { label: "Undo", run: () => void restore(run) },
+    });
+  }
+
+  async function restore(run: HistoryEntry) {
+    mark(run.run_id, false);
+    const answer = await callApi("/v1/account/runs/restore", { run_id: run.run_id });
+    if (answer.ok) {
+      router.refresh();
+      return;
+    }
+    mark(run.run_id, true);
+    toast(`“${run.title}” could not be put back.`, {
+      bad: true,
+      action: { label: "Try again", run: () => void restore(run) },
+    });
   }
 
   useEffect(() => {
@@ -61,7 +110,7 @@ export function HistoryList({ runs, older = null }: HistoryListProps) {
 
   return (
     <>
-      <ul className="runs">
+      <ul ref={list} className="runs" tabIndex={-1} aria-label="Investigations">
         {all.map((run) => (
           <li key={run.run_id}>
             <Link href={runUrl(run.run_id, run.preset)}>
@@ -78,9 +127,18 @@ export function HistoryList({ runs, older = null }: HistoryListProps) {
               </span>
               <span className="state">{stateOf(run)}</span>
             </Link>
+            <button
+              type="button"
+              className="link"
+              aria-label={`Remove ${run.title} from your history`}
+              onClick={() => void remove(run)}
+            >
+              Remove
+            </button>
           </li>
         ))}
       </ul>
+      {all.length === 0 && <p className="lead">You removed everything on this page.</p>}
       {address !== null && (
         <p className="more">
           <button type="button" className="plain" onClick={showOlder} aria-busy={loading}>

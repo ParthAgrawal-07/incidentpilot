@@ -26,7 +26,14 @@ class AccountStore(Protocol):
     async def runs(
         self, account_id: UUID, limit: int, before: Mark | None = None
     ) -> list[StartedRun]:
-        """Newest first, at most ``limit``, all older than ``before``."""
+        """Newest first, at most ``limit``, all older than ``before``. Hidden runs are left out."""
+        ...
+
+    async def hide_run(self, account_id: UUID, run_id: UUID, at: datetime | None) -> bool:
+        """Take the run off the person's history, or put it back when ``at`` is None.
+
+        False when the run is not in this person's history, hidden or not.
+        """
         ...
 
     async def delete(self, account_id: UUID) -> None:
