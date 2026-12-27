@@ -101,6 +101,10 @@ export interface DemoStatus {
 
 export interface Account {
   email: string;
+  /** Signing in takes a code from an authenticator app as well (ADR-0061). */
+  two_factor?: boolean;
+  /** This server lets people turn that on. */
+  two_factor_offered?: boolean;
 }
 
 export interface HistoryEntry {

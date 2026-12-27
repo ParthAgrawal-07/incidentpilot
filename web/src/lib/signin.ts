@@ -1,6 +1,6 @@
 /** The steps of signing in, creating an account and resetting a password. */
 
-export type StepName = "signin" | "signup" | "confirm" | "forgot" | "reset";
+export type StepName = "signin" | "signup" | "confirm" | "forgot" | "reset" | "second";
 
 export interface Step {
   title: string;
@@ -11,6 +11,10 @@ export interface Step {
   password?: string;
   newPassword?: boolean;
   code?: boolean;
+  /** What the code field is called; the code from the email when absent. */
+  codeLabel?: string;
+  /** The second half of signing in: the email address and password were given just before. */
+  second?: boolean;
   next: StepName | "history";
   /** Said on the next step. */
   done?: string;
@@ -32,6 +36,17 @@ export const STEPS: Record<StepName, Step> = {
       { to: "signup", label: "Create account" },
       { to: "forgot", label: "Forgot password?" },
     ],
+  },
+  second: {
+    title: "Enter your code",
+    button: "Sign in",
+    path: "/v1/auth/login",
+    hint: "Your account is protected by a second step. Open your authenticator app and enter the 6 digits it shows for IncidentPilot.",
+    code: true,
+    codeLabel: "Code from your app",
+    second: true,
+    next: "history",
+    links: [BACK],
   },
   signup: {
     title: "Create account",
@@ -76,7 +91,9 @@ export const STEPS: Record<StepName, Step> = {
 };
 
 export function stepNamed(name: string | undefined): StepName {
-  return name !== undefined && Object.hasOwn(STEPS, name) ? (name as StepName) : "signin";
+  const known = name !== undefined && Object.hasOwn(STEPS, name);
+  // The second half has nothing to work with without the first.
+  return known && !STEPS[name as StepName].second ? (name as StepName) : "signin";
 }
 
 const PROBLEMS: ReadonlyMap<string, string> = new Map([
@@ -105,13 +122,15 @@ export const FIELDS = ["email", "code", "password"] as const satisfies readonly 
 
 const BAD_EMAIL = "Enter your email address, like ada@example.org.";
 const BAD_CODE = "Enter the 6 digits from the email.";
+export const BAD_APP_CODE = "Enter the 6 digits from your authenticator app.";
+export const WRONG_APP_CODE = "This code is wrong or was used already. Wait for the next one.";
 const SHORT_PASSWORD = "Use at least 10 characters for the password.";
 
 /** Everything wrong with what was typed, so that people can fix it all in one go. */
 export function check(step: Step, typed: Typed): Wrong {
   const wrong: Wrong = {};
   if (typed.email.length > 254 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(typed.email)) wrong.email = BAD_EMAIL;
-  if (step.code && !/^\d{6}$/.test(typed.code)) wrong.code = BAD_CODE;
+  if (step.code && !/^\d{6}$/.test(typed.code)) wrong.code = step.second ? BAD_APP_CODE : BAD_CODE;
   if (step.password && !typed.password) {
     wrong.password = step.newPassword ? "Choose a password." : "Enter your password.";
   } else if (step.newPassword && typed.password.length < 10) {
@@ -123,8 +142,8 @@ export function check(step: Step, typed: Typed): Wrong {
 }
 
 /** Where a refusal by the server belongs. Empty: it is about no field, or no one field. */
-export function wrongFields(problem: string, fields: readonly string[]): Wrong {
-  if (problem === "wrong-code") return { code: explain(problem) };
+export function wrongFields(step: Step, problem: string, fields: readonly string[]): Wrong {
+  if (problem === "wrong-code") return { code: step.second ? WRONG_APP_CODE : explain(problem) };
   if (problem === "weak-password") return { password: explain(problem) };
   if (problem !== "invalid-request") return {};
   const wrong: Wrong = {};

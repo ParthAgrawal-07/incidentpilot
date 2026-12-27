@@ -155,6 +155,7 @@ pipeline with a scripted model and Groq's base-plan rate limits simulated
 | Several workers and API processes: drain on stop, heartbeats, readiness | [0049](docs/adr/0049-several-workers-and-api-processes.md) |
 | Named access keys with roles; an audit log of starts, decisions and refusals | [0048](docs/adr/0048-team-access-roles-and-audit-log.md) |
 | Parts of the live server switched on and off without a restart | [0060](docs/adr/0060-feature-flags-in-postgres.md) |
+| Two-factor sign-in with an authenticator app | [0061](docs/adr/0061-two-factor-with-an-authenticator-app.md) |
 | Row level security: the database itself keeps people's rows apart | [0059](docs/adr/0059-row-level-security-for-accounts.md) |
 | Take an investigation off your history, with Undo | [0058](docs/adr/0058-undo-instead-of-are-you-sure.md) |
 | A light theme, short messages, and form errors at the field | [0057](docs/adr/0057-light-theme-toasts-and-errors-at-the-field.md) |

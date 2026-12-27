@@ -141,6 +141,8 @@ accounts = Table(
     metadata,
     Column("id", Uuid, primary_key=True),
     Column("email", String(320), nullable=False, index=True),
+    # As Cognito said at the last sign-in or change (ADR-0061).
+    Column("two_factor", Boolean, nullable=False, server_default="false"),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
 )
 

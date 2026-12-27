@@ -26,6 +26,11 @@ async def test_sessions_history_and_deletion(engine: AsyncEngine) -> None:
     assert await store.session_account("a1", NOW) == ada
     assert await store.session_account("a1", NOW + timedelta(days=2)) is None
     assert await store.session_account("nope", NOW) is None
+    await store.set_two_factor(ada.id, True)
+    protected = await store.session_account("a1", NOW)
+    assert protected == ada.model_copy(update={"two_factor": True})
+    assert await store.session_account("b", NOW) == bob
+    await store.set_two_factor(ada.id, False)
     await store.close_session("a1")
     assert await store.session_account("a1", NOW) is None
 

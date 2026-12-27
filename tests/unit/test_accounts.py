@@ -20,6 +20,7 @@ from incidentpilot.api.account_routes import SESSION_COOKIE
 from incidentpilot.api.accounts import SESSION_LIFE, AccountService
 from incidentpilot.domain.accounts import Account
 from incidentpilot.domain.ports.identity import (
+    CodeNeededError,
     IdentityError,
     NotConfirmedError,
     TooManyAttemptsError,
@@ -30,6 +31,7 @@ from incidentpilot.domain.ports.identity import (
 from tests.unit.test_live_demo import Env
 
 PASSWORD = "correct horse battery"  # noqa: S105 - a test value
+APP_CODE = "654321"
 ADA = {"email": "ada@example.org", "password": PASSWORD}
 
 
@@ -39,6 +41,7 @@ class People:
     def __init__(self) -> None:
         self.known: dict[str, tuple[Account, str]] = {}
         self.confirmed: set[str] = set()
+        self.second_step: set[str] = set()
 
     async def sign_up(self, email: str, password: SecretStr) -> None:
         if email not in self.known:
@@ -52,13 +55,31 @@ class People:
 
     async def resend_code(self, email: str) -> None: ...
 
-    async def sign_in(self, email: str, password: SecretStr) -> Account:
+    async def sign_in(self, email: str, password: SecretStr, code: str | None = None) -> Account:
         held = self.known.get(email)
         if held is None or held[1] != password.get_secret_value():
             raise WrongCredentialsError
         if email not in self.confirmed:
             raise NotConfirmedError
-        return held[0]
+        if email in self.second_step and code is None:
+            raise CodeNeededError
+        if email in self.second_step and code != APP_CODE:
+            raise WrongCodeError
+        return held[0].model_copy(update={"two_factor": email in self.second_step})
+
+    async def begin_two_factor(self, email: str, password: SecretStr) -> str:
+        await self.sign_in(email, password)
+        return "ABCD2345"
+
+    async def finish_two_factor(self, email: str, password: SecretStr, code: str) -> None:
+        await self.sign_in(email, password)
+        if code != APP_CODE:
+            raise WrongCodeError
+        self.second_step.add(email)
+
+    async def stop_two_factor(self, email: str, password: SecretStr, code: str) -> None:
+        await self.sign_in(email, password, code)
+        self.second_step.discard(email)
 
     async def forgot_password(self, email: str) -> None: ...
 
@@ -66,17 +87,17 @@ class People:
         await self.confirm(email, code)
         self.known[email] = (self.known[email][0], password.get_secret_value())
 
-    async def delete(self, email: str, password: SecretStr) -> Account:
-        account = await self.sign_in(email, password)
+    async def delete(self, email: str, password: SecretStr, code: str | None = None) -> Account:
+        account = await self.sign_in(email, password, code)
         del self.known[email]
         return account
 
 
 class Site:
-    def __init__(self) -> None:
+    def __init__(self, **attempts: int) -> None:
         self.env = Env()
         self.store = InMemoryAccountStore()
-        self.accounts = AccountService(People(), self.store, self.env.runs)
+        self.accounts = AccountService(People(), self.store, self.env.runs, **attempts)
         self.env.demo._on_started = self.accounts.add_run
         app = create_app(self.env.runs, demo=self.env.demo, accounts=self.accounts)
         self.transport = httpx.ASGITransport(app=app)
@@ -112,7 +133,7 @@ async def test_the_session_cookie_is_locked_down_and_only_its_hash_is_stored(
     assert "Domain" not in header
     token = ada.cookies[SESSION_COOKIE]
     assert token not in site.store.sessions
-    assert (await ada.get("/v1/account")).json() == {"email": ADA["email"]}
+    assert (await ada.get("/v1/account")).json()["email"] == ADA["email"]
 
 
 async def test_a_signed_in_persons_demo_is_in_their_history_and_nobody_elses(

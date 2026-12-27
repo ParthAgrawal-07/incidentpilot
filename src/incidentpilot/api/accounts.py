@@ -30,6 +30,10 @@ class SignUpPausedError(Exception):
     """New accounts are switched off for now (ADR-0060)."""
 
 
+class TwoFactorOffError(Exception):
+    """This server does not offer a second factor (ADR-0061)."""
+
+
 class HistoryEntry(BaseModel):
     run_id: UUID
     preset: str
@@ -95,10 +99,12 @@ class AccountService:
         await self._identity.reset_password(email, code, password)
         await self._store.close_sessions_of(email)
 
-    async def sign_in(self, visitor: str, email: str, password: SecretStr) -> tuple[Account, str]:
+    async def sign_in(
+        self, visitor: str, email: str, password: SecretStr, code: str | None = None
+    ) -> tuple[Account, str]:
         """The account and a new session token. Only the token's hash is stored."""
         await self._attempt(visitor, email)
-        account = await self._identity.sign_in(email, password)
+        account = await self._identity.sign_in(email, password, code)
         token = secrets.token_urlsafe(32)
         expires_at = self._runs.clock.now() + SESSION_LIFE
         await self._store.open_session(account, _hash(token), expires_at)
@@ -154,10 +160,37 @@ class AccountService:
         """Undo ``remove_run``."""
         return await self._store.hide_run(account.id, run_id, None)
 
-    async def delete(self, visitor: str, account: Account, password: SecretStr) -> None:
-        """Delete the person here and at the identity provider. The password must be right."""
+    async def offers_two_factor(self) -> bool:
+        return await self._runs.flags.is_on(Flag.TWO_FACTOR)
+
+    async def begin_two_factor(self, visitor: str, account: Account, password: SecretStr) -> str:
+        """The key to put in an authenticator app. It asks for nothing yet (ADR-0061)."""
+        if not await self.offers_two_factor():
+            raise TwoFactorOffError
         await self._attempt(visitor, account.email)
-        await self._identity.delete(account.email, password)
+        return await self._identity.begin_two_factor(account.email, password)
+
+    async def finish_two_factor(
+        self, visitor: str, account: Account, password: SecretStr, code: str
+    ) -> None:
+        await self._attempt(visitor, account.email)
+        await self._identity.finish_two_factor(account.email, password, code)
+        await self._store.set_two_factor(account.id, True)
+
+    async def stop_two_factor(
+        self, visitor: str, account: Account, password: SecretStr, code: str
+    ) -> None:
+        await self._attempt(visitor, account.email)
+        await self._identity.stop_two_factor(account.email, password, code)
+        await self._store.set_two_factor(account.id, False)
+
+    async def delete(
+        self, visitor: str, account: Account, password: SecretStr, code: str | None = None
+    ) -> None:
+        """Delete the person here and at the identity provider. The password must be right, and
+        so must the code of someone who uses two factors."""
+        await self._attempt(visitor, account.email)
+        await self._identity.delete(account.email, password, code)
         await self._store.delete(account.id)
 
 

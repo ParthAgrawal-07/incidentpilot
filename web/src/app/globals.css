@@ -220,9 +220,16 @@ input[aria-invalid="true"] { border-color: var(--bad); box-shadow: 0 0 0 1px var
 .empty { margin-top: 2.4rem; padding: clamp(1.8rem, 4vw, 3.5rem); background: var(--surface); border-radius: 14px; box-shadow: 0 0 0 1px var(--line); }
 .more { margin-top: 1.4rem; display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; }
 .empty .button { margin-top: 1.4rem; }
-.danger { margin-top: clamp(3rem, 6vw, 5rem); border-top: 1px solid var(--line); padding-top: 1.4rem; }
-.danger summary { cursor: pointer; font-weight: 600; padding-block: .5rem; }
-.danger .form { max-width: 26rem; }
+.danger, .second-step { margin-top: clamp(3rem, 6vw, 5rem); border-top: 1px solid var(--line); padding-top: 1.4rem; }
+.second-step + .danger { margin-top: 1.4rem; }
+.second-step summary, .danger summary { cursor: pointer; font-weight: 600; padding-block: .5rem; }
+.second-step .form, .danger .form { max-width: 26rem; }
+.app-key { display: flex; flex-wrap: wrap; gap: 1.2rem 2rem; align-items: center; margin-top: 1.4rem; }
+/* Black on white in both themes, or cameras do not find it. */
+.app-key svg { width: 13rem; height: 13rem; background: #ffffff; border-radius: 10px; }
+.app-key svg path { fill: #000000; }
+.app-key div { flex: 1 1 18rem; max-width: 34rem; }
+.app-key code { display: block; margin-block: .5rem; overflow-wrap: anywhere; font-size: 1.05rem; letter-spacing: .04em; }
 .danger button { background: var(--broken); color: var(--on-broken); }
 
 /* Light or dark: components/common/ThemeSwitch.tsx */

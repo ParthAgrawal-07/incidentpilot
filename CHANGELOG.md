@@ -9,6 +9,8 @@ All notable changes, newest first. The format follows
 The first complete release: six one-week sprints, 34 architecture decisions.
 
 ### Security
+- **Two-factor sign-in** (ADR-0061): an account can ask for a code from an authenticator app as well
+  as the password. It is offered once the Cognito pool allows it and the flag `two_factor` is on.
 - **Row level security** (ADR-0059): the account tables open only to the person asking. Each account
   query runs as a role that sees one person's rows, so a query that forgets its filter finds nothing
   of anyone else's.

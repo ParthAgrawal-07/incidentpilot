@@ -258,6 +258,10 @@ class InMemoryAccountStore:
     async def close_session(self, token_hash: str) -> None:
         self.sessions.pop(token_hash, None)
 
+    async def set_two_factor(self, account_id: UUID, on: bool) -> None:
+        account = self.accounts[account_id]
+        self.accounts[account_id] = account.model_copy(update={"two_factor": on})
+
     async def close_sessions_of(self, email: str) -> None:
         people = {a.id for a in self.accounts.values() if a.email == email}
         self.sessions = {t: s for t, s in self.sessions.items() if s[0] not in people}

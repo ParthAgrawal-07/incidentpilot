@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { Toasts } from "@/components/common/Toasts";
 import { nextPage } from "@/lib/api";
-import { wrongFields } from "@/lib/signin";
+import { STEPS, wrongFields } from "@/lib/signin";
 import type { HistoryEntry } from "@/lib/types";
 
 import { DeleteAccount } from "./DeleteAccount";
@@ -88,10 +88,10 @@ it("puts what the server refused at its field", async () => {
   await press("Confirm email");
   expect(problemAt(screen.getByLabelText("Code from the email"))).toContain("wrong or too old");
   expect(screen.getByRole("alert").textContent).toBe("");
-  expect(wrongFields("invalid-request", ["email"])).toEqual({
+  expect(wrongFields(STEPS.signin, "invalid-request", ["email"])).toEqual({
     email: "Enter your email address, like ada@example.org.",
   });
-  expect(wrongFields("too-many-attempts", [])).toEqual({});
+  expect(wrongFields(STEPS.signin, "too-many-attempts", [])).toEqual({});
 });
 
 it("explains a wrong password, and sends an unconfirmed address to the code", async () => {

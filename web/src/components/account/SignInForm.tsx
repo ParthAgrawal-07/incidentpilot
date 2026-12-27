@@ -52,10 +52,11 @@ export function SignInForm({ first }: { first: StepName }) {
 
   function go(to: StepName, next: Message | null = null) {
     setName(to);
-    setTyped({ ...EMPTY, email: typed.email });
+    setTyped({ ...EMPTY, email: typed.email, password: STEPS[to].second ? typed.password : "" });
     setWrong({});
     setMessage(next);
-    window.history.replaceState(null, "", to === "signin" ? "/signin" : `/signin?step=${to}`);
+    const plain = to === "signin" || STEPS[to].second;
+    window.history.replaceState(null, "", plain ? "/signin" : `/signin?step=${to}`);
   }
 
   async function resend() {
@@ -75,7 +76,7 @@ export function SignInForm({ first }: { first: StepName }) {
     const answer = await callApi(step.path, {
       email: values.email,
       ...(step.code ? { code: values.code } : {}),
-      ...(step.password ? { password: values.password } : {}),
+      ...(step.password || step.second ? { password: values.password } : {}),
     });
     setBusy(false);
     if (answer.ok && step.next === "history") {
@@ -84,9 +85,11 @@ export function SignInForm({ first }: { first: StepName }) {
       router.refresh();
     } else if (answer.ok && step.next !== "history") {
       go(step.next, step.done ? { text: step.done } : null);
+    } else if (answer.problem === "code-needed" && !step.second) {
+      go("second");
     } else if (answer.problem === "not-confirmed") {
       go("confirm", { text: "Confirm your email address first.", bad: true });
-    } else if (!mark(wrongFields(answer.problem, answer.fields))) {
+    } else if (!mark(wrongFields(step, answer.problem, answer.fields))) {
       setMessage({ text: explain(answer.problem), bad: true });
     }
   }
@@ -96,18 +99,22 @@ export function SignInForm({ first }: { first: StepName }) {
       <h1>{step.title}</h1>
       {step.hint && <p className="hint">{step.hint}</p>}
       <form ref={form} className="form" noValidate onSubmit={submit}>
-        <Field
-          label="Email"
-          name="email"
-          type="email"
-          autoComplete="username"
-          value={typed.email}
-          problem={wrong.email}
-          onChange={type("email")}
-        />
+        {!step.second && (
+          <Field
+            label="Email"
+            name="email"
+            type="email"
+            autoComplete="username"
+            value={typed.email}
+            problem={wrong.email}
+            onChange={type("email")}
+          />
+        )}
         {step.code && (
           <Field
-            label="Code from the email"
+            key={name} // a new field for another code, with nothing left in it
+            label={step.codeLabel ?? "Code from the email"}
+            autoFocus={step.second}
             name="code"
             inputMode="numeric"
             autoComplete="one-time-code"
