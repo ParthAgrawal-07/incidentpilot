@@ -1,7 +1,10 @@
 "use client";
 
+import { useEffect, useRef } from "react";
+
 import { Skeleton } from "@/components/common/Skeleton";
 import { Investigation } from "@/components/run/Investigation";
+import { toast } from "@/lib/toast";
 import { useRun, type Connection } from "@/lib/useRun";
 
 const SAYS: Record<Connection, string> = {
@@ -15,6 +18,18 @@ const SAYS: Record<Connection, string> = {
 
 export function LiveRun({ runId, answer }: { runId: string; answer?: string }) {
   const { run, report, events, connection } = useRun(runId);
+  const status = run?.status;
+  const watched = useRef(false);
+
+  // Someone who watched it work may have scrolled away from the summary by the time it ends.
+  useEffect(() => {
+    if (status === "pending" || status === "running") watched.current = true;
+    if (connection !== "ended" || !watched.current) return;
+    watched.current = false;
+    if (status === "succeeded") toast("The investigation is finished. The report is ready.");
+    else toast("The investigation ended early. The report shows what it found.", { bad: true });
+  }, [connection, status]);
+
   if ((!run || !report) && (connection === "connecting" || connection === "live" || connection === "reconnecting")) {
     return (
       <main className="run" aria-busy="true">

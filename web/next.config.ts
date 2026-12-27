@@ -25,6 +25,12 @@ const config: NextConfig = {
         { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
       ],
     },
+    {
+      // The CDN has these already; this lets the browser keep them too. Their names have no
+      // version, so a new picture shows after a day at the latest.
+      source: "/shots/:path*",
+      headers: [{ key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" }],
+    },
   ],
   rewrites: async () =>
     FORWARDED.map((source) => ({ source, destination: `${API_ORIGIN}${source}` })),

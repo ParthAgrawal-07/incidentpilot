@@ -1,7 +1,6 @@
 /* Shared by live investigations and recorded examples. */
 .run {
   --bg: var(--canvas); --panel: var(--surface); --text: var(--ink); --muted: var(--soft);
-  --ok: #7fd6ad; --bad: #ff9a85; --wait: #f0c463; --run: #d5dad8; --answer: #1d2021;
   width: min(64rem, 100% - 2rem);
   margin: 0 auto;
   padding: 1rem 0 3rem;
@@ -77,7 +76,7 @@
   #incident:has(.verified) { border-top: 3px solid var(--mark); }
   .headline-links { display: flex; flex-wrap: wrap; gap: .6rem 1.25rem; align-items: baseline; }
   .headline-links details { margin: 0; font-size: .93rem; }
-  .headline-links .cite-link { color: var(--mark); border-color: #796c2e; }
+  .headline-links .cite-link { color: var(--mark-ink); border-color: var(--mark-line); }
   .headline-links .cite-link:hover { background: var(--mark); color: var(--on-mark); }
   .answer { border-top: 1px solid var(--line); padding-top: 1rem; margin-top: 1.25rem; }
   .answer h2 { font-size: 1rem; margin: 0 0 .35rem; }
@@ -107,8 +106,8 @@
     -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   .evidence-list { padding-left: 0; list-style: none; }
   .evidence[open] { outline: 1px solid var(--line); }
-  .evidence:target { outline: 3px solid var(--mark); }
-  .evidence:target summary .what { color: var(--mark); }
+  .evidence:target { outline: 3px solid var(--mark-ink); }
+  .evidence:target summary .what { color: var(--mark-ink); }
   .alternatives > li, .rejected > li { margin: .6rem 0; overflow-wrap: anywhere; }
   .alternatives .meta, .rejected .meta, .signals { color: var(--muted); font-size: .85rem; }
   .no-items { color: var(--muted); }
@@ -136,7 +135,7 @@
 
 /* The report in plain words (ADR-0045). */
 .in-short {
-  border: 1px solid var(--line, #d0d7de);
+  border: 1px solid var(--line);
   border-radius: 8px;
   padding: 0.75rem 1rem;
   margin-bottom: 1rem;

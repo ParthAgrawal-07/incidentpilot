@@ -1,10 +1,14 @@
+import { cookies } from "next/headers";
 import Link from "next/link";
 
 import { SignOutButton } from "@/components/account/SignOutButton";
+import { ThemeSwitch } from "@/components/common/ThemeSwitch";
 import { currentAccount } from "@/lib/session";
+import { THEME_COOKIE, themeNamed } from "@/lib/theme";
 
 export async function SiteHeader() {
   const account = await currentAccount();
+  const theme = themeNamed((await cookies()).get(THEME_COOKIE)?.value);
   return (
     <header className="top wrap">
       <Link className="brand" href="/">
@@ -22,6 +26,7 @@ export async function SiteHeader() {
         <Link href="/#self-host">Self-host</Link>
       </nav>
       <div className="who">
+        <ThemeSwitch first={theme} />
         {account ? (
           <>
             <Link href="/history">Your investigations</Link>

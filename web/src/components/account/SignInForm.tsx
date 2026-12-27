@@ -3,8 +3,19 @@
 import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
 
+import { Field } from "@/components/common/Field";
 import { callApi } from "@/lib/api";
-import { check, explain, STEPS, type StepName, type Typed } from "@/lib/signin";
+import {
+  check,
+  explain,
+  FIELDS,
+  STEPS,
+  wrongFields,
+  type StepName,
+  type Typed,
+  type Wrong,
+} from "@/lib/signin";
+import { toast } from "@/lib/toast";
 
 const EMPTY: Typed = { email: "", code: "", password: "" };
 
@@ -19,49 +30,46 @@ export function SignInForm({ first }: { first: StepName }) {
   const form = useRef<HTMLFormElement>(null);
   const [name, setName] = useState<StepName>(first);
   const [typed, setTyped] = useState<Typed>(EMPTY);
+  const [wrong, setWrong] = useState<Wrong>({});
   const [message, setMessage] = useState<Message | null>(null);
   const [busy, setBusy] = useState(false);
   const step = STEPS[name];
 
-  const type = (field: keyof Typed) => (event: { target: { value: string } }) =>
+  const type = (field: keyof Typed) => (event: { target: { value: string } }) => {
     setTyped({ ...typed, [field]: event.target.value });
+    if (wrong[field]) setWrong({ ...wrong, [field]: undefined });
+  };
 
-  function focus(field: keyof Typed) {
+  /** Marks the fields and goes to the first one. False when there is nothing to mark. */
+  function mark(found: Wrong): boolean {
+    setWrong(found);
+    const field = FIELDS.find((one) => found[one]);
+    if (!field) return false;
+    setMessage(null);
     form.current?.querySelector<HTMLInputElement>(`[name=${field}]`)?.focus();
+    return true;
   }
 
   function go(to: StepName, next: Message | null = null) {
     setName(to);
     setTyped({ ...EMPTY, email: typed.email });
+    setWrong({});
     setMessage(next);
     window.history.replaceState(null, "", to === "signin" ? "/signin" : `/signin?step=${to}`);
   }
 
   async function resend() {
     const email = typed.email.trim();
-    const wrong = check(STEPS.forgot, { ...EMPTY, email });
-    if (wrong) {
-      setMessage({ text: wrong.message, bad: true });
-      focus("email");
-      return;
-    }
+    if (mark(check(STEPS.forgot, { ...EMPTY, email }))) return;
     const answer = await callApi("/v1/auth/resend", { email });
-    setMessage(
-      answer.ok
-        ? { text: "If this address still needs confirming, a new code is on its way." }
-        : { text: explain(answer.problem), bad: true },
-    );
+    if (answer.ok) toast("If this address still needs confirming, a new code is on its way.");
+    else setMessage({ text: explain(answer.problem), bad: true });
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     const values = { ...typed, email: typed.email.trim(), code: typed.code.trim() };
-    const wrong = check(step, values);
-    if (wrong) {
-      setMessage({ text: wrong.message, bad: true });
-      focus(wrong.field);
-      return;
-    }
+    if (mark(check(step, values))) return;
     setBusy(true);
     setMessage(null);
     const answer = await callApi(step.path, {
@@ -71,13 +79,14 @@ export function SignInForm({ first }: { first: StepName }) {
     });
     setBusy(false);
     if (answer.ok && step.next === "history") {
+      toast("You are signed in.");
       router.push("/history");
       router.refresh();
     } else if (answer.ok && step.next !== "history") {
       go(step.next, step.done ? { text: step.done } : null);
     } else if (answer.problem === "not-confirmed") {
       go("confirm", { text: "Confirm your email address first.", bad: true });
-    } else {
+    } else if (!mark(wrongFields(answer.problem, answer.fields))) {
       setMessage({ text: explain(answer.problem), bad: true });
     }
   }
@@ -87,41 +96,38 @@ export function SignInForm({ first }: { first: StepName }) {
       <h1>{step.title}</h1>
       {step.hint && <p className="hint">{step.hint}</p>}
       <form ref={form} className="form" noValidate onSubmit={submit}>
-        <label>
-          Email
-          <input
-            name="email"
-            type="email"
-            autoComplete="username"
-            value={typed.email}
-            onChange={type("email")}
-          />
-        </label>
+        <Field
+          label="Email"
+          name="email"
+          type="email"
+          autoComplete="username"
+          value={typed.email}
+          problem={wrong.email}
+          onChange={type("email")}
+        />
         {step.code && (
-          <label>
-            Code from the email
-            <input
-              name="code"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
-              value={typed.code}
-              onChange={type("code")}
-            />
-          </label>
+          <Field
+            label="Code from the email"
+            name="code"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={6}
+            value={typed.code}
+            problem={wrong.code}
+            onChange={type("code")}
+          />
         )}
         {step.password && (
-          <label>
-            {step.password}
-            <input
-              name="password"
-              type="password"
-              autoComplete={step.newPassword ? "new-password" : "current-password"}
-              value={typed.password}
-              onChange={type("password")}
-            />
-            {step.newPassword && <small>At least 10 characters.</small>}
-          </label>
+          <Field
+            label={step.password}
+            name="password"
+            type="password"
+            autoComplete={step.newPassword ? "new-password" : "current-password"}
+            hint={step.newPassword ? "At least 10 characters." : undefined}
+            value={typed.password}
+            problem={wrong.password}
+            onChange={type("password")}
+          />
         )}
         <p className={message?.bad ? "say bad" : "say"} role="alert">
           {message?.text}
