@@ -1,14 +1,18 @@
-"""Worker heartbeats in Redis, and in memory for local mode and tests (ADR-0049).
+"""Worker heartbeats in Redis, in a file, and in memory for local mode and tests (ADR-0049).
 
-Redis keys: ``{prefix}:{worker_id}`` with an expiry. A crashed worker's key simply expires.
+Redis keys: ``{prefix}:{worker_id}`` with an expiry. A crashed worker's key simply expires. The file
+is for the container's own health check (ADR-0062): a stuck worker stops touching it.
 """
 
 from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 from redis.asyncio import Redis
+
+from incidentpilot.domain.ports.heartbeat import Heartbeats
 
 
 class RedisHeartbeats:
@@ -29,6 +33,26 @@ class RedisHeartbeats:
             name = key.decode() if isinstance(key, bytes) else str(key)
             found.append(name[start:])
         return sorted(found)
+
+
+class FileHeartbeats:
+    """Touches a file with every beat, before the shared store hears of it: while Redis is away the
+    worker is still alive, and restarting it would not help."""
+
+    def __init__(self, path: Path, shared: Heartbeats) -> None:
+        self._path = path
+        self._shared = shared
+
+    async def beat(self, worker_id: str, ttl_s: float) -> None:
+        self._path.touch()
+        await self._shared.beat(worker_id, ttl_s)
+
+    async def gone(self, worker_id: str) -> None:
+        self._path.unlink(missing_ok=True)
+        await self._shared.gone(worker_id)
+
+    async def alive(self) -> list[str]:
+        return await self._shared.alive()
 
 
 class InMemoryHeartbeats:

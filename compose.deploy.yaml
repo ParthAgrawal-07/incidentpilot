@@ -30,6 +30,8 @@ x-app: &app
     # v2 by default on the VM (ADR-0044): parallel steps with an early stop once the metrics
     # back the cause, log templates and caching. Set INCIDENTPILOT_OPTIMIZATIONS= in .env for v1.
     INCIDENTPILOT_OPTIMIZATIONS: ${INCIDENTPILOT_OPTIMIZATIONS-parallel_early_exit,log_templates,cache}
+    # The worker touches this file; its health check looks at it (ADR-0062).
+    INCIDENTPILOT_WORKER_ALIVE_FILE: /tmp/worker-alive
     # One trace per run, viewed in Jaeger (ADR-0023).
     INCIDENTPILOT_OTEL_ENDPOINT: http://jaeger:4318
     # The checkout under investigation: this repo, read-only (compose.fixes.yaml makes it writable).
@@ -64,7 +66,10 @@ services:
   worker:
     <<: *app
     command: ["python", "-m", "incidentpilot", "worker"]
-    healthcheck: { disable: true }
+    # The worker touches the file every 10 s, so a stuck one shows as unhealthy (ADR-0062).
+    healthcheck:
+      <<: *health-timing
+      test: ["CMD-SHELL", "find /tmp/worker-alive -mmin -1 | grep -q ."]
     # On stop, the current run gets INCIDENTPILOT_WORKER_DRAIN_S (25 s) to finish, then goes
     # back to the queue for another worker (ADR-0049). More workers: make deploy-up WORKERS=2.
     stop_grace_period: 40s

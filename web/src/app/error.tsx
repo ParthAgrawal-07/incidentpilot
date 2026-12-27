@@ -1,8 +1,12 @@
 "use client";
 
-import { Notice } from "@/components/common/Notice";
+import { useEffect } from "react";
 
-export default function ErrorPage({ reset }: { error: Error; reset: () => void }) {
+import { Notice } from "@/components/common/Notice";
+import { report } from "@/lib/errors";
+
+export default function ErrorPage({ error, reset }: { error: Error; reset: () => void }) {
+  useEffect(() => report(error), [error]);
   return (
     <Notice
       title="This page could not load"

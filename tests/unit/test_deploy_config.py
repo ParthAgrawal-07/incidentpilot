@@ -82,6 +82,24 @@ def test_every_published_port_stays_on_localhost(deploy: dict[str, dict[str, Any
             assert str(port).startswith("127.0.0.1:"), f"{name} publishes {port}"
 
 
+def test_the_workers_health_check_looks_at_the_file_it_touches(
+    deploy: dict[str, dict[str, Any]],
+) -> None:
+    worker = deploy["worker"]
+    settings = Settings(
+        _env_file=None,
+        worker_alive_file=worker["environment"]["INCIDENTPILOT_WORKER_ALIVE_FILE"],
+    )
+    assert f"find {settings.worker_alive_file} -mmin -1 " in worker["healthcheck"]["test"][1]
+    assert settings.lease_ttl_s / 3 * 3 < 60  # three missed beats still fit in the minute
+
+
+def test_logs_are_deleted_after_a_week() -> None:
+    loki = yaml.safe_load((ROOT / "observability/loki/loki.yml").read_text())
+    assert loki["limits_config"]["retention_period"] == "168h"
+    assert loki["compactor"]["retention_enabled"] is True  # without it nothing is deleted
+
+
 def test_data_stores_are_not_published(deploy: dict[str, dict[str, Any]]) -> None:
     assert "ports" not in deploy["postgres"]
     assert "ports" not in deploy["redis"]

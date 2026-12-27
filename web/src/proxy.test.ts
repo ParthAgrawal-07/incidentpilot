@@ -13,6 +13,13 @@ it("allows only this site's scripts and the page's own nonce", () => {
   expect(csp).not.toContain("unsafe");
 });
 
+it("lets reports out only where errors are tracked", () => {
+  expect(policy("abc")).toContain("connect-src 'self';");
+  expect(policy("abc", false, "https://o1.ingest.sentry.io")).toContain(
+    "connect-src 'self' https://o1.ingest.sentry.io;",
+  );
+});
+
 it("gives every page a new nonce", () => {
   const ask = () => proxy(new NextRequest("https://site.test/")).headers.get("Content-Security-Policy");
   expect(ask()).toMatch(/'nonce-[\w+/=]{20,}'/);

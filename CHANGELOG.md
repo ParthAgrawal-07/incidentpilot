@@ -19,6 +19,9 @@ The first complete release: six one-week sprints, 34 architecture decisions.
   all API processes, answered with 429 and `Retry-After`.
 
 ### Fixed
+- Loki now deletes logs after 7 days; it kept them until the disk was full. A deploy that changes a
+  file in `observability/` restarts those containers, so that they read it.
+- The worker's container has a health check, so a deploy waits until the worker really works.
 - `INCIDENTPILOT_LOG_LEVEL` is no longer ignored.
 - The live event stream no longer breaks when a run is quiet for 5 s (ADR-0052).
 
@@ -33,6 +36,9 @@ The first complete release: six one-week sprints, 34 architecture decisions.
   call. Upgrade the API and the workers together.
 
 ### Added
+- **Error tracking** (ADR-0062): errors of the API, the worker and the browser go to a Sentry project,
+  once its DSN is set. Reports hold no requests, addresses, variables or people. A new alert,
+  `ApiErrors`, fires when over 5% of requests fail.
 - **Feature flags** (ADR-0060): `make deploy-flags NAME=sign_up TO=off` switches the live demo, demos
   on a visitor's own key or new accounts off and on again within 10 seconds, without a restart. Each
   change is in the audit log.
