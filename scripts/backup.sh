@@ -31,6 +31,8 @@ version_of() { ask "$1" 'select version_num from alembic_version'; }
 restore_into() { # database, file: a new database holding the backup
   admin "drop database if exists \"$1\" with (force)"
   admin "create database \"$1\""
+  # The backup's row level security names this role, and a new server does not have it (ADR-0059).
+  admin "do \$\$ begin create role incidentpilot_person nologin; exception when duplicate_object then null; end \$\$"
   pg_restore --no-owner --exit-on-error -d "$1" "$2"
 }
 

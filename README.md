@@ -154,6 +154,7 @@ pipeline with a scripted model and Groq's base-plan rate limits simulated
 | Starting a run never waits for a model: the worker plans it first | [0051](docs/adr/0051-plan-in-the-worker.md) |
 | Several workers and API processes: drain on stop, heartbeats, readiness | [0049](docs/adr/0049-several-workers-and-api-processes.md) |
 | Named access keys with roles; an audit log of starts, decisions and refusals | [0048](docs/adr/0048-team-access-roles-and-audit-log.md) |
+| Row level security: the database itself keeps people's rows apart | [0059](docs/adr/0059-row-level-security-for-accounts.md) |
 | Take an investigation off your history, with Undo | [0058](docs/adr/0058-undo-instead-of-are-you-sure.md) |
 | A light theme, short messages, and form errors at the field | [0057](docs/adr/0057-light-theme-toasts-and-errors-at-the-field.md) |
 | Several API processes behind a load balancer on the VM | [0056](docs/adr/0056-several-api-processes-behind-a-load-balancer.md) |

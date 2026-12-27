@@ -110,6 +110,27 @@ def test_a_backup_brings_back_what_was_lost(server: Server) -> None:
     assert server.sql("select count(*) from runs", kept) == "1"  # what the restore replaced
 
 
+def test_a_backup_with_row_level_security_restores_on_a_new_server(server: Server) -> None:
+    """Roles are not in a backup, so on another machine the one in the policies is missing."""
+    add_run(server)
+    server.backup("once")  # makes the role
+    docker("exec", server.name, "sh", "-c", "rm -f /backups/*.dump")
+    server.sql(
+        "grant usage on schema public to incidentpilot_person;"
+        "grant select on runs to incidentpilot_person;"
+        "alter table runs enable row level security;"
+        "create policy own_rows on runs to incidentpilot_person using (false);"
+    )
+    server.backup("once")
+    (name,) = server.files()
+    server.sql("drop owned by incidentpilot_person; drop role incidentpilot_person;")
+
+    server.backup("restore", name)
+
+    assert server.sql("select policyname from pg_policies") == "own_rows"
+    assert server.sql("select count(*) from runs") == "1"
+
+
 def test_only_the_newest_are_kept_and_nothing_else_is_deleted(server: Server) -> None:
     docker("exec", server.name, "touch", "/backups/mine.txt")
     for day in range(1, 5):

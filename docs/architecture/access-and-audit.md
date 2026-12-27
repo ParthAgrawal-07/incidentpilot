@@ -90,6 +90,30 @@ sequenceDiagram
 Without an access list everyone may start runs on a laptop and nobody may in production
 (ADR-0050).
 
+## A person's rows in Postgres
+
+Row level security (ADR-0059). The role has no login and can reach four tables only.
+
+```mermaid
+sequenceDiagram
+    participant A as AccountService
+    participant S as PostgresAccountStore
+    participant D as Postgres
+    A->>S: runs(account)
+    S->>D: begin, then set the role incidentpilot_person and incidentpilot.account
+    S->>D: select from account_runs
+    D->>D: policy own_rows: account_id = incidentpilot.account
+    D-->>S: that person's rows only
+    S->>D: commit, which also forgets the role and the person
+```
+
+| Table | The role may see and change |
+| --- | --- |
+| `accounts` | the row of the account, session or email address named |
+| `sessions` | the sessions of that account, or the one session named |
+| `account_runs` | that account's history |
+| `runs` | the ids of the runs in that history, only to delete them |
+
 ## A request over the limit
 
 ```mermaid

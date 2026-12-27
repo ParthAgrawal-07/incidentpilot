@@ -33,11 +33,14 @@ def create_engine(
     """Async engine with connection health checks and time limits (ADR-0052).
 
     Connecting, waiting for a free connection and every statement fail after a while instead of
-    hanging. ``query_timeout_s`` None is for batch jobs that read a lot at once.
+    hanging. The pool opens at most twice ``pool_size`` connections, so that three API processes and
+    three workers together stay under Postgres's 100. ``query_timeout_s`` None is for batch jobs
+    that read a lot at once.
     """
     return create_async_engine(
         async_url(url),
         pool_size=pool_size,
+        max_overflow=pool_size,
         pool_pre_ping=True,
         pool_timeout=POOL_TIMEOUT_S,
         connect_args={"timeout": CONNECT_TIMEOUT_S, "command_timeout": query_timeout_s},
