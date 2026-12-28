@@ -23,6 +23,31 @@ Status = Callable[[UUID], Awaitable[RunStatus]]
 Disconnected = Callable[[], Awaitable[bool]]
 
 
+MOST_STREAMS = 200
+"""Live streams one process keeps open. Each holds a connection to Redis while it waits."""
+
+
+class StreamCount:
+    """How many live streams this process has open, and whether it takes another (ADR-0065)."""
+
+    def __init__(self, most: int) -> None:
+        self._most = most
+        self.open = 0
+
+    @property
+    def full(self) -> bool:
+        return self.open >= self._most
+
+    async def counted(self, stream: AsyncIterator[str]) -> AsyncIterator[str]:
+        """``stream``, counted from its first item until it ends or the client leaves."""
+        self.open += 1
+        try:
+            async for text in stream:
+                yield text
+        finally:
+            self.open -= 1
+
+
 def sse_event(logged: LoggedEvent) -> str:
     """One event in the text/event-stream format: id, event name and JSON data."""
     data = logged.event.model_dump_json()

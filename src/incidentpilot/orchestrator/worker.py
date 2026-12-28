@@ -29,6 +29,9 @@ from incidentpilot.orchestrator.tracing import working_on
 
 logger = logging.getLogger("incidentpilot.worker")
 
+MOST_FAILURES = 3
+"""A run that breaks its worker this often is given up, so it cannot do so for ever (ADR-0065)."""
+
 
 def default_worker_id() -> str:
     """The host name (the container id under Docker) and the process id."""
@@ -120,6 +123,10 @@ class Worker:
             logger.warning("run %s was queued but never saved; dropping it", claim.run_id)
             await self.queue.complete(claim)
             return None
+        if claim.lost >= MOST_FAILURES and run.status in (RunStatus.PENDING, RunStatus.RUNNING):
+            reason = f"{claim.lost} workers stopped while running it"
+            logger.error("giving up run %s: too many workers stopped while running it", run.id)
+            return await self._give_up(run, claim, reason)
         try:
             finished = await self._execute(run, claim)
         except (LeaseLostError, StaleClaimError):
@@ -138,13 +145,8 @@ class Worker:
                 return None
             failures = latest.recovery_failures + 1
             latest = latest.model_copy(update={"recovery_failures": failures})
-            if failures >= 3 or isinstance(exc, UnknownActionError):
-                if latest.status is RunStatus.PENDING:
-                    latest = latest.move_to(RunStatus.RUNNING)
-                failed = latest.move_to(RunStatus.FAILED, f"worker failure: {type(exc).__name__}")
-                await self.store.save_run(failed)
-                await self.queue.complete(claim)
-                await self._notify(failed)
+            if failures >= MOST_FAILURES or isinstance(exc, UnknownActionError):
+                await self._give_up(latest, claim, f"worker failure: {type(exc).__name__}")
             else:
                 await self.store.save_run(latest)
                 await self.queue.release(claim)
@@ -154,6 +156,17 @@ class Worker:
         await self._remember(finished)
         await self._notify(finished)
         return finished
+
+    async def _give_up(self, run: Run, claim: Claim, reason: str) -> Run:
+        """End a run that cannot be worked on. It is kept as failed, to look at or start again
+        with ``python -m incidentpilot failed``."""
+        if run.status is RunStatus.PENDING:
+            run = run.move_to(RunStatus.RUNNING)
+        failed = run.move_to(RunStatus.FAILED, reason)
+        await self.store.save_run(failed)
+        await self.queue.complete(claim)
+        await self._notify(failed)
+        return failed
 
     async def _remember(self, run: Run) -> None:
         """Add a resolved run to the incident memory (IP-18). A failure is logged, never

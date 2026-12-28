@@ -44,6 +44,10 @@ The first complete release: six one-week sprints, 34 architecture decisions.
   call. Upgrade the API and the workers together.
 
 ### Added
+- **Failed runs can be seen and started again** (ADR-0065): `make deploy-failed` lists them and
+  `make deploy-failed RUN=<id>` starts one again. A run that takes three workers down is given up.
+- **Limits when there is too much to do** (ADR-0065): with 100 runs waiting, new ones get a 503 that
+  says when to come back, and one API process keeps at most 200 live pages open.
 - **Error tracking** (ADR-0062): errors of the API, the worker and the browser go to a Sentry project,
   once its DSN is set. Reports hold no requests, addresses, variables or people. A new alert,
   `ApiErrors`, fires when over 5% of requests fail.

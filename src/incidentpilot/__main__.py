@@ -1,11 +1,13 @@
-"""Command line: ``python -m incidentpilot api``, ``worker``, ``index`` or ``flags``."""
+"""Command line: ``python -m incidentpilot api``, ``worker``, ``index``, ``flags``, ``failed``."""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+from uuid import UUID
 
 from incidentpilot.domain.flags import Flag
+from incidentpilot.domain.memory import alert_of
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -21,6 +23,8 @@ def main(argv: list[str] | None = None) -> int:
     flags = commands.add_parser("flags", help="list the feature flags, or change one")
     flags.add_argument("name", nargs="?", choices=[flag.value for flag in Flag])
     flags.add_argument("to", nargs="?", choices=["on", "off", "default"])
+    failed = commands.add_parser("failed", help="list the newest failed runs, or start one again")
+    failed.add_argument("again", nargs="?", type=UUID, metavar="RUN_ID")
     args = parser.parse_args(argv)
     if args.command == "flags" and args.name and not args.to:
         parser.error("say what to change it to: on, off or default")
@@ -46,6 +50,18 @@ def main(argv: list[str] | None = None) -> int:
         change = (Flag(args.name), to[args.to]) if args.name else None
         for flag, (on, changed) in asyncio.run(feature_flags(change)).items():
             print(f"{flag:<12} {'on' if on else 'off':<4} {'changed' if changed else 'default'}")
+        return 0
+    if args.command == "failed":
+        from incidentpilot.bootstrap import failed_runs
+
+        try:
+            found = asyncio.run(failed_runs(args.again))
+        except LookupError as exc:
+            parser.error(str(exc))
+        for run in found:
+            alert = alert_of(run)
+            about = f"{alert.name} on {alert.service}" if alert else "no alert"
+            print(f"{run.id}  {run.created_at:%Y-%m-%d %H:%M}  {about}: {run.reason or run.status}")
         return 0
     from incidentpilot.bootstrap import run_worker
 

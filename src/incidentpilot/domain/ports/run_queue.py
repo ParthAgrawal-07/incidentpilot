@@ -11,6 +11,8 @@ class Claim:
 
     run_id: UUID
     token: str
+    lost: int = 0
+    """How many workers before this one went away while they held the run (ADR-0065)."""
 
 
 class RunQueue(Protocol):
@@ -45,5 +47,10 @@ class RunQueue(Protocol):
         ...
 
     async def recover(self) -> list[UUID]:
-        """Put back every claimed run whose lease has expired; return their ids."""
+        """Put back every claimed run whose lease has expired, counting that as lost once more
+        (``Claim.lost``); return their ids."""
+        ...
+
+    async def waiting(self) -> int:
+        """How many runs nobody has claimed yet."""
         ...

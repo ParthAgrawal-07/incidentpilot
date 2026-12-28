@@ -146,6 +146,18 @@ class PostgresStateStore:
             ids = (await connection.scalars(query)).all()
         return [run for run in await self.load_runs(ids) if run.status in statuses]
 
+    async def newest(self, status: RunStatus, limit: int) -> list[Run]:
+        """The latest runs that ended in ``status``, newest first."""
+        query = (
+            select(runs.c.id)
+            .where(runs.c.status == status.value)
+            .order_by(runs.c.updated_at.desc())
+            .limit(limit)
+        )
+        async with self._engine.connect() as connection:
+            ids = (await connection.scalars(query)).all()
+        return await self.load_runs(ids)
+
     async def get_step_result(self, key: str) -> StepResult | None:
         async with self._engine.connect() as connection:
             result = await connection.scalar(

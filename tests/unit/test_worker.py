@@ -421,3 +421,40 @@ async def test_checkpoint_outage_requeues_once() -> None:
     result = await worker.run_once()
     assert result
     assert result.status is RunStatus.SUCCEEDED
+
+
+# ---------- runs that take their worker down (ADR-0065) ----------
+
+
+async def test_a_run_that_keeps_losing_its_worker_is_given_up() -> None:
+    clock = ManualMonotonic()
+    worker, queue, store, handler = make(queue=SpyQueue(clock))
+    run = new_run(step("a"))
+    await worker.submit(run)
+    for _ in range(3):  # the process dies: nobody completes or releases the claim
+        assert await queue.claim(9.0, 0) is not None
+        clock.advance(10)
+        assert await queue.recover() == [run.id]
+
+    failed = await worker.run_once()
+
+    assert failed is not None
+    assert failed.status is RunStatus.FAILED
+    assert failed.reason == "3 workers stopped while running it"
+    assert store.runs[run.id] == failed
+    assert handler.calls == []
+    assert await queue.waiting() == 0
+    assert queue.processing == []
+
+
+async def test_a_run_that_lost_two_workers_still_runs() -> None:
+    clock = ManualMonotonic()
+    worker, queue, _, _ = make(queue=SpyQueue(clock))
+    await worker.submit(new_run(step("a")))
+    for _ in range(2):
+        await queue.claim(9.0, 0)
+        clock.advance(10)
+        await queue.recover()
+    finished = await worker.run_once()
+    assert finished is not None
+    assert finished.status is RunStatus.SUCCEEDED

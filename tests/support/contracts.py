@@ -208,6 +208,37 @@ class RunQueueContract:
         assert await queue.complete(stale) is False
         assert await queue.complete(fresh) is True
 
+    async def test_each_lost_lease_is_counted_until_the_run_is_completed(
+        self, queue: RunQueue, advance: Advance
+    ) -> None:
+        run_id = uuid4()
+        await queue.enqueue(run_id)
+        for lost in range(3):
+            claim = await queue.claim(TTL, wait_s=0)
+            assert claim is not None
+            assert claim.lost == lost
+            await advance(TTL * 2)
+            assert await queue.recover() == [run_id]
+        claim = await queue.claim(TTL, wait_s=0)
+        assert claim is not None
+        assert await queue.release(claim) is True  # handed back in good order: not lost
+        claim = await queue.claim(TTL, wait_s=0)
+        assert claim is not None
+        assert claim.lost == 3
+        assert await queue.complete(claim) is True
+        await queue.enqueue(run_id)
+        claim = await queue.claim(TTL, wait_s=0)
+        assert claim is not None
+        assert claim.lost == 0
+
+    async def test_only_unclaimed_runs_are_waiting(self, queue: RunQueue) -> None:
+        assert await queue.waiting() == 0
+        await queue.enqueue(uuid4())
+        await queue.enqueue(uuid4())
+        assert await queue.waiting() == 2
+        await queue.claim(TTL, wait_s=0)
+        assert await queue.waiting() == 1
+
     async def test_recover_leaves_live_leases_alone(
         self, queue: RunQueue, advance: Advance
     ) -> None:
