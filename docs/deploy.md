@@ -226,8 +226,27 @@ make deploy-flags NAME=sign_up TO=off       # on, off or default
 | `demo` | the front page says the live demo is offline; one in progress finishes |
 | `own_key` | visitors cannot use their own Groq key |
 | `sign_up` | no new accounts; people who have one still sign in |
+| `two_factor` (off by default) | nobody new can turn on two-factor sign-in; accounts that have it keep it |
 
 Give it the same `PUBLIC=1` and `FIXES=1` as `make deploy-up`. Every change is in the audit log.
+
+## Two-factor sign-in (optional)
+
+People can protect their account with a code from an authenticator app
+([ADR-0061](adr/0061-two-factor-with-an-authenticator-app.md)). It is part of every Cognito plan at no
+extra price; codes by text message or email are not, so leave those off. Once:
+
+1. In the Cognito console open the user pool, then **Sign-in**, then edit **Multi-factor
+   authentication**. Pick **Optional MFA** and, as the only method, **Authenticator apps**.
+2. On the VM run `make deploy-flags NAME=two_factor TO=on`.
+3. On the site open **History** and turn it on for your own account, then sign out and in again.
+
+If someone loses the phone and the key, make sure that it is really them, then turn it off for them:
+
+```bash
+aws cognito-idp admin-set-user-mfa-preference --user-pool-id POOL --username EMAIL \
+  --software-token-mfa-settings Enabled=false,PreferredMfa=false
+```
 
 ## Slack and PagerDuty (optional)
 

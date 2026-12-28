@@ -75,7 +75,8 @@ def test_the_proxy_lets_through_the_listed_routes_and_nothing_else() -> None:
     assert methods == {"GET", "POST"}
     assert _routes("GET") == {"/v1/demo", "/v1/account", "/v1/account/runs", "/healthz"}
     auth = {f"/v1/auth/{name}" for name in AUTH}
-    account = {f"/v1/account/{name}" for name in ("delete", "runs/remove", "runs/restore")}
+    factor = tuple(f"two-factor/{step}" for step in ("start", "finish", "stop"))
+    account = {f"/v1/account/{name}" for name in ("delete", "runs/remove", "runs/restore", *factor)}
     assert _routes("POST") == {"/v1/demo/runs"} | account | auth
     known = set(create_app().openapi()["paths"])
     assert _routes("GET") | _routes("POST") <= known

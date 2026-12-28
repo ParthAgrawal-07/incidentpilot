@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Annotated
+from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import APIRouter, Cookie, Depends, Header, Query, Request, Response, status
@@ -20,12 +21,14 @@ from incidentpilot.api.accounts import (
     AccountService,
     HistoryEntry,
     SignUpPausedError,
+    TwoFactorOffError,
 )
 from incidentpilot.api.limits import VISITOR
 from incidentpilot.api.paging import Before, link_next
 from incidentpilot.api.problems import ProblemError, problem_responses
 from incidentpilot.domain.accounts import Account
 from incidentpilot.domain.ports.identity import (
+    CodeNeededError,
     IdentityError,
     NotConfirmedError,
     TooManyAttemptsError,
@@ -61,6 +64,7 @@ class SignUp(EmailOnly):
 
 class SignIn(EmailOnly):
     password: Password
+    code: Code | None = None
 
 
 class Confirm(EmailOnly):
@@ -73,6 +77,20 @@ class ResetPassword(Confirm):
 
 class DeleteAccount(_Body):
     password: Password
+    code: Code | None = None
+
+
+class PasswordOnly(_Body):
+    password: Password
+
+
+class PasswordAndCode(PasswordOnly):
+    code: Code
+
+
+class AppKey(BaseModel):
+    key: str = Field(description="For typing into an authenticator app.")
+    uri: str = Field(description="The same key as an otpauth address, for a QR code.")
 
 
 class ListedRun(_Body):
@@ -81,6 +99,8 @@ class ListedRun(_Body):
 
 class AccountView(BaseModel):
     email: str
+    two_factor: bool = False
+    two_factor_offered: bool = False
 
 
 def get_accounts(request: Request) -> AccountService:
@@ -118,6 +138,10 @@ def identity_problems() -> Iterator[None]:
         raise ProblemError(401, "wrong-credentials", "Wrong email or password") from exc
     except NotConfirmedError as exc:
         raise ProblemError(403, "not-confirmed", "Confirm your email address first") from exc
+    except CodeNeededError as exc:
+        raise ProblemError(
+            403, "code-needed", "Enter the code from your authenticator app"
+        ) from exc
     except WrongCodeError as exc:
         raise ProblemError(422, "wrong-code", "This code is wrong or too old") from exc
     except WeakPasswordError as exc:
@@ -163,7 +187,9 @@ async def sign_in(
     body: SignIn, accounts: Accounts, response: Response, visitor: Visitor = None
 ) -> AccountView:
     with identity_problems():
-        account, token = await accounts.sign_in(visitor or "unknown", body.email, body.password)
+        account, token = await accounts.sign_in(
+            visitor or "unknown", body.email, body.password, body.code
+        )
     response.set_cookie(
         SESSION_COOKIE,
         token,
@@ -172,7 +198,7 @@ async def sign_in(
         httponly=True,
         samesite="lax",
     )
-    return AccountView(email=account.email)
+    return await _view(account, accounts)
 
 
 @router.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT, responses=PROBLEMS)
@@ -196,8 +222,55 @@ async def reset(body: ResetPassword, accounts: Accounts, visitor: Visitor = None
 
 
 @router.get("/account", responses=problem_responses(401, 404))
-async def account(person: SignedIn) -> AccountView:
-    return AccountView(email=person.email)
+async def account(person: SignedIn, accounts: Accounts) -> AccountView:
+    return await _view(person, accounts)
+
+
+async def _view(person: Account, accounts: AccountService) -> AccountView:
+    offered = await accounts.offers_two_factor()
+    return AccountView(email=person.email, two_factor=person.two_factor, two_factor_offered=offered)
+
+
+TWO_FACTOR_PROBLEMS = {**PROBLEMS, **problem_responses(401, 403)}
+
+
+@router.post("/account/two-factor/start", responses=TWO_FACTOR_PROBLEMS)
+async def start_two_factor(
+    body: PasswordOnly, person: SignedIn, accounts: Accounts, visitor: Visitor = None
+) -> AppKey:
+    """A key for an authenticator app (ADR-0061). ``finish`` turns it on."""
+    try:
+        with identity_problems():
+            key = await accounts.begin_two_factor(visitor or "unknown", person, body.password)
+    except TwoFactorOffError as exc:
+        raise ProblemError(404, "two-factor-off", "Two-factor sign-in is not offered here") from exc
+    label = quote(f"IncidentPilot:{person.email}")
+    return AppKey(key=key, uri=f"otpauth://totp/{label}?secret={key}&issuer=IncidentPilot")
+
+
+@router.post(
+    "/account/two-factor/finish",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=TWO_FACTOR_PROBLEMS,
+)
+async def finish_two_factor(
+    body: PasswordAndCode, person: SignedIn, accounts: Accounts, visitor: Visitor = None
+) -> None:
+    """Ask for a code at every sign-in from now on. ``code`` proves that the app has the key."""
+    with identity_problems():
+        await accounts.finish_two_factor(visitor or "unknown", person, body.password, body.code)
+
+
+@router.post(
+    "/account/two-factor/stop",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=TWO_FACTOR_PROBLEMS,
+)
+async def stop_two_factor(
+    body: PasswordAndCode, person: SignedIn, accounts: Accounts, visitor: Visitor = None
+) -> None:
+    with identity_problems():
+        await accounts.stop_two_factor(visitor or "unknown", person, body.password, body.code)
 
 
 @router.get("/account/runs", responses=problem_responses(401, 404, 422))
@@ -243,7 +316,7 @@ def _known(found: bool) -> None:
 @router.post(
     "/account/delete",
     status_code=status.HTTP_204_NO_CONTENT,
-    responses={**PROBLEMS, **problem_responses(401)},
+    responses={**PROBLEMS, **problem_responses(401, 403)},
 )
 async def delete_account(
     body: DeleteAccount,
@@ -252,9 +325,10 @@ async def delete_account(
     response: Response,
     visitor: Visitor = None,
 ) -> None:
-    """Delete the account, its history and the runs in it. Needs the password again."""
+    """Delete the account, its history and the runs in it. Needs the password again, and the
+    code of someone who uses two factors."""
     with identity_problems():
-        await accounts.delete(visitor or "unknown", person, body.password)
+        await accounts.delete(visitor or "unknown", person, body.password, body.code)
     _forget_cookie(response)
 
 

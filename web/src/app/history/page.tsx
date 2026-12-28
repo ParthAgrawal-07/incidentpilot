@@ -4,8 +4,9 @@ import { redirect } from "next/navigation";
 
 import { DeleteAccount } from "@/components/account/DeleteAccount";
 import { HistoryList } from "@/components/account/HistoryList";
+import { TwoFactor } from "@/components/account/TwoFactor";
 import { SiteHeader } from "@/components/common/SiteHeader";
-import { history } from "@/lib/session";
+import { currentAccount, history } from "@/lib/session";
 
 export const metadata: Metadata = {
   title: "Your investigations",
@@ -16,6 +17,7 @@ export default async function HistoryPage() {
   const page = await history();
   if (page === null) redirect("/signin");
   const { runs, older } = page;
+  const account = await currentAccount();
   return (
     <div className="page">
       <div className="bar">
@@ -45,7 +47,11 @@ export default async function HistoryPage() {
             </Link>
           </div>
         )}
-        <DeleteAccount />
+        <TwoFactor
+          on={account?.two_factor ?? false}
+          offered={account?.two_factor_offered ?? false}
+        />
+        <DeleteAccount twoFactor={account?.two_factor ?? false} />
       </main>
     </div>
   );

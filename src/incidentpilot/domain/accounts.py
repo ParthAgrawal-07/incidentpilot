@@ -15,6 +15,8 @@ class Account(BaseModel):
 
     id: UUID
     email: str
+    two_factor: bool = False
+    """Signing in takes a code from an authenticator app as well (ADR-0061)."""
 
 
 class StartedRun(BaseModel):

@@ -52,12 +52,11 @@ class PostgresAccountStore:
             yield db
 
     async def open_session(self, account: Account, token_hash: str, expires_at: datetime) -> None:
-        person = insert(accounts).values(id=account.id, email=account.email)
+        told = {"email": account.email, "two_factor": account.two_factor}
+        person = insert(accounts).values(id=account.id, **told)
         async with self.transaction(account=account.id) as db:
             await db.execute(
-                person.on_conflict_do_update(
-                    index_elements=[accounts.c.id], set_={"email": account.email}
-                )
+                person.on_conflict_do_update(index_elements=[accounts.c.id], set_=told)
             )
             await db.execute(
                 insert(sessions).values(
@@ -67,13 +66,21 @@ class PostgresAccountStore:
 
     async def session_account(self, token_hash: str, now: datetime) -> Account | None:
         query = (
-            select(accounts.c.id, accounts.c.email)
+            select(accounts.c.id, accounts.c.email, accounts.c.two_factor)
             .join(sessions, sessions.c.account_id == accounts.c.id)
             .where(sessions.c.token_hash == token_hash, sessions.c.expires_at > now)
         )
         async with self.transaction(session=token_hash) as db:
             row = (await db.execute(query)).one_or_none()
-        return None if row is None else Account(id=row.id, email=row.email)
+        if row is None:
+            return None
+        return Account(id=row.id, email=row.email, two_factor=row.two_factor)
+
+    async def set_two_factor(self, account_id: UUID, on: bool) -> None:
+        async with self.transaction(account=account_id) as db:
+            await db.execute(
+                update(accounts).where(accounts.c.id == account_id).values(two_factor=on)
+            )
 
     async def close_session(self, token_hash: str) -> None:
         async with self.transaction(session=token_hash) as db:

@@ -56,7 +56,7 @@
 
 	@account_write {
 		method POST
-		path /v1/auth/signup /v1/auth/confirm /v1/auth/resend /v1/auth/login /v1/auth/logout /v1/auth/forgot /v1/auth/reset /v1/account/delete /v1/account/runs/remove /v1/account/runs/restore
+		path /v1/auth/signup /v1/auth/confirm /v1/auth/resend /v1/auth/login /v1/auth/logout /v1/auth/forgot /v1/auth/reset /v1/account/delete /v1/account/runs/remove /v1/account/runs/restore /v1/account/two-factor/start /v1/account/two-factor/finish /v1/account/two-factor/stop
 	}
 	handle @account_write {
 		request_body {
