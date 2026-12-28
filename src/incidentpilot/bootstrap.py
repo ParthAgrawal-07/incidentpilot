@@ -25,12 +25,13 @@ from incidentpilot.adapters.codebase import RepoCodebase
 from incidentpilot.adapters.cognito import CognitoIdentity
 from incidentpilot.adapters.demo_board import InMemoryDemoBoard, RedisDemoBoard
 from incidentpilot.adapters.demo_environment import HttpDemoEnvironment
+from incidentpilot.adapters.error_reports import error_reports
 from incidentpilot.adapters.events import FanOutEventSink, LoggingEventSink
 from incidentpilot.adapters.fixed_temperature import FixedTemperatureLLM
 from incidentpilot.adapters.groq import DEFAULT_CATALOG, GroqLLMClient
 from incidentpilot.adapters.groq.key_check import GroqKeyCheck
 from incidentpilot.adapters.groq.prompt_guard import GroqPromptGuard
-from incidentpilot.adapters.heartbeats import InMemoryHeartbeats, RedisHeartbeats
+from incidentpilot.adapters.heartbeats import FileHeartbeats, InMemoryHeartbeats, RedisHeartbeats
 from incidentpilot.adapters.incident_memory import RetrievalIncidentMemory
 from incidentpilot.adapters.json_logs import setup_logging
 from incidentpilot.adapters.mcp import McpToolPort, stdio_server
@@ -128,11 +129,18 @@ class Container:
 
 
 def logs(process: str, settings: Settings | None = None) -> None:
-    """Set up this process's log lines (ADR-0053); ``process`` is api, worker or index."""
+    """Set up this process's log lines (ADR-0053) and error reports (ADR-0062); ``process`` is
+    api, worker, index or flags."""
     resolved = settings or Settings()
-    setup_logging(
-        f"incidentpilot-{process}", level=resolved.log_level, as_json=resolved.json_logs()
-    )
+    service = f"incidentpilot-{process}"
+    setup_logging(service, level=resolved.log_level, as_json=resolved.json_logs())
+    error_reports(resolved.sentry_dsn, service, resolved.environment.value)
+
+
+def worker_heartbeats(redis: Redis, settings: Settings) -> Heartbeats:
+    beats = RedisHeartbeats(redis)
+    path = settings.worker_alive_file
+    return beats if path is None else FileHeartbeats(path, beats)
 
 
 def build_container(settings: Settings | None = None) -> Container:
@@ -250,7 +258,7 @@ async def worker_runtime(
                 memory=incident_memory(engine, resolved),
                 notifier=notify,
                 public_url=resolved.public_url,
-                heartbeats=RedisHeartbeats(redis),
+                heartbeats=worker_heartbeats(redis, resolved),
             )
     finally:
         await redis.aclose()

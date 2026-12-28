@@ -1,16 +1,18 @@
 import { NextResponse, type NextRequest } from "next/server";
 
+import { reportsTo } from "@/lib/errors";
+
 /**
  * A Content-Security-Policy with a fresh nonce for every page. Next.js starts each page with
  * inline scripts; the nonce allows those and no others, so injected script cannot read the
  * password or API key someone is typing.
  */
-export function policy(nonce: string, development = false): string {
+export function policy(nonce: string, development = false, errors = reportsTo()): string {
   return [
     "default-src 'none'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${development ? " 'unsafe-eval'" : ""}`,
     `style-src 'self'${development ? " 'unsafe-inline'" : ""}`,
-    "connect-src 'self'",
+    `connect-src 'self'${errors && ` ${errors}`}`,
     "img-src 'self'",
     "font-src 'self'",
     "base-uri 'none'",

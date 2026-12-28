@@ -248,6 +248,21 @@ aws cognito-idp admin-set-user-mfa-preference --user-pool-id POOL --username EMA
   --software-token-mfa-settings Enabled=false,PreferredMfa=false
 ```
 
+## Error tracking (optional)
+
+Errors of the API, the worker and visitors' browsers can go to [Sentry](https://sentry.io), which groups
+them and emails you about a new one ([ADR-0062](adr/0062-error-tracking-with-sentry.md)). The free
+Developer plan had 5,000 errors a month, one user and 30 days of history in December 2026. It has no way
+to pay for more: past the limit, reports stop until the next month.
+
+1. Open an account and pick the **Developer** plan. Make two projects, one for Python and one for
+   browser JavaScript.
+2. In each, under **Settings > Security & Privacy**, turn on **Prevent Storing of IP Addresses**.
+3. Put the Python project's DSN in `.env` as `INCIDENTPILOT_SENTRY_DSN` and `make deploy-up` again.
+4. In Vercel, set `NEXT_PUBLIC_SENTRY_DSN` to the other project's DSN and deploy the site again.
+
+Reports hold no requests, variables or people. To turn it off, delete both values.
+
 ## Slack and PagerDuty (optional)
 
 Each finished run can be announced ([ADR-0047](adr/0047-slack-and-pagerduty-notifications.md)).

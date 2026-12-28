@@ -22,8 +22,13 @@ git merge-base --is-ancestor "$previous" "$target" || {
 git merge --ff-only "$target"
 [[ $(git rev-parse HEAD) == "$target" ]]
 
+# Compose does not notice that a mounted config file has changed.
+reload() {
+  git diff --quiet "$previous" "$target" -- observability || make deploy-reload "${overlays[@]}"
+}
+
 deploy() {
-  make deploy-up "${overlays[@]}" && make deploy-smoke
+  make deploy-up "${overlays[@]}" && reload && make deploy-smoke
 }
 
 # A release can change the database, and a rollback never changes it back (see below), so save it

@@ -60,5 +60,5 @@ def test_alerts_about_incidentpilot_itself_start_no_investigation() -> None:
     path = ROOT / "observability/prometheus/rules/incidentpilot-alerts.yml"
     rules = yaml.safe_load(path.read_text())["groups"][0]["rules"]
     alerts = [r for r in rules if "alert" in r]
-    assert [a["alert"] for a in alerts] == ["ApiSlow"]
+    assert [a["alert"] for a in alerts] == ["ApiSlow", "ApiErrors"]
     assert all("service" not in a["labels"] and "service" not in a["expr"] for a in alerts)

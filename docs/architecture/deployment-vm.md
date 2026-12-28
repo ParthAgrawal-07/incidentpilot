@@ -14,6 +14,7 @@ flowchart LR
     visitor([Anyone with a run id])
     vercel[[Vercel: launch, account and run pages]]
     cognito[[Amazon Cognito: passwords, email codes]]
+    sentry[[Sentry: grouped errors]]
 
     subgraph vm[Linux VM: compose.yaml + compose.deploy.yaml]
         subgraph demo[Demo services]
@@ -47,6 +48,9 @@ flowchart LR
     vercel -- "run reads, capped demo, accounts, HTTPS" --> proxy
     proxy -- "listed routes only" --> api
     api -. "sign-up, sign-in (optional)" .-> cognito
+    vercel -. "browser errors (optional)" .-> sentry
+    api -. "errors (optional)" .-> sentry
+    worker -. "errors (optional)" .-> sentry
     you --> graf
     you --> api
     you --> jaeger

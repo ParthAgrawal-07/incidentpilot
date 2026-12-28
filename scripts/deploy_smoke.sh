@@ -19,10 +19,10 @@ check "API health on $API"
 curl -fsS --max-time 10 "$API/healthz" >/dev/null
 ok
 
-check "worker running and not restarting"
+check "worker healthy and not restarting"
 sleep "${SETTLE_S:-10}"
-state=$(docker inspect -f '{{.State.Status}} {{.RestartCount}}' "$("${COMPOSE[@]}" ps -q worker)")
-[ "$state" = "running 0" ] || { echo "worker is '$state'"; "${COMPOSE[@]}" logs --tail=50 worker; exit 1; }
+state=$(docker inspect -f '{{.State.Health.Status}} {{.RestartCount}}' "$("${COMPOSE[@]}" ps -q worker)")
+[ "$state" = "healthy 0" ] || { echo "worker is '$state'"; "${COMPOSE[@]}" logs --tail=50 worker; exit 1; }
 ok
 
 check "git reads the checkout mounted at /repo"

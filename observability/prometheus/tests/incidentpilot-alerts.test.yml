@@ -33,6 +33,28 @@ tests:
               summary: "GET /v1/audit p95 is 2.425s"
               description: "95% of requests should be answered within 1 s; this was not so for 5 minutes."
 
+  - name: ApiErrors fires on server errors, not on refusals
+    interval: 30s
+    input_series:
+      - series: 'incidentpilot_http_request_duration_seconds_count{job="incidentpilot", instance="a", method="GET", route="/v1/demo", status="200"}'
+        values: "0+90x20 1800+80x40"
+      - series: 'incidentpilot_http_request_duration_seconds_count{job="incidentpilot", instance="a", method="GET", route="/v1/demo", status="429"}'
+        values: "0+10x60"
+      - series: 'incidentpilot_http_request_duration_seconds_count{job="incidentpilot", instance="a", method="GET", route="/v1/demo", status="503"}'
+        values: "0x20 0+10x40"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ApiErrors
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: ApiErrors
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "10% of API requests fail"
+              description: "More than 5% of requests were answered with a server error for 5 minutes."
+
   - name: p95 counts every API process together
     interval: 30s
     input_series:

@@ -57,6 +57,11 @@ class Settings(BaseSettings):
         description="Write logs as one JSON object per line (INCIDENTPILOT_LOG_JSON, ADR-0053)."
         " Unset: JSON in production, plain text elsewhere.",
     )
+    sentry_dsn: SecretStr | None = Field(
+        default=None,
+        description="Where errors are reported (INCIDENTPILOT_SENTRY_DSN, ADR-0062)."
+        " Unset: only in the logs.",
+    )
     groq_api_key: SecretStr | None = Field(
         default=None,
         validation_alias="GROQ_API_KEY",
@@ -69,6 +74,11 @@ class Settings(BaseSettings):
     redis_url: SecretStr = Field(
         default=SecretStr("redis://localhost:6379/0"),
         description="Redis URL for the run queue (INCIDENTPILOT_REDIS_URL).",
+    )
+    worker_alive_file: Path | None = Field(
+        default=None,
+        description="A file the worker touches while it is alive, for the container's health check"
+        " (INCIDENTPILOT_WORKER_ALIVE_FILE).",
     )
     lease_ttl_s: float = Field(
         default=30.0, gt=0, description="How long a worker's claim on a run lasts unless renewed."

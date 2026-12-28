@@ -78,7 +78,7 @@ def vm(tmp_path: Path) -> Path:
     git(origin, "config", "user.email", "test@example.org")
     (origin / ".gitignore").write_text(".env\n")
     (origin / "Makefile").write_text(
-        "deploy-backup deploy-up deploy-smoke deploy-clean:\n"
+        "deploy-backup deploy-up deploy-reload deploy-smoke deploy-clean:\n"
         "\t@echo $@ $$(cat version) PUBLIC=$(PUBLIC) FIXES=$(FIXES) >> ../calls\n"
         '\t@test "$$(cat version):$@" != "new:$$(cat ../fail)"\n'
     )
@@ -127,6 +127,17 @@ def test_deploy_exact_commit_with_selected_overlays(vm: Path, public: str, fixes
         "deploy-smoke new PUBLIC= FIXES=",
         "deploy-clean new PUBLIC= FIXES=",
     ]
+
+
+def test_changed_monitoring_config_is_read_again(vm: Path) -> None:
+    origin = vm.parent / "origin"
+    (origin / "observability").mkdir()
+    (origin / "observability" / "loki.yml").write_text("retention_period: 168h")
+    git(origin, "add", ".")
+    git(origin, "commit", "-m", "keep logs for a week")
+    assert deploy(vm, git(origin, "rev-parse", "HEAD")) == 0
+    calls = [line.split()[0] for line in (vm.parent / "calls").read_text().splitlines()]
+    assert calls == ["deploy-backup", "deploy-up", "deploy-reload", "deploy-smoke", "deploy-clean"]
 
 
 def test_failed_cleanup_does_not_fail_or_roll_back_a_good_release(vm: Path) -> None:

@@ -227,6 +227,11 @@ class PIIRedactor(Guardrail):
         return _substitute(item, _PII)
 
 
+def redacted(text: str) -> str:
+    """The text without credentials and personal data, for code that cannot await the chain."""
+    return _substitute(_substitute(Screened(text), _SECRETS), _PII).text
+
+
 class SizeLimiter(Guardrail):
     """Cut the middle out of long text, saying how much was cut, so one item cannot flood a
     prompt. Both ends stay: a traceback names the error on its last line."""

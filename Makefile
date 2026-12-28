@@ -8,7 +8,7 @@ SRC := src tests demo tools benchmark comparisons
 	up down demo-up demo-down demo-load demo-smoke dashboards obs-check obs-smoke \
 	access-key bench-list bench-one bench-all bench bench-compare bench-offline profile bench-generate bench-check clean api worker e2e eval-retrieval index \
 	deploy-up deploy-down deploy-logs deploy-index deploy-smoke deploy-clean \
-	deploy-backup deploy-backups deploy-restore deploy-flags
+	deploy-backup deploy-backups deploy-restore deploy-flags deploy-reload
 COMPOSE := docker compose -f demo/docker-compose.yml
 # One-VM deploy (docs/deploy.md). FIXES=1 adds fix proposals and gives the worker Docker;
 # PUBLIC=1 adds the read-only public proxy (ADR-0035). WORKERS=n and APIS=n run several copies, the
@@ -131,6 +131,9 @@ down: ## Stop everything started by `make up`
 
 deploy-up: ## One-VM deploy: the stack plus API, worker, Postgres, Redis on 127.0.0.1 (FIXES=1, PUBLIC=1, WORKERS=n, APIS=n)
 	$(DEPLOY) up --build --detach --wait $(SCALE)
+
+deploy-reload: ## Restart the monitoring containers, so that they read their changed config files
+	$(DEPLOY) restart prometheus loki alertmanager alloy grafana
 
 deploy-down: ## Stop the one-VM deploy (data volumes are kept)
 	$(DEPLOY) down
