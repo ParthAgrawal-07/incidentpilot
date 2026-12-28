@@ -3,12 +3,13 @@
 import asyncio
 import time
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from uuid import UUID, uuid4
 
 from incidentpilot.domain.accounts import Account, StartedRun
 from incidentpilot.domain.events import RunEvent
+from incidentpilot.domain.flags import Flag
 from incidentpilot.domain.models import Incident
 from incidentpilot.domain.paging import Mark
 from incidentpilot.domain.ports.event_log import LoggedEvent
@@ -219,6 +220,22 @@ class InMemoryIdempotencyStore:
         held = self._values.get(key)
         if held is not None and held[0] == value:
             del self._values[key]
+
+
+class InMemoryFlagStore:
+    """FlagStore for tests."""
+
+    def __init__(self) -> None:
+        self.flags: dict[Flag, bool] = {}
+
+    async def read(self) -> Mapping[Flag, bool]:
+        return dict(self.flags)
+
+    async def write(self, flag: Flag, on: bool | None) -> None:
+        if on is None:
+            self.flags.pop(flag, None)
+        else:
+            self.flags[flag] = on
 
 
 class InMemoryAccountStore:

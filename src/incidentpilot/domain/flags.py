@@ -1,0 +1,24 @@
+"""Feature flags: parts of the live server that can be switched while it runs (ADR-0060).
+
+A flag can only switch off what the deployment has: with no Cognito pool there are no accounts,
+whatever ``sign_up`` says. A flag that was never set has its default, so an empty store changes
+nothing.
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+
+class Flag(StrEnum):
+    DEMO = "demo"
+    """The live demo on the front page. Off: it says it is offline; a demo in progress finishes."""
+
+    OWN_KEY = "own_key"
+    """Demos on a visitor's own Groq key."""
+
+    SIGN_UP = "sign_up"
+    """New accounts. Off: people who have one still sign in."""
+
+
+DEFAULTS: dict[Flag, bool] = {Flag.DEMO: True, Flag.OWN_KEY: True, Flag.SIGN_UP: True}

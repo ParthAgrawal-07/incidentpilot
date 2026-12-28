@@ -211,6 +211,24 @@ Each caller may send 600 reads and 60 writes a minute, and gets 429 after that. 
 with `INCIDENTPILOT_RATE_LIMIT_READS`, `INCIDENTPILOT_RATE_LIMIT_WRITES` and
 `INCIDENTPILOT_RATE_LIMIT_WEBHOOK`; 0 turns one off.
 
+## Switch a feature off for a while
+
+Feature flags change the running server within 10 seconds, with no restart
+([ADR-0060](adr/0060-feature-flags-in-postgres.md)):
+
+```bash
+make deploy-flags                           # list them
+make deploy-flags NAME=sign_up TO=off       # on, off or default
+```
+
+| Flag | Off means |
+| --- | --- |
+| `demo` | the front page says the live demo is offline; one in progress finishes |
+| `own_key` | visitors cannot use their own Groq key |
+| `sign_up` | no new accounts; people who have one still sign in |
+
+Give it the same `PUBLIC=1` and `FIXES=1` as `make deploy-up`. Every change is in the audit log.
+
 ## Slack and PagerDuty (optional)
 
 Each finished run can be announced ([ADR-0047](adr/0047-slack-and-pagerduty-notifications.md)).

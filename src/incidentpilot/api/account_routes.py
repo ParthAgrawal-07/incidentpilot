@@ -14,7 +14,13 @@ from uuid import UUID
 from fastapi import APIRouter, Cookie, Depends, Header, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 
-from incidentpilot.api.accounts import HISTORY, SESSION_LIFE, AccountService, HistoryEntry
+from incidentpilot.api.accounts import (
+    HISTORY,
+    SESSION_LIFE,
+    AccountService,
+    HistoryEntry,
+    SignUpPausedError,
+)
 from incidentpilot.api.limits import VISITOR
 from incidentpilot.api.paging import Before, link_next
 from incidentpilot.api.problems import ProblemError, problem_responses
@@ -133,8 +139,11 @@ PROBLEMS = problem_responses(404, 422, 429, 503)
 @router.post("/auth/signup", status_code=status.HTTP_202_ACCEPTED, responses=PROBLEMS)
 async def sign_up(body: SignUp, accounts: Accounts, visitor: Visitor = None) -> None:
     """Email a confirmation code. The answer is the same when the address has an account."""
-    with identity_problems():
-        await accounts.sign_up(visitor or "unknown", body.email, body.password)
+    try:
+        with identity_problems():
+            await accounts.sign_up(visitor or "unknown", body.email, body.password)
+    except SignUpPausedError as exc:
+        raise ProblemError(503, "sign-up-paused", "New accounts are paused for now") from exc
 
 
 @router.post("/auth/confirm", status_code=status.HTTP_204_NO_CONTENT, responses=PROBLEMS)

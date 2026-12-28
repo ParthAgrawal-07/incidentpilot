@@ -1,9 +1,11 @@
-"""Command line: ``python -m incidentpilot api``, ``worker`` or ``index``."""
+"""Command line: ``python -m incidentpilot api``, ``worker``, ``index`` or ``flags``."""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+
+from incidentpilot.domain.flags import Flag
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -16,7 +18,12 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser(
         "index", help="index runbooks and resolved incidents for hybrid search (needs Postgres)"
     )
+    flags = commands.add_parser("flags", help="list the feature flags, or change one")
+    flags.add_argument("name", nargs="?", choices=[flag.value for flag in Flag])
+    flags.add_argument("to", nargs="?", choices=["on", "off", "default"])
     args = parser.parse_args(argv)
+    if args.command == "flags" and args.name and not args.to:
+        parser.error("say what to change it to: on, off or default")
     from incidentpilot.bootstrap import logs
 
     logs(args.command)
@@ -37,6 +44,14 @@ def main(argv: list[str] | None = None) -> int:
 
         sections, incidents = asyncio.run(index_documents())
         print(f"indexed {sections} runbook sections and {incidents} resolved incidents")
+        return 0
+    if args.command == "flags":
+        from incidentpilot.bootstrap import feature_flags
+
+        to = {"on": True, "off": False, "default": None}
+        change = (Flag(args.name), to[args.to]) if args.name else None
+        for flag, (on, changed) in asyncio.run(feature_flags(change)).items():
+            print(f"{flag:<12} {'on' if on else 'off':<4} {'changed' if changed else 'default'}")
         return 0
     from incidentpilot.bootstrap import run_worker
 

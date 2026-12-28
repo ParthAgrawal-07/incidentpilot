@@ -31,6 +31,9 @@ The first complete release: six one-week sprints, 34 architecture decisions.
   call. Upgrade the API and the workers together.
 
 ### Added
+- **Feature flags** (ADR-0060): `make deploy-flags NAME=sign_up TO=off` switches the live demo, demos
+  on a visitor's own key or new accounts off and on again within 10 seconds, without a restart. Each
+  change is in the audit log.
 - **Remove with Undo** (ADR-0058): an investigation can be taken off your history, and a message
   offers Undo right after. Its report stays readable by its link.
 - **A light theme, short messages and clearer forms** (ADR-0057): a button in the header switches

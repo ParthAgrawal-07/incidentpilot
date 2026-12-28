@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from incidentpilot.api.salt import salted
 from incidentpilot.api.service import RunNotFoundError, RunService
+from incidentpilot.domain.flags import Flag
 from incidentpilot.domain.models import Alert, Severity
 from incidentpilot.domain.ports.demo_board import DemoBoard
 from incidentpilot.domain.ports.demo_environment import DemoEnvironment
@@ -190,6 +191,13 @@ class DemoService:
         self._posted = Posted()  # what this process wrote last
         self._task: asyncio.Task[None] | None = None
 
+    async def open(self) -> bool:
+        """Whether visitors may use the demo now. One in progress finishes either way."""
+        return await self._runs.flags.is_on(Flag.DEMO)
+
+    async def _takes_keys(self) -> bool:
+        return self._key_check is not None and await self._runs.flags.is_on(Flag.OWN_KEY)
+
     async def status(self) -> DemoStatus:
         try:
             text = await self._board.read()
@@ -198,14 +206,14 @@ class DemoService:
             # A visitor polls this. What this process knows is better than an error page.
             logger.warning("could not read the demo board", exc_info=True)
             posted = self._posted
-        return self._status(posted)
+        return await self._status(posted)
 
-    def _status(self, posted: Posted) -> DemoStatus:
+    async def _status(self, posted: Posted) -> DemoStatus:
         return DemoStatus(
             presets=list(PRESETS.values()),
             current=posted.current,
             daily_limit=self._daily_limit,
-            own_key=self._key_check is not None,
+            own_key=await self._takes_keys(),
             error=posted.error,
         )
 
@@ -256,7 +264,9 @@ class DemoService:
             else:
                 # Not given back when the key is refused: this must not be a way to test keys.
                 await self._take(f"demo:{day}:own:{person}", self._own_key_limit, token)
-                if self._key_check is None or not await self._key_check(model_key):
+                if self._key_check is None or not await self._takes_keys():
+                    raise KeyRefusedError
+                if not await self._key_check(model_key):
                     raise KeyRefusedError
         except BaseException:
             await self._release([*taken, LOCK_KEY], token)
@@ -269,7 +279,7 @@ class DemoService:
         )
         # On the board before the answer: the visitor's next question may go to another process.
         await self._post(first)
-        return self._status(Posted(current=first))
+        return await self._status(Posted(current=first))
 
     async def aclose(self) -> None:
         """Stop the demo in progress and put the shop back."""

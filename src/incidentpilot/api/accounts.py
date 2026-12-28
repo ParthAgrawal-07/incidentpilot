@@ -14,6 +14,7 @@ from incidentpilot.api.report import build_report
 from incidentpilot.api.salt import salted
 from incidentpilot.api.service import RunService
 from incidentpilot.domain.accounts import Account, StartedRun
+from incidentpilot.domain.flags import Flag
 from incidentpilot.domain.paging import Mark
 from incidentpilot.domain.ports.account_store import AccountStore
 from incidentpilot.domain.ports.identity import IdentityProvider, TooManyAttemptsError
@@ -23,6 +24,10 @@ SESSION_LIFE = timedelta(days=14)
 WINDOW_S = 15 * 60
 HISTORY = 30
 """Runs on one page of the history."""
+
+
+class SignUpPausedError(Exception):
+    """New accounts are switched off for now (ADR-0060)."""
 
 
 class HistoryEntry(BaseModel):
@@ -66,6 +71,8 @@ class AccountService:
         await self._count("email", email)
 
     async def sign_up(self, visitor: str, email: str, password: SecretStr) -> None:
+        if not await self._runs.flags.is_on(Flag.SIGN_UP):
+            raise SignUpPausedError
         await self._attempt(visitor, email)
         await self._identity.sign_up(email, password)
 

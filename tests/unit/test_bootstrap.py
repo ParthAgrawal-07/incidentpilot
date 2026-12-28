@@ -308,6 +308,10 @@ def test_the_index_command_reports_what_it_indexed(
     async def fake_index() -> tuple[int, int]:
         return 45, 3
 
+    # Real log lines would stay on for every later test, on a stream that pytest has closed.
+    logs: list[str] = []
+    monkeypatch.setattr("incidentpilot.bootstrap.logs", logs.append)
     monkeypatch.setattr("incidentpilot.bootstrap.index_documents", fake_index)
     assert main(["index"]) == 0
+    assert logs == ["index"]
     assert "indexed 45 runbook sections and 3 resolved incidents" in capsys.readouterr().out

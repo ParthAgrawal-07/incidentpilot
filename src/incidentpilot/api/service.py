@@ -12,6 +12,7 @@ from uuid import UUID
 from pydantic import SecretStr
 
 from incidentpilot.api.approvals import FixReview, decide
+from incidentpilot.api.flags import FeatureFlags
 from incidentpilot.api.schemas import AlertmanagerAlert, AlertmanagerPayload, AlertOutcome
 from incidentpilot.domain.budget import Budget
 from incidentpilot.domain.events import FixDecided
@@ -80,6 +81,7 @@ class RunService:
         audit: AuditLog | None = None,
         probes: Mapping[str, Probe] | None = None,
         heartbeats: Heartbeats | None = None,
+        flags: FeatureFlags | None = None,
     ) -> None:
         self.store = store
         self.queue = queue
@@ -102,6 +104,8 @@ class RunService:
         self.heartbeats = heartbeats
         """Which workers are alive, reported by ``GET /readyz``."""
         """Who started runs and decided fixes (ADR-0048); None records nothing."""
+        self.flags = flags or FeatureFlags()
+        """What is switched on right now (ADR-0060)."""
         self.alerts_start_runs = alerts_start_runs
         """False on a public demo server: each demo raises its own alert (ADR-0036)."""
 
