@@ -6,11 +6,13 @@ import { ThemeSwitch } from "@/components/common/ThemeSwitch";
 import { currentAccount } from "@/lib/session";
 import { THEME_COOKIE, themeNamed } from "@/lib/theme";
 
-export async function SiteHeader() {
+/** ``skipTo``: where the link for keyboards goes, or nothing when the page has its own. */
+export async function SiteHeader({ skipTo }: { skipTo?: string }) {
   const account = await currentAccount();
   const theme = themeNamed((await cookies()).get(THEME_COOKIE)?.value);
   return (
     <header className="top wrap">
+      {skipTo && <a className="skip" href={skipTo}>Skip to the content</a>}
       <Link className="brand" href="/">
         <svg width="30" height="30" viewBox="0 0 32 32" fill="none" aria-hidden="true">
           <rect width="32" height="32" rx="8" fill="currentColor" />

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { callApi } from "./api";
+import { backoff } from "./backoff";
 import { EVENT_KINDS } from "./report";
 import type { Report, Run, RunEvent } from "./types";
 
@@ -18,6 +19,7 @@ export interface LiveRun {
 const INITIAL: LiveRun = { run: null, report: null, events: [], connection: "connecting" };
 const REFRESH_MS = 300;
 const RETRY_MS = 4000;
+const RETRY_MOST_MS = 60000;
 const ENDED = new Set(["succeeded", "partial", "failed"]);
 
 /** Keep a single pair of requests in flight. Events during a load require one trailing read. */
@@ -34,6 +36,7 @@ export function useRun(runId: string): LiveRun {
     let dirty = false;
     let stopped = false;
     let complete = false;
+    let failures = 0;
     let stream: Connection = "connecting";
 
     function patch(change: Partial<LiveRun>) {
@@ -73,10 +76,13 @@ export function useRun(runId: string): LiveRun {
         return;
       }
       if (!run.data || !report.data) {
+        failures += 1;
         patch({ connection: "offline" });
-        refresh(dirty ? REFRESH_MS : RETRY_MS);
+        const wait = backoff(failures, RETRY_MS, RETRY_MOST_MS);
+        refresh(dirty && failures === 1 ? REFRESH_MS : wait);
         return;
       }
+      failures = 0;
       // The two endpoints can straddle the final checkpoint. Never pair a finished
       // run with an older report or show "Finished" solely because the stream ended.
       const ended = ENDED.has(run.data.status);

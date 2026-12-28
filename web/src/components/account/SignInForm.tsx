@@ -62,7 +62,9 @@ export function SignInForm({ first }: { first: StepName }) {
   async function resend() {
     const email = typed.email.trim();
     if (mark(check(STEPS.forgot, { ...EMPTY, email }))) return;
+    setBusy(true);
     const answer = await callApi("/v1/auth/resend", { email });
+    setBusy(false);
     if (answer.ok) toast("If this address still needs confirming, a new code is on its way.");
     else setMessage({ text: explain(answer.problem), bad: true });
   }
@@ -149,6 +151,7 @@ export function SignInForm({ first }: { first: StepName }) {
             key={label}
             type="button"
             className="link"
+            disabled={busy}
             onClick={() => (to === "resend" ? void resend() : go(to))}
           >
             {label}

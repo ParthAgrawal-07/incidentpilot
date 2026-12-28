@@ -2,6 +2,7 @@
 
 import { useMemo, useState, type ReactNode } from "react";
 
+import { Part } from "@/components/common/Part";
 import { Alternatives, EvidenceList, Headline, InShort, Story } from "@/components/run/Findings";
 import { Progress } from "@/components/run/Progress";
 import { evidenceIndex } from "@/lib/report";
@@ -54,9 +55,13 @@ export function Investigation({ run, report, state, events = [], markdown, answe
   }
 
   const parts = { report, index };
-  const progress = <Progress key="progress" run={run} events={events} markdown={markdown} />;
+  const progress = (
+    <Part key="progress" name="The progress of the run">
+      <Progress run={run} events={events} markdown={markdown} />
+    </Part>
+  );
   return (
-    <main className="run">
+    <main id="main" className="run">
       <header className="incident-header">
         <div className="run-meta">
           <span>Investigation</span>
@@ -89,9 +94,11 @@ export function Investigation({ run, report, state, events = [], markdown, answe
         )}
       </section>
       {working && progress}
-      <Story {...parts} onOpen={follow} />
-      <EvidenceList {...parts} opened={opened} onToggle={toggle} search={search} onSearch={setSearch} />
-      <Alternatives {...parts} onOpen={follow} />
+      <Part name="The timeline"><Story {...parts} onOpen={follow} /></Part>
+      <Part name="The evidence">
+        <EvidenceList {...parts} opened={opened} onToggle={toggle} search={search} onSearch={setSearch} />
+      </Part>
+      <Part name="The other findings"><Alternatives {...parts} onOpen={follow} /></Part>
       {!working && progress}
     </main>
   );

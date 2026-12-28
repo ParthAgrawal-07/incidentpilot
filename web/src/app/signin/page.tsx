@@ -22,9 +22,9 @@ export default async function SignInPage({
   return (
     <div className="page">
       <div className="bar">
-        <SiteHeader />
+        <SiteHeader skipTo="#main" />
       </div>
-      <main className="gate">
+      <main id="main" className="gate">
         <div className="box">
           <SignInForm key={step} first={step} />
         </div>

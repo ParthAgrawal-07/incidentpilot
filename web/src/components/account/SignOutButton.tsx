@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { callApi } from "@/lib/api";
+import { forgetOlder } from "@/lib/olderRuns";
 import { toast } from "@/lib/toast";
 
 export function SignOutButton({ email }: { email: string }) {
@@ -18,6 +19,7 @@ export function SignOutButton({ email }: { email: string }) {
       toast("You are still signed in. The server did not answer, so try again.", { bad: true });
       return;
     }
+    forgetOlder();
     toast("You are signed out.");
     router.push("/");
     router.refresh();

@@ -54,7 +54,8 @@
   pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); padding: .5rem;
     border-radius: 6px; max-height: 28rem; overflow: auto; }
   .timeline { padding-left: 1.5rem; font-size: .9rem; }
-  .timeline li { margin: .15rem 0; }
+  /* A long run has hundreds of events: the browser skips drawing the ones out of sight. */
+  .timeline li { margin: .15rem 0; content-visibility: auto; contain-intrinsic-size: auto 1.4rem; }
   .timeline time { color: var(--muted); font-family: ui-monospace, monospace; margin-right: .5rem; }
   details { margin: .65rem 0; overflow-wrap: anywhere; }
   summary { cursor: pointer; color: var(--run); }

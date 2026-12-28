@@ -99,6 +99,11 @@ it("points to the recordings when the server is down", async () => {
   render(<LiveDemo />);
   expect(await screen.findByText(/offline right now. The recorded investigations/)).toBeTruthy();
   expect((await button("Break the shop")).disabled).toBe(true);
+
+  serve(FREE);
+  await userEvent.click(await button("Try again"));
+  await waitFor(async () => expect((await button("Break the shop")).disabled).toBe(false));
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 });
 
 it("shows the first stage at once, and takes it back when the demo did not start", async () => {

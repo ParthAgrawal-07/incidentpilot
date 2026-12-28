@@ -32,7 +32,7 @@ export function LiveRun({ runId, answer }: { runId: string; answer?: string }) {
 
   if ((!run || !report) && (connection === "connecting" || connection === "live" || connection === "reconnecting")) {
     return (
-      <main className="run" aria-busy="true">
+      <main id="main" className="run" aria-busy="true">
         <header className="incident-header">
           <div className="run-meta">
             <span>Investigation</span>
@@ -48,7 +48,7 @@ export function LiveRun({ runId, answer }: { runId: string; answer?: string }) {
   }
   if (!run || !report) {
     return (
-      <main className="run">
+      <main id="main" className="run">
         <section>
           <h1>Investigation</h1>
           <p role="status">{SAYS[connection]}</p>
