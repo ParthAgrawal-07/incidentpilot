@@ -28,16 +28,10 @@ def main(argv: list[str] | None = None) -> int:
 
     logs(args.command)
     if args.command == "api":
-        import uvicorn
+        from incidentpilot.api.server import serve
+        from incidentpilot.bootstrap import create_api
 
-        uvicorn.run(
-            "incidentpilot.bootstrap:create_api",
-            factory=True,
-            host=args.host,
-            port=args.port,
-            log_config=None,  # uvicorn's lines go through our handler too
-            access_log=False,  # the API writes its own line per request, without addresses
-        )
+        serve(create_api(), args.host, args.port)
         return 0
     if args.command == "index":
         from incidentpilot.bootstrap import index_documents

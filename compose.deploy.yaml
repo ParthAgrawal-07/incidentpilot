@@ -59,6 +59,9 @@ services:
     healthcheck: *health-timing
     command: ["python", "-m", "incidentpilot", "api", "--host", "0.0.0.0", "--port", "8800"]
     ports: ["127.0.0.1:8800:8800"]
+    # On stop, live streams end, open requests get 10 s, and then a demo in progress puts the shop
+    # back (ADR-0063). Docker's own 10 s would cut that off.
+    stop_grace_period: 40s
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }

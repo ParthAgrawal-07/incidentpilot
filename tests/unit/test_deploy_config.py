@@ -10,6 +10,7 @@ import pytest
 import yaml
 
 from incidentpilot.api.app import create_app
+from incidentpilot.api.server import DRAIN_S
 from incidentpilot.config import ALL_OPTIMIZATIONS, Optimization, Settings
 from incidentpilot.mcp_servers.observability.settings import ObservabilitySettings
 from incidentpilot.mcp_servers.repo_runbook.settings import RepoSettings
@@ -259,3 +260,11 @@ def test_a_stopping_worker_has_time_to_hand_its_run_back(
     grace = str(deploy["worker"]["stop_grace_period"])
     assert grace.endswith("s")
     assert int(grace[:-1]) >= Settings(_env_file=None).worker_drain_s + 10
+
+
+def test_a_stopping_api_has_time_to_put_the_demo_shop_back(
+    deploy: dict[str, dict[str, Any]],
+) -> None:
+    # ADR-0063: open requests may drain first, then the shop is restored twice at 5 s a service.
+    grace = str(deploy["api"]["stop_grace_period"])
+    assert int(grace.removesuffix("s")) >= DRAIN_S + 20
