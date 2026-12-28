@@ -4,13 +4,11 @@
       "properties": {
         "service": {
           "description": "Service name, e.g. payments.",
-          "title": "Service",
           "type": "string"
         },
         "since": {
           "description": "ISO 8601 time with a timezone.",
           "format": "date-time",
-          "title": "Since",
           "type": "string"
         }
       },
@@ -18,7 +16,6 @@
         "service",
         "since"
       ],
-      "title": "recent_commitsArguments",
       "type": "object"
     },
     "output": {
@@ -28,17 +25,14 @@
           "description": "One commit. Cite it as ``commit:<full sha>``.",
           "properties": {
             "author": {
-              "title": "Author",
               "type": "string"
             },
             "authored_at": {
               "format": "date-time",
-              "title": "Authored At",
               "type": "string"
             },
             "citation_id": {
               "description": "Stable id to cite this item in a finding.",
-              "title": "Citation Id",
               "type": "string"
             },
             "files": {
@@ -46,30 +40,24 @@
               "items": {
                 "type": "string"
               },
-              "title": "Files",
               "type": "array"
             },
             "observed_at": {
               "description": "When the observation was made (UTC).",
               "format": "date-time",
-              "title": "Observed At",
               "type": "string"
             },
             "sha": {
-              "title": "Sha",
               "type": "string"
             },
             "short_sha": {
-              "title": "Short Sha",
               "type": "string"
             },
             "subject": {
-              "title": "Subject",
               "type": "string"
             },
             "summary": {
               "description": "Short readable text for an agent or a person.",
-              "title": "Summary",
               "type": "string"
             }
           },
@@ -94,7 +82,6 @@
           "items": {
             "$ref": "#/$defs/CommitItem"
           },
-          "title": "Items",
           "type": "array"
         },
         "paths": {
@@ -102,33 +89,27 @@
           "items": {
             "type": "string"
           },
-          "title": "Paths",
           "type": "array"
         },
         "query": {
           "description": "The query as run, so it can be replayed.",
-          "title": "Query",
           "type": "string"
         },
         "service": {
-          "title": "Service",
           "type": "string"
         },
         "source": {
           "description": "System that answered, e.g. prometheus.",
-          "title": "Source",
           "type": "string"
         },
         "total": {
           "description": "Items available before capping.",
           "minimum": 0,
-          "title": "Total",
           "type": "integer"
         },
         "truncated": {
           "default": false,
           "description": "True when items or text were capped.",
-          "title": "Truncated",
           "type": "boolean"
         }
       },
@@ -150,21 +131,18 @@
         "path_glob": {
           "default": "*.py",
           "description": "Pattern relative to the code directory; * crosses folders.",
-          "title": "Path Glob",
           "type": "string"
         },
         "query": {
           "description": "Literal text, any case.",
           "maxLength": 200,
           "minLength": 2,
-          "title": "Query",
           "type": "string"
         }
       },
       "required": [
         "query"
       ],
-      "title": "search_codeArguments",
       "type": "object"
     },
     "output": {
@@ -175,42 +153,34 @@
           "properties": {
             "citation_id": {
               "description": "Stable id to cite this item in a finding.",
-              "title": "Citation Id",
               "type": "string"
             },
             "end_line": {
-              "title": "End Line",
               "type": "integer"
             },
             "match_lines": {
               "items": {
                 "type": "integer"
               },
-              "title": "Match Lines",
               "type": "array"
             },
             "observed_at": {
               "description": "When the observation was made (UTC).",
               "format": "date-time",
-              "title": "Observed At",
               "type": "string"
             },
             "path": {
-              "title": "Path",
               "type": "string"
             },
             "start_line": {
-              "title": "Start Line",
               "type": "integer"
             },
             "summary": {
               "description": "Short readable text for an agent or a person.",
-              "title": "Summary",
               "type": "string"
             },
             "text": {
               "description": "The lines, each prefixed with its number.",
-              "title": "Text",
               "type": "string"
             }
           },
@@ -234,29 +204,24 @@
           "items": {
             "$ref": "#/$defs/CodeMatch"
           },
-          "title": "Items",
           "type": "array"
         },
         "query": {
           "description": "The query as run, so it can be replayed.",
-          "title": "Query",
           "type": "string"
         },
         "source": {
           "description": "System that answered, e.g. prometheus.",
-          "title": "Source",
           "type": "string"
         },
         "total": {
           "description": "Items available before capping.",
           "minimum": 0,
-          "title": "Total",
           "type": "integer"
         },
         "truncated": {
           "default": false,
           "description": "True when items or text were capped.",
-          "title": "Truncated",
           "type": "boolean"
         }
       },
@@ -277,14 +242,12 @@
           "description": "Words, an alert or a symptom.",
           "maxLength": 300,
           "minLength": 2,
-          "title": "Query",
           "type": "string"
         }
       },
       "required": [
         "query"
       ],
-      "title": "search_runbooksArguments",
       "type": "object"
     },
     "output": {
@@ -297,51 +260,40 @@
               "items": {
                 "type": "string"
               },
-              "title": "Alerts",
               "type": "array"
             },
             "anchor": {
-              "title": "Anchor",
               "type": "string"
             },
             "category": {
-              "title": "Category",
               "type": "string"
             },
             "citation_id": {
               "description": "Stable id to cite this item in a finding.",
-              "title": "Citation Id",
               "type": "string"
             },
             "heading": {
-              "title": "Heading",
               "type": "string"
             },
             "observed_at": {
               "description": "When the observation was made (UTC).",
               "format": "date-time",
-              "title": "Observed At",
               "type": "string"
             },
             "runbook_id": {
-              "title": "Runbook Id",
               "type": "string"
             },
             "score": {
-              "title": "Score",
               "type": "number"
             },
             "summary": {
               "description": "Short readable text for an agent or a person.",
-              "title": "Summary",
               "type": "string"
             },
             "text": {
-              "title": "Text",
               "type": "string"
             },
             "title": {
-              "title": "Title",
               "type": "string"
             }
           },
@@ -368,29 +320,24 @@
           "items": {
             "$ref": "#/$defs/RunbookHit"
           },
-          "title": "Items",
           "type": "array"
         },
         "query": {
           "description": "The query as run, so it can be replayed.",
-          "title": "Query",
           "type": "string"
         },
         "source": {
           "description": "System that answered, e.g. prometheus.",
-          "title": "Source",
           "type": "string"
         },
         "total": {
           "description": "Items available before capping.",
           "minimum": 0,
-          "title": "Total",
           "type": "integer"
         },
         "truncated": {
           "default": false,
           "description": "True when items or text were capped.",
-          "title": "Truncated",
           "type": "boolean"
         }
       },
@@ -409,14 +356,12 @@
       "properties": {
         "commit": {
           "description": "Commit sha, 7 to 40 lowercase hex characters.",
-          "title": "Commit",
           "type": "string"
         }
       },
       "required": [
         "commit"
       ],
-      "title": "show_diffArguments",
       "type": "object"
     },
     "output": {
@@ -426,17 +371,14 @@
           "description": "One commit. Cite it as ``commit:<full sha>``.",
           "properties": {
             "author": {
-              "title": "Author",
               "type": "string"
             },
             "authored_at": {
               "format": "date-time",
-              "title": "Authored At",
               "type": "string"
             },
             "citation_id": {
               "description": "Stable id to cite this item in a finding.",
-              "title": "Citation Id",
               "type": "string"
             },
             "files": {
@@ -444,30 +386,24 @@
               "items": {
                 "type": "string"
               },
-              "title": "Files",
               "type": "array"
             },
             "observed_at": {
               "description": "When the observation was made (UTC).",
               "format": "date-time",
-              "title": "Observed At",
               "type": "string"
             },
             "sha": {
-              "title": "Sha",
               "type": "string"
             },
             "short_sha": {
-              "title": "Short Sha",
               "type": "string"
             },
             "subject": {
-              "title": "Subject",
               "type": "string"
             },
             "summary": {
               "description": "Short readable text for an agent or a person.",
-              "title": "Summary",
               "type": "string"
             }
           },
@@ -496,57 +432,45 @@
                 "deleted",
                 "renamed"
               ],
-              "title": "Change",
               "type": "string"
             },
             "citation_id": {
               "description": "Stable id to cite this item in a finding.",
-              "title": "Citation Id",
               "type": "string"
             },
             "commit_sha": {
-              "title": "Commit Sha",
               "type": "string"
             },
             "header": {
               "description": "Text after @@, often the enclosing function.",
-              "title": "Header",
               "type": "string"
             },
             "new_lines": {
-              "title": "New Lines",
               "type": "integer"
             },
             "new_start": {
-              "title": "New Start",
               "type": "integer"
             },
             "observed_at": {
               "description": "When the observation was made (UTC).",
               "format": "date-time",
-              "title": "Observed At",
               "type": "string"
             },
             "old_lines": {
-              "title": "Old Lines",
               "type": "integer"
             },
             "old_start": {
-              "title": "Old Start",
               "type": "integer"
             },
             "path": {
-              "title": "Path",
               "type": "string"
             },
             "summary": {
               "description": "Short readable text for an agent or a person.",
-              "title": "Summary",
               "type": "string"
             },
             "text": {
               "description": "The hunk's lines with their +, - or space prefix.",
-              "title": "Text",
               "type": "string"
             }
           },
@@ -577,29 +501,24 @@
           "items": {
             "$ref": "#/$defs/DiffHunk"
           },
-          "title": "Items",
           "type": "array"
         },
         "query": {
           "description": "The query as run, so it can be replayed.",
-          "title": "Query",
           "type": "string"
         },
         "source": {
           "description": "System that answered, e.g. prometheus.",
-          "title": "Source",
           "type": "string"
         },
         "total": {
           "description": "Items available before capping.",
           "minimum": 0,
-          "title": "Total",
           "type": "integer"
         },
         "truncated": {
           "default": false,
           "description": "True when items or text were capped.",
-          "title": "Truncated",
           "type": "boolean"
         }
       },

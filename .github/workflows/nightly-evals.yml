@@ -62,8 +62,8 @@ jobs:
       INCIDENTPILOT_INCIDENT_MEMORY_ENABLED: "false"
       SUBSET: ${{ inputs.subset || 'nightly' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
       - run: uv python install 3.12
@@ -93,7 +93,7 @@ jobs:
         run: uv run python -m benchmark.compare benchmark/results/nightly.json --require-nightly
       - name: Upload results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nightly-bench
           path: |
@@ -112,8 +112,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
       - run: uv python install 3.12
@@ -143,7 +143,7 @@ jobs:
           PY
       - name: Upload report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nightly-live-junit
           path: reports/junit-live.xml
@@ -160,7 +160,7 @@ jobs:
     env:
       OPENAICOMPATIBLE_API_KEY: ${{ secrets.GROQ_API_KEY }}
     steps:
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install garak
@@ -184,7 +184,7 @@ jobs:
             "nightly-garak artifact. This job never fails the workflow." >> "$GITHUB_STEP_SUMMARY"
       - name: Upload reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nightly-garak
           path: ~/.local/share/garak/garak_runs/

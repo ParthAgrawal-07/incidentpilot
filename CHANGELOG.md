@@ -9,6 +9,8 @@ All notable changes, newest first. The format follows
 The first complete release: six one-week sprints, 34 architecture decisions.
 
 ### Security
+- **Known vulnerabilities**: every locked package is looked up in public lists each week and when a
+  pull request changes the packages. Weekly update requests now also cover Docker images.
 - **Two-factor sign-in** (ADR-0061): an account can ask for a code from an authenticator app as well
   as the password. It is offered once the Cognito pool allows it and the flag `two_factor` is on.
 - **Row level security** (ADR-0059): the account tables open only to the person asking. Each account
