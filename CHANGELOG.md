@@ -44,6 +44,8 @@ The first complete release: six one-week sprints, 34 architecture decisions.
   call. Upgrade the API and the workers together.
 
 ### Added
+- **A load test of the API**: each week, and when a pull request touches the API, 50 people read runs,
+  reports and live pages for a minute (`make test-load-api`). It fails when they wait too long.
 - **Failed runs can be seen and started again** (ADR-0065): `make deploy-failed` lists them and
   `make deploy-failed RUN=<id>` starts one again. A run that takes three workers down is given up.
 - **Limits when there is too much to do** (ADR-0065): with 100 runs waiting, new ones get a 503 that

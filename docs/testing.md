@@ -44,6 +44,7 @@ flowchart TB
 | ARM64 build | The app and demo images build and start on ARM64, the CPU of AWS Graviton instances (docs/deploy.md) | `.github/workflows/ci.yml` (deploy-arm64 job, under QEMU) | `docker buildx build --platform linux/arm64 .` | every PR (deploy-arm64 job) |
 | GUI | Dashboards and web UIs render, with live data and no errors | `tests/gui` | `make up && make gui-install && make test-gui` | every PR (full-stack job) |
 | Load | Expected traffic meets the latency and error budget | `tests/perf/test_load.py` | `make up && make test-load` | weekly, by hand, perf-related PRs |
+| API load | IncidentPilot's own API meets its budget with many readers | `tests/perf/test_api_load.py` | `make deploy-up && make test-load-api` | weekly, by hand, PRs that touch the API |
 | Stress | Where the system breaks, and that it recovers afterwards | `tests/perf/test_stress.py` | `make up && make test-stress` | weekly, by hand, perf-related PRs |
 | Mutation | The tests fail when the code is wrong | `[tool.mutmut]` in `pyproject.toml` | `make test-mutation` | weekly, by hand, PRs touching the core |
 | Live LLM | Real model calls work (IP-9); DeepEval, RAGAS and live injection evals (IP-20, ADR-0022) | `tests/live` | `make test-live` (evals need `uv run --with deepeval --with ragas --with openai`) | nightly, only with a key |
@@ -70,6 +71,7 @@ fast offline tests; every slower level is opt-in.
 | `system` | needs the whole stack (`make up`) |
 | `gui` | Playwright browser test, needs the stack |
 | `load`, `stress` | Locust performance tests, need the stack |
+| `load_api` | Locust test of IncidentPilot's own API, needs the one-VM deploy |
 | `live` | calls the real Groq API; skipped without `GROQ_API_KEY` |
 
 ## Unit tests
@@ -185,6 +187,12 @@ services, plus health checks.
 - **Load:** 20 shoppers for 60 s. Passes when errors are at most 1%, p95 at most 500 ms and
   throughput at least 10 requests/s. Tune with `LOAD_USERS`, `LOAD_DURATION`, `LOAD_P95_MS`,
   `LOAD_MAX_FAILURE_RATIO`, `LOAD_MIN_RPS`.
+- **API load:** 50 people for 60 s on the one-VM deploy (`tests/perf/api_locustfile.py`): reading runs
+  and reports, asking how the live demo is going, opening the event stream of a finished run. It makes
+  no model call. Passes when errors are at most 1%, p95 at most 500 ms and throughput at least 40
+  requests/s. Tune with `LOAD_API_USERS`, `LOAD_API_DURATION`, `LOAD_API_P95_MS`, `LOAD_API_MIN_RPS`.
+  Everyone comes from one address, so set `INCIDENTPILOT_RATE_LIMIT_READS=0` in `.env` for the test, and
+  only there. Never point it at the public server: it would take the CPU from real visitors.
 - **Stress:** a staircase of +25 shoppers every 20 s up to 200 (`stress_shape.py`). The first
   step that breaks the objective (errors over 5% or p95 over 2 s) is the breaking point. The
   test passes when normal traffic is within the objective, the stack recovers within 60 s, and

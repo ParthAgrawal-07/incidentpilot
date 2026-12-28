@@ -49,7 +49,7 @@ FOLDER_MARKERS: dict[str, tuple[str, ...]] = {
     "gui": ("gui",),
     "live": ("live",),
 }
-LEVELS = frozenset({"unit", "integration", "system", "gui", "load", "stress", "live"})
+LEVELS = frozenset({"unit", "integration", "system", "gui", "load", "load_api", "stress", "live"})
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:

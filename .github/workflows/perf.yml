@@ -20,6 +20,8 @@ on:
     paths:
       - tests/perf/**
       - src/incidentpilot/orchestrator/**
+      - src/incidentpilot/api/**
+      - src/incidentpilot/adapters/postgres/**
       - demo/**
       - compose.yaml
       - .github/workflows/perf.yml
@@ -73,3 +75,50 @@ jobs:
       - name: Stop
         if: always()
         run: make down
+
+  api:
+    # IncidentPilot's own API, in the one-VM deploy with throwaway secrets. No model is called.
+    name: load test of the API
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv python install 3.12
+      - run: uv sync --locked --group perf
+      - name: Throwaway .env
+        run: |
+          {
+            echo "GROQ_API_KEY=ci-dummy-key"
+            echo "INCIDENTPILOT_WEBHOOK_SECRET=$(openssl rand -hex 24)"
+            echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
+            echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 12)"
+            echo "INCIDENTPILOT_DEMO_ENABLED=true"
+            echo "INCIDENTPILOT_RATE_LIMIT_READS=0"
+          } > .env
+      - name: Start the deploy
+        run: make deploy-up
+      - name: Load test (50 people reading)
+        run: make test-load-api
+      - name: Show the result
+        if: always()
+        run: |
+          if [ -f reports/perf/load-api-summary.md ]; then
+            tee -a "$GITHUB_STEP_SUMMARY" < reports/perf/load-api-summary.md
+          fi
+      - name: Locust reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: api-load-reports
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -f compose.yaml -f compose.deploy.yaml logs --no-color --tail=100 api postgres redis
+      - name: Stop
+        if: always()
+        run: make deploy-down
