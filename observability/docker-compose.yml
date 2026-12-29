@@ -2,7 +2,7 @@
 # Included by ../compose.yaml; run everything from the repo root with `docker compose up`.
 services:
   prometheus:
-    image: prom/prometheus:v3.1.0
+    image: prom/prometheus:v3.17.0
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.retention.time=2d
@@ -16,7 +16,7 @@ services:
     restart: unless-stopped
 
   alertmanager:
-    image: prom/alertmanager:v0.28.0
+    image: prom/alertmanager:v0.35.1
     entrypoint: ["/bin/sh", "-c"]
     command:
       - >-
@@ -48,7 +48,7 @@ services:
     restart: unless-stopped
 
   loki:
-    image: grafana/loki:3.3.2
+    image: grafana/loki:3.7.11
     command: ["-config.file=/etc/loki/loki.yml"]
     volumes:
       - ./loki/loki.yml:/etc/loki/loki.yml:ro
@@ -58,7 +58,7 @@ services:
     restart: unless-stopped
 
   alloy:
-    image: grafana/alloy:v1.5.1
+    image: grafana/alloy:v1.23.0
     command: ["run", "/etc/alloy/config.alloy", "--storage.path=/var/lib/alloy/data"]
     volumes:
       - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
@@ -68,7 +68,7 @@ services:
     restart: unless-stopped
 
   grafana:
-    image: grafana/grafana:11.4.0
+    image: grafana/grafana:13.4.1
     environment:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer

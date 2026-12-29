@@ -128,7 +128,7 @@ services:
     restart: unless-stopped
 
   redis:
-    image: redis:7-alpine
+    image: redis:8-alpine
     # The run queue must never lose a job to eviction.
     command: ["redis-server", "--maxmemory", "96mb", "--maxmemory-policy", "noeviction"]
     networks: [data]
