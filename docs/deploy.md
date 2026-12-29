@@ -225,6 +225,16 @@ When 100 runs already wait for a worker, a new one gets 503 and Alertmanager sen
 later. Change that with `INCIDENTPILOT_MOST_WAITING_RUNS`
 ([ADR-0065](adr/0065-refuse-early-and-keep-failed-runs.md)).
 
+Runs for critical alerts are started before the others.
+
+## Old runs
+
+Every run is kept until you say otherwise. To delete the ones that finished more than 90 days ago, set
+`INCIDENTPILOT_KEEP_RUNS_DAYS=90` in `.env` and `make deploy-up` again
+([ADR-0069](adr/0069-urgent-runs-first-and-a-daily-clean-up.md)). The workers then look once a day. Runs
+in someone's history stay, and so do the lessons for later investigations. Links to a deleted run stop
+working, and only the daily [backups](#backups) can bring it back.
+
 ## Failed runs
 
 A run fails when its worker had three errors with it, or when three workers stopped while running it.

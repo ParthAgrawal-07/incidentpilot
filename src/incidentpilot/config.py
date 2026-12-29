@@ -207,6 +207,12 @@ class Settings(BaseSettings):
         description="Runs that may wait for a worker before new ones are answered with 503"
         " (INCIDENTPILOT_MOST_WAITING_RUNS, ADR-0065). 0: any number.",
     )
+    keep_runs_days: int = Field(
+        default=0,
+        ge=0,
+        description="Days after which a finished run that is in nobody's history is deleted for"
+        " good (INCIDENTPILOT_KEEP_RUNS_DAYS, ADR-0069). 0, the default: runs are kept.",
+    )
     audit_max_events: int = Field(
         default=10_000, ge=100, description="Audit events kept in memory when there is no database."
     )

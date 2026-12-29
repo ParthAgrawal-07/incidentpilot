@@ -158,6 +158,7 @@ pipeline with a scripted model and Groq's base-plan rate limits simulated
 | Errors grouped in Sentry, on its free plan and with nothing about people in them | [0062](docs/adr/0062-error-tracking-with-sentry.md) |
 | The API ends live streams and puts the demo shop back before it stops | [0063](docs/adr/0063-the-api-stops-in-good-order.md) |
 | A broken part of a page stays small, and pages back off while the server is down | [0064](docs/adr/0064-the-site-recovers-by-itself.md) |
+| Critical alerts first, no question paid for twice, and old rows cleared away | [0069](docs/adr/0069-urgent-runs-first-and-a-daily-clean-up.md) |
 | See where you are signed in, and sign a device out | [0068](docs/adr/0068-a-list-of-signed-in-devices.md) |
 | An audit log that only grows and shows when someone changed it | [0067](docs/adr/0067-an-audit-log-that-shows-tampering.md) |
 | The databases on a network of their own, with no way out to the internet | [0066](docs/adr/0066-a-closed-network-for-the-databases.md) |

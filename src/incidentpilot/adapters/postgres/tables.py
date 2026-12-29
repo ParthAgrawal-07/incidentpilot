@@ -55,6 +55,8 @@ runs = Table(
     Column("document", JSONB, nullable=False),
     Column("owner", String(64)),
     Column("dispatch_pending", Boolean, nullable=False, server_default="false"),
+    # Goes before the others when it is queued (ADR-0069).
+    Column("urgent", Boolean, nullable=False, server_default="false"),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Index("ix_runs_status", "status"),

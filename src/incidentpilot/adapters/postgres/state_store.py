@@ -27,6 +27,7 @@ from incidentpilot.adapters.postgres.tables import (
     runs,
     step_results,
 )
+from incidentpilot.domain.memory import is_urgent
 from incidentpilot.domain.ports.run_queue import Claim, RunQueue
 from incidentpilot.domain.ports.state_store import StaleClaimError
 from incidentpilot.domain.run import Run, RunStatus, StepResult
@@ -50,13 +51,17 @@ class PostgresStateStore:
 
     async def dispatch(self, queue: RunQueue, run_id: UUID | None = None) -> None:
         """Publish committed pending runs. A crash after publish may redeliver the ID."""
-        query = select(runs.c.id).where(runs.c.dispatch_pending).order_by(runs.c.created_at)
+        query = (
+            select(runs.c.id, runs.c.urgent)
+            .where(runs.c.dispatch_pending)
+            .order_by(runs.c.created_at)
+        )
         if run_id is not None:
             query = query.where(runs.c.id == run_id)
         async with self._engine.begin() as conn:
-            ids = await conn.scalars(query.limit(50).with_for_update(skip_locked=True))
-            for rid in ids:
-                await queue.enqueue(rid)
+            found = await conn.execute(query.limit(50).with_for_update(skip_locked=True))
+            for rid, urgent in found:
+                await queue.enqueue(rid, urgent=urgent)
                 await conn.execute(
                     update(runs).where(runs.c.id == rid).values(dispatch_pending=False)
                 )
@@ -183,6 +188,7 @@ def _upsert_header(run: Run, header: dict[str, Any], dispatch: bool) -> Insert:
         incident_id=run.incident_id,
         status=run.status.value,
         document=header,
+        urgent=is_urgent(run),
     )
     return statement.on_conflict_do_update(
         index_elements=[runs.c.id],

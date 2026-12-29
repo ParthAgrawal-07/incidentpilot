@@ -265,6 +265,44 @@ class RunQueueContract:
         assert again is not None
         assert again.run_id == first
 
+    async def _claimed(self, queue: RunQueue) -> Claim:
+        claim = await queue.claim(TTL, wait_s=0)
+        assert claim is not None
+        return claim
+
+    async def test_urgent_runs_go_first_but_never_keep_the_others_out(
+        self, queue: RunQueue
+    ) -> None:
+        others = [uuid4() for _ in range(2)]
+        urgent = [uuid4() for _ in range(7)]
+        for run_id in others:
+            await queue.enqueue(run_id)
+        for run_id in urgent:
+            await queue.enqueue(run_id, urgent=True)
+        assert await queue.waiting() == 9
+        order = [(await self._claimed(queue)).run_id for _ in range(9)]
+        assert order == [*urgent[:3], others[0], *urgent[3:6], others[1], urgent[6]]
+        assert await queue.claim(TTL, wait_s=0) is None
+
+    async def test_an_urgent_run_that_comes_back_is_still_urgent(
+        self, queue: RunQueue, advance: Advance
+    ) -> None:
+        urgent, other = uuid4(), uuid4()
+        await queue.enqueue(urgent, urgent=True)
+        await queue.enqueue(other)
+        claim = await self._claimed(queue)
+        assert await queue.release(claim) is True
+        claim = await self._claimed(queue)
+        assert claim.run_id == urgent
+        await advance(TTL * 2)
+        assert await queue.recover() == [urgent]
+        claim = await self._claimed(queue)
+        assert claim.run_id == urgent
+        assert await queue.complete(claim) is True
+        await queue.enqueue(urgent)  # the same id again, not urgent this time
+        assert (await self._claimed(queue)).run_id == other
+        assert (await self._claimed(queue)).run_id == urgent
+
     async def test_a_duplicate_of_a_held_run_is_dropped(self, queue: RunQueue) -> None:
         run_id = uuid4()
         await queue.enqueue(run_id)

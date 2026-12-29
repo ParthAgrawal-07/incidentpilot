@@ -17,7 +17,7 @@ from incidentpilot.api.schemas import AlertmanagerAlert, AlertmanagerPayload, Al
 from incidentpilot.domain.budget import Budget
 from incidentpilot.domain.events import FixDecided
 from incidentpilot.domain.fix import Decision
-from incidentpilot.domain.memory import past_incident
+from incidentpilot.domain.memory import is_urgent, past_incident
 from incidentpilot.domain.models import Alert, Severity
 from incidentpilot.domain.plan import planning_graph
 from incidentpilot.domain.ports.audit_log import AuditLog
@@ -157,7 +157,7 @@ class RunService:
                     logger.exception("dispatch deferred for saved run %s", run.id)
             else:
                 await self.store.save_run(run)
-                await self.queue.enqueue(run.id)
+                await self.queue.enqueue(run.id, urgent=is_urgent(run))
         except BaseException:
             if not saved or not isinstance(self.store, DurableStateStore):
                 await self.idempotency.forget(key, value)

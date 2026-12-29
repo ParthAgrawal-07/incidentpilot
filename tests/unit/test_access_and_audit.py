@@ -245,7 +245,7 @@ async def test_no_key_or_an_unknown_key_is_401_and_audited(
     test_api.assert_problem(
         await start(runs, {"Authorization": "Bearer ipk_guess"}), 401, "unauthorized"
     )
-    assert runs_env.queue.pending == type(runs_env.queue.pending)()
+    assert await runs_env.queue.waiting() == 0
     unknown, missing = await audit_of(runs_env)
     assert (missing.actor, missing.outcome, missing.detail) == (
         "anonymous",

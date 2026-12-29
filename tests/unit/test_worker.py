@@ -13,6 +13,7 @@ from incidentpilot.adapters.memory import InMemoryRunQueue, InMemoryStateStore
 from incidentpilot.domain.ports.run_queue import Claim
 from incidentpilot.domain.run import Run, RunStatus, StepResult, StepState, StepStatus
 from incidentpilot.orchestrator import LeaseLostError, UnknownActionError, Worker
+from incidentpilot.orchestrator.worker import UPKEEP_EVERY_S
 from tests.support.orchestration import ManualMonotonic, Recorder, harness, new_run, step
 
 
@@ -458,3 +459,32 @@ async def test_a_run_that_lost_two_workers_still_runs() -> None:
     finished = await worker.run_once()
     assert finished is not None
     assert finished.status is RunStatus.SUCCEEDED
+
+
+async def test_old_rows_are_cleared_away_once_a_day_and_a_failure_does_not_stop_the_work(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    clock = ManualMonotonic()
+    worker, queue, _, _ = make(monotonic=clock)
+    stop, tidied, loops = asyncio.Event(), 0, 0
+
+    async def upkeep() -> None:
+        nonlocal tidied
+        tidied += 1
+        raise RuntimeError
+
+    async def claim(ttl_s: float, wait_s: float) -> None:
+        nonlocal loops
+        loops += 1
+        if loops == 2:
+            assert tidied == 1
+            clock.advance(UPKEEP_EVERY_S)
+        elif loops == 3:
+            assert tidied == 2
+            stop.set()
+
+    worker.upkeep = upkeep
+    queue.claim = claim  # type: ignore[method-assign]
+    assert await worker.run_forever(stop) == 0
+    assert tidied == 2
+    assert "trying again tomorrow" in caplog.text

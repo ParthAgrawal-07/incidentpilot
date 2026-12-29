@@ -12,7 +12,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from incidentpilot.domain.fix import Decision
-from incidentpilot.domain.models import Alert
+from incidentpilot.domain.models import Alert, Severity
 from incidentpilot.domain.recurrence import Precedent
 from incidentpilot.domain.review import RootCauseReport
 from incidentpilot.domain.run import Run, RunStatus
@@ -54,6 +54,12 @@ class PastIncident(BaseModel):
 def alert_query(alert: Alert) -> str:
     """The query that finds incidents like this alert."""
     return f"{alert.name} on {alert.service}. {alert.summary}".strip()
+
+
+def is_urgent(run: Run) -> bool:
+    """Whether the run goes before the others: it investigates a critical alert (ADR-0069)."""
+    alert = alert_of(run)
+    return alert is not None and alert.severity is Severity.CRITICAL
 
 
 def alert_of(run: Run) -> Alert | None:
