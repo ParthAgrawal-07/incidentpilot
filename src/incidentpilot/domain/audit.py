@@ -2,11 +2,18 @@
 
 Every request that starts a run, decides a fix or reads the audit log is recorded, and so is
 every refused one. An event names the actor and the target, never a key or a request body.
+
+Each stored event has a number and a seal: a hash of the event, its number and the seal before it
+(ADR-0067). Someone who changes, removes or slips in an event breaks every seal after it.
 """
 
 from __future__ import annotations
 
-from datetime import datetime
+import hashlib
+import json
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from enum import StrEnum
 from uuid import UUID, uuid4
 
@@ -40,4 +47,56 @@ class AuditEvent(BaseModel):
     detail: str | None = Field(default=None, max_length=500)
 
 
-__all__ = ["ALERTMANAGER", "ANONYMOUS", "AuditEvent", "Outcome"]
+@dataclass(frozen=True)
+class Seal:
+    """Where an event stands in the log, and the hash that ties it to the one before."""
+
+    number: int
+    value: str
+
+
+FIRST = Seal(0, "")
+"""What the first sealed event follows."""
+
+
+@dataclass(frozen=True)
+class AuditCheck:
+    """What reading the whole log found."""
+
+    last: Seal = FIRST
+    """The last event that is as it was written. Older copies of the log must hold it too."""
+    broken_at: int | None = None
+    """The number of the first event that is not, or that is missing; None when all are."""
+
+
+def seal_after(before: Seal, event: AuditEvent) -> Seal:
+    number = before.number + 1
+    held = event.model_dump(mode="json") | {"at": event.at.astimezone(UTC).isoformat()}
+    body = json.dumps([number, before.value, held], sort_keys=True, separators=(",", ":"))
+    return Seal(number, hashlib.sha256(body.encode()).hexdigest())
+
+
+def check_seals(
+    events: Iterable[tuple[Seal, AuditEvent]], after: AuditCheck | None = None
+) -> AuditCheck:
+    """Follow the seals, oldest first. ``after`` is what the check of the events before found."""
+    found = after or AuditCheck()
+    for held, event in events:
+        if found.broken_at is not None:
+            break
+        right = seal_after(found.last, event)
+        found = AuditCheck(right) if held == right else AuditCheck(found.last, right.number)
+    return found
+
+
+__all__ = [
+    "ALERTMANAGER",
+    "ANONYMOUS",
+    "FIRST",
+    "AuditCheck",
+    "AuditEvent",
+    "Outcome",
+    "Seal",
+    "check_seals",
+    "seal_after",
+]
