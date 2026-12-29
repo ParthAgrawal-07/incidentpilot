@@ -4,7 +4,7 @@ SRC := src tests demo tools benchmark comparisons
 
 .PHONY: help install lint format typecheck arch test test-integration check docs-check sandbox-image \
 	test-unit test-blackbox test-whitebox test-property coverage test-system gui-install \
-	test-gui test-load test-stress test-mutation test-stack test-live \
+	test-gui test-load test-load-api test-stress test-mutation test-stack test-live \
 	up down demo-up demo-down demo-load demo-smoke dashboards obs-check obs-smoke \
 	access-key bench-list bench-one bench-all bench bench-compare bench-offline profile bench-generate bench-check clean api worker e2e eval-retrieval index \
 	deploy-up deploy-down deploy-logs deploy-index deploy-smoke deploy-clean \
@@ -95,6 +95,10 @@ test-gui: ## GUI tests: Playwright drives Grafana, Prometheus and Alertmanager (
 
 test-load: ## Load test: 20 shoppers for 60 s must meet p95 and error budget (stack running)
 	uv run --group perf pytest -m load --junitxml=$(REPORTS)/junit-load.xml
+
+test-load-api: ## Load test of IncidentPilot's own API: 50 people reading for 60 s (make deploy-up running)
+	LOAD_API_RUNS=$$($(DEPLOY) exec -T api python /repo/tests/perf/seed_api.py | tail -n 1) \
+		uv run --group perf pytest -m load_api --junitxml=$(REPORTS)/junit-load-api.xml
 
 test-stress: ## Stress test: ramp past capacity, report the breaking point, check recovery
 	uv run --group perf pytest -m stress --junitxml=$(REPORTS)/junit-stress.xml
