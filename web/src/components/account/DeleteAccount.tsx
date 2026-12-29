@@ -5,6 +5,7 @@ import { useRef, useState, type FormEvent } from "react";
 
 import { Field } from "@/components/common/Field";
 import { callApi } from "@/lib/api";
+import { forgetOlder } from "@/lib/olderRuns";
 import { BAD_APP_CODE, WRONG_APP_CODE } from "@/lib/signin";
 import { toast } from "@/lib/toast";
 
@@ -44,6 +45,7 @@ export function DeleteAccount({ twoFactor = false }: { twoFactor?: boolean }) {
       ...(twoFactor ? { code: code.trim() } : {}),
     });
     if (answer.ok) {
+      forgetOlder();
       toast("Your account and everything in it are deleted.");
       router.push("/");
       router.refresh();

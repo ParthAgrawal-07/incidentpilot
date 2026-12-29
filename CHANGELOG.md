@@ -21,6 +21,9 @@ The first complete release: six one-week sprints, 34 architecture decisions.
   all API processes, answered with 429 and `Retry-After`.
 
 ### Fixed
+- **The site recovers by itself** (ADR-0064): "Try again" really asks the server again, a broken part of
+  a report no longer takes the page with it, and pages ask a server that is down less and less often.
+  The history keeps the older pages you loaded while you read a report.
 - **A deploy no longer cuts the API off** (ADR-0063): when it stops, live pages are told to come back,
   open requests may finish and a demo in progress puts the shop back. Before, one open live page made
   Docker kill the API after 10 s, and the shop could stay broken and the demo locked for minutes.

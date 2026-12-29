@@ -102,3 +102,17 @@ it("keeps the last report during an outage and cancels scheduled retries on unmo
   await advance(5000);
   expect(fetchMock).toHaveBeenCalledTimes(4);
 });
+
+it("asks a server that is down less and less often", async () => {
+  fetchMock.mockRejectedValue(new TypeError());
+  vi.spyOn(Math, "random").mockReturnValue(1);
+  renderHook(() => useRun("r"));
+  const pairs = async (ms: number) => {
+    await advance(ms);
+    return fetchMock.mock.calls.length / 2;
+  };
+  expect([await pairs(1), await pairs(4000), await pairs(4000), await pairs(4000)]).toEqual([1, 2, 2, 3]);
+  await advance(16000 + 32000);
+  expect([await pairs(59000), await pairs(1100)]).toEqual([5, 6]);
+  vi.restoreAllMocks();
+});

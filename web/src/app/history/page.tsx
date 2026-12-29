@@ -14,16 +14,15 @@ export const metadata: Metadata = {
 };
 
 export default async function HistoryPage() {
-  const page = await history();
+  const [page, account] = await Promise.all([history(), currentAccount()]);
   if (page === null) redirect("/signin");
   const { runs, older } = page;
-  const account = await currentAccount();
   return (
     <div className="page">
       <div className="bar">
-        <SiteHeader />
+        <SiteHeader skipTo="#main" />
       </div>
-      <main className="wrap history">
+      <main id="main" className="wrap history">
         <div className="head">
           <h1>Your investigations</h1>
           <Link className="button" href="/#demo">
@@ -33,7 +32,7 @@ export default async function HistoryPage() {
         {runs.length > 0 ? (
           <>
             <p className="lead">Newest first. Open one to read its report.</p>
-            <HistoryList runs={runs} older={older} />
+            <HistoryList runs={runs} older={older} owner={account?.email} />
           </>
         ) : (
           <div className="empty">

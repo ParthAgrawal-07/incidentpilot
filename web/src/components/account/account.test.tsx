@@ -1,9 +1,10 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { Toasts } from "@/components/common/Toasts";
 import { nextPage } from "@/lib/api";
+import { forgetOlder } from "@/lib/olderRuns";
 import { STEPS, wrongFields } from "@/lib/signin";
 import type { HistoryEntry } from "@/lib/types";
 
@@ -176,6 +177,44 @@ const RUN: HistoryEntry = {
   seconds: 40,
 };
 const listed = () => screen.queryAllByRole("link").map((link) => link.getAttribute("href"));
+
+it("has the older pages again when the same person comes back, and nobody else", async () => {
+  const older = { ...RUN, run_id: "r0", started_at: "2026-12-18T12:00:00Z" };
+  vi.stubGlobal("fetch", async () => new Response(JSON.stringify([older])));
+  const page = (owner: string) => <HistoryList runs={[RUN]} older="/v1/account/runs?before=a" owner={owner} />;
+  render(page("ada@example.org"));
+  await press("Show older");
+  expect(listed()).toHaveLength(2);
+  cleanup();
+
+  render(page("bob@example.org"));
+  expect(listed()).toHaveLength(1);
+  cleanup();
+  render(page("bob@example.org"));
+  await press("Show older");
+  cleanup();
+  render(page("bob@example.org"));
+  expect(listed()).toHaveLength(2);
+  expect(screen.queryByRole("button", { name: "Show older" })).toBeNull();
+  forgetOlder(); // signed out
+  cleanup();
+  render(page("bob@example.org"));
+  expect(listed()).toHaveLength(1);
+  expect(localStorage.length + sessionStorage.length).toBe(0);
+});
+
+it("asks for a new code once, however often the button is pressed", async () => {
+  let arrive = (_: Response) => {};
+  const asked = vi.fn(() => new Promise<Response>((resolve) => (arrive = resolve)));
+  vi.stubGlobal("fetch", asked);
+  render(<SignInForm first="confirm" />);
+  await userEvent.type(screen.getByLabelText("Email"), "ada@example.org");
+  const again = screen.getByRole<HTMLButtonElement>("button", { name: /new code/i });
+  await userEvent.dblClick(again);
+  expect(asked).toHaveBeenCalledTimes(1);
+  arrive(new Response(null, { status: 202 }));
+  await waitFor(() => expect(again.disabled).toBe(false));
+});
 
 it("removes a run from the history, and puts it back in its place", async () => {
   const older = { ...RUN, run_id: "r0", title: "Stock checks are slow", started_at: "2026-12-18T12:00:00Z" };

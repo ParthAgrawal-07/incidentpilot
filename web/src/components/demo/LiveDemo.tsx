@@ -6,11 +6,13 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { OwnKey } from "@/components/demo/OwnKey";
 import { ServiceMap } from "@/components/demo/ServiceMap";
 import { callApi } from "@/lib/api";
+import { backoff } from "@/lib/backoff";
 import { demoView, GROQ_KEY, PRESETS, refusal, runUrl, STAGES } from "@/lib/demo";
 import type { DemoStatus } from "@/lib/types";
 
 const BUSY_POLL_MS = 2500;
 const IDLE_POLL_MS = 15000;
+const OFFLINE_MOST_MS = 120000;
 const OFFLINE =
   "The live demo is offline right now. The recorded investigations below still work.";
 
@@ -18,6 +20,7 @@ export function LiveDemo() {
   const router = useRouter();
   const [status, setStatus] = useState<DemoStatus | null>(null);
   const [offline, setOffline] = useState(false);
+  const [asked, setAsked] = useState(0); // how often someone pressed "Try again"
   const [preset, setPreset] = useState<string>(PRESETS[0].id);
   const [mine, setMine] = useState(false);
   const [sending, setSending] = useState(false);
@@ -27,6 +30,7 @@ export function LiveDemo() {
   const [keyWrong, setKeyWrong] = useState("");
   const started = useRef(false);
   const starts = useRef(0);
+  const failures = useRef(0);
   const busy = Boolean(status?.current);
 
   const show = useCallback(
@@ -56,13 +60,18 @@ export function LiveDemo() {
       const answer = await callApi<DemoStatus>("/v1/demo", undefined, AbortSignal.timeout(10000));
       polling = false;
       if (stopped) return;
+      failures.current = answer.data ? 0 : failures.current + 1;
       // An answer from before this visitor's own start would say that no demo is running.
       if (before === starts.current) {
         if (answer.data) show(answer.data);
         else setOffline(true);
       }
       if (!document.hidden) {
-        timer = setTimeout(poll, busy ? BUSY_POLL_MS : IDLE_POLL_MS);
+        const usual = busy ? BUSY_POLL_MS : IDLE_POLL_MS;
+        timer = setTimeout(
+          poll,
+          failures.current ? backoff(failures.current, usual, OFFLINE_MOST_MS) : usual,
+        );
       }
     }
     const wake = () => {
@@ -76,7 +85,7 @@ export function LiveDemo() {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", wake);
     };
-  }, [show, busy]);
+  }, [show, busy, asked]);
 
   /** Says it at the key and goes there, once the form takes input again. */
   function markKey(text: string) {
@@ -176,6 +185,11 @@ export function LiveDemo() {
           <button type="submit" disabled={offline || view.disabled}>
             {view.button}
           </button>
+          {offline && (
+            <button type="button" className="plain" onClick={() => setAsked((times) => times + 1)}>
+              Try again
+            </button>
+          )}
           <p role="status">
             {offline ? OFFLINE : (!view.stage && message) || view.note}
             {offline && <> <a href="#examples">See recorded reports</a></>}

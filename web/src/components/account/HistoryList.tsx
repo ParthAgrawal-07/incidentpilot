@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { LocalTime } from "@/components/common/LocalTime";
 import { callApi } from "@/lib/api";
 import { runUrl } from "@/lib/demo";
+import { keepOlder, olderOf } from "@/lib/olderRuns";
 import { toast } from "@/lib/toast";
 import type { HistoryEntry } from "@/lib/types";
 
@@ -35,21 +36,27 @@ interface HistoryListProps {
   runs: HistoryEntry[];
   /** The address of the next page, or null. */
   older?: string | null;
+  /** Whose list it is. What they added to it is there again when they come back to the page. */
+  owner?: string;
 }
 
-export function HistoryList({ runs, older = null }: HistoryListProps) {
+export function HistoryList({ runs, older = null, owner = "" }: HistoryListProps) {
   const router = useRouter();
   const list = useRef<HTMLUListElement>(null);
   /** Everything shown so far that the server's first page may no longer have. */
-  const [seen, setSeen] = useState<HistoryEntry[]>([]);
+  const [seen, setSeen] = useState<HistoryEntry[]>(() => olderOf(owner).seen);
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
   /** Where the next page is, once this list has loaded one itself. */
-  const [next, setNext] = useState<string | null | undefined>(undefined);
+  const [next, setNext] = useState<string | null | undefined>(() => olderOf(owner).next);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const working = runs.some(isWorking);
   const address = next === undefined ? older : next;
   const all = joined(runs, seen).filter((run) => !removed.has(run.run_id));
+
+  useEffect(() => {
+    keepOlder(owner, { seen: seen.filter((run) => !removed.has(run.run_id)), next });
+  }, [owner, seen, removed, next]);
 
   async function showOlder() {
     if (address === null || loading) return;
@@ -83,6 +90,7 @@ export function HistoryList({ runs, older = null }: HistoryListProps) {
       toast(`“${run.title}” could not be removed. Try again.`, { bad: true });
       return;
     }
+    router.refresh(); // or the page kept for the Back button would still list it
     toast(`Removed “${run.title}” from your history.`, {
       action: { label: "Undo", run: () => void restore(run) },
     });

@@ -16,6 +16,8 @@ interface ProgressProps {
 export function Progress({ run, events, markdown }: ProgressProps) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
+  const [failed, setFailed] = useState(false);
+  const [tries, setTries] = useState(0);
 
   useEffect(() => {
     if (!open || markdown !== undefined) return;
@@ -26,15 +28,17 @@ export function Progress({ run, events, markdown }: ProgressProps) {
           signal: request.signal,
           cache: "no-store",
         });
-        const body = response.ok ? await response.text() : "The report could not load.";
-        if (!request.signal.aborted) setText(body);
+        const body = response.ok ? await response.text() : "";
+        if (request.signal.aborted) return;
+        setText(body);
+        setFailed(!response.ok);
       } catch {
-        if (!request.signal.aborted) setText("The report could not load.");
+        if (!request.signal.aborted) setFailed(true);
       }
     }
     void load();
     return () => request.abort();
-  }, [open, markdown, run]);
+  }, [open, markdown, run, tries]);
 
   return (
     <section id="progress" aria-labelledby="run-title">
@@ -80,7 +84,16 @@ export function Progress({ run, events, markdown }: ProgressProps) {
       </div>
       <details onToggle={(event) => setOpen(event.currentTarget.open)}>
         <summary>Full report (Markdown)</summary>
-        <pre>{markdown ?? (text || "Loading report…")}</pre>
+        {failed ? (
+          <p role="status">
+            The report could not load.{" "}
+            <button type="button" className="link" onClick={() => setTries((times) => times + 1)}>
+              Try again
+            </button>
+          </p>
+        ) : (
+          <pre>{markdown ?? (text || "Loading report…")}</pre>
+        )}
       </details>
       {events.length > 0 && (
         <>

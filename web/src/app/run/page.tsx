@@ -26,7 +26,7 @@ export default async function RunPage({ searchParams }: { searchParams: Query })
   return (
     <>
       <div className="bar">
-        <SiteHeader />
+        <SiteHeader skipTo="#main" />
       </div>
       {saved ? (
         <Investigation

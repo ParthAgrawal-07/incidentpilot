@@ -1,7 +1,8 @@
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
+import { Part } from "@/components/common/Part";
 import { recording } from "@/lib/examples";
 import { Investigation } from "./Investigation";
 
@@ -49,4 +50,31 @@ it("puts the plain summary first for someone who is not an expert", () => {
 it("shows no plain summary before the critic has reviewed the run", () => {
   render(<Investigation run={run} report={{ ...report, reviewed: false }} state="Finished" />);
   expect(screen.queryByRole("region", { name: "In short" })).toBeNull();
+});
+
+it("offers the full report again when it could not load", async () => {
+  const answers = [new Response(null, { status: 503 }), new Response("# The report")];
+  vi.stubGlobal("fetch", async () => answers.shift());
+  render(<Investigation run={run} report={report} state="Finished" />);
+  const summary = screen.getByText("Full report (Markdown)");
+  await userEvent.click(summary);
+  await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("# The report")).toBeTruthy();
+  vi.unstubAllGlobals();
+});
+
+it("keeps the rest of the page when one part breaks, and can try that part again", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {}); // React names the broken part there
+  let broken = true;
+  function Fragile() {
+    if (broken) throw new Error("a value nobody expected");
+    return <p>the timeline</p>;
+  }
+  render(<><p>the cause</p><Part name="The timeline"><Fragile /></Part></>);
+  expect(screen.getByText("the cause")).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toContain("The timeline could not be shown");
+  broken = false;
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(screen.getByText("the timeline")).toBeTruthy();
+  vi.restoreAllMocks();
 });
