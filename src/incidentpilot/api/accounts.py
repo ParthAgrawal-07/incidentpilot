@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+from collections.abc import Collection
 from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -146,10 +147,15 @@ class AccountService:
         await self._store.add_run(account_id, started)
 
     async def history(
-        self, account: Account, limit: int = HISTORY, before: Mark | None = None
+        self,
+        account: Account,
+        limit: int = HISTORY,
+        before: Mark | None = None,
+        preset: str | None = None,
     ) -> tuple[list[HistoryEntry], Mark | None]:
-        """One page of the person's runs, newest first, and where the next one starts."""
-        page = await self._store.runs(account.id, limit + 1, before)
+        """One page of the person's runs, newest first, and where the next one starts. With
+        ``preset``, only the runs of that failure."""
+        page = await self._store.runs(account.id, limit + 1, before, preset)
         more, page = len(page) > limit, page[:limit]
         runs = {run.id: run for run in await self._runs.store.load_runs([s.run_id for s in page])}
         entries: list[HistoryEntry] = []
@@ -158,12 +164,12 @@ class AccountService:
             if run is None:
                 continue
             cause = build_report(run).root_cause
-            preset = PRESETS.get(started.preset)
+            broken = PRESETS.get(started.preset)
             entries.append(
                 HistoryEntry(
                     run_id=run.id,
                     preset=started.preset,
-                    title=preset.title if preset else started.preset,
+                    title=broken.title if broken else started.preset,
                     started_at=started.started_at,
                     status=run.status,
                     finding=cause.claim if cause else None,
@@ -174,13 +180,13 @@ class AccountService:
         last = page[-1] if more else None
         return entries, Mark(last.started_at, last.run_id) if last is not None else None
 
-    async def remove_run(self, account: Account, run_id: UUID) -> bool:
-        """Take a run off the person's history. Its report stays readable by its link."""
-        return await self._store.hide_run(account.id, run_id, self._runs.clock.now())
+    async def remove_runs(self, account: Account, run_ids: Collection[UUID]) -> bool:
+        """Take runs off the person's history. Their reports stay readable by their links."""
+        return await self._store.hide_runs(account.id, run_ids, self._runs.clock.now())
 
-    async def restore_run(self, account: Account, run_id: UUID) -> bool:
-        """Undo ``remove_run``."""
-        return await self._store.hide_run(account.id, run_id, None)
+    async def restore_runs(self, account: Account, run_ids: Collection[UUID]) -> bool:
+        """Undo ``remove_runs``."""
+        return await self._store.hide_runs(account.id, run_ids, None)
 
     async def offers_two_factor(self) -> bool:
         return await self._runs.flags.is_on(Flag.TWO_FACTOR)

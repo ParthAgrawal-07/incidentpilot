@@ -3,7 +3,7 @@
 import asyncio
 import time
 from collections import deque
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import datetime
 from uuid import UUID, uuid4
 
@@ -334,7 +334,7 @@ class InMemoryAccountStore:
         self.history.setdefault(account_id, []).append(run)
 
     async def runs(
-        self, account_id: UUID, limit: int, before: Mark | None = None
+        self, account_id: UUID, limit: int, before: Mark | None = None, preset: str | None = None
     ) -> list[StartedRun]:
         held = sorted(
             self.history.get(account_id, []), key=lambda r: (r.started_at, r.run_id), reverse=True
@@ -342,14 +342,17 @@ class InMemoryAccountStore:
         return [
             r
             for r in held
-            if r.run_id not in self.hidden and (before is None or (r.started_at, r.run_id) < before)
+            if r.run_id not in self.hidden
+            and (before is None or (r.started_at, r.run_id) < before)
+            and preset in (None, r.preset)
         ][:limit]
 
-    async def hide_run(self, account_id: UUID, run_id: UUID, at: datetime | None) -> bool:
-        if run_id not in {run.run_id for run in self.history.get(account_id, [])}:
-            return False
-        (self.hidden.discard if at is None else self.hidden.add)(run_id)
-        return True
+    async def hide_runs(
+        self, account_id: UUID, run_ids: Collection[UUID], at: datetime | None
+    ) -> bool:
+        known = {run.run_id for run in self.history.get(account_id, [])}.intersection(run_ids)
+        self.hidden = self.hidden - known if at is None else self.hidden | known
+        return bool(known)
 
     async def delete(self, account_id: UUID) -> None:
         self.accounts.pop(account_id, None)

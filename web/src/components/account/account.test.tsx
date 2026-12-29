@@ -309,3 +309,31 @@ describe("signed-in devices", () => {
     expect(rows()).toHaveLength(2);
   });
 });
+
+it("removes several investigations together, and puts them all back", async () => {
+  const more = ["r2", "r3"].map((run_id, n) => ({ ...RUN, run_id, title: `Run ${run_id}`, started_at: `2026-12-1${n}T12:00:00Z` }));
+  render(<><HistoryList runs={[RUN, ...more]} /><Toasts /></>);
+  const before = listed();
+  await press("Select several");
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Remove" }).disabled).toBe(true);
+  await press("Select all 3 shown");
+  await userEvent.click(screen.getByRole("checkbox", { name: "Select Run r2" }));
+  await press("Remove 2");
+  expect(listed()).toEqual(["/run?run=r2&demo=charges-fail"]);
+  expect(await screen.findByText("Removed 2 investigations from your history.")).toBeTruthy();
+  await press("Undo");
+  expect(listed()).toEqual(before);
+  const both = { run_ids: ["r1", "r3"] };
+  expect(sent).toHaveLength(2);
+  expect(sent.map(([, body]) => (body as typeof both).run_ids.toSorted())).toEqual([both.run_ids, both.run_ids]);
+});
+
+it("names at most 40 investigations in one request", async () => {
+  const many = Array.from({ length: 45 }, (_, n) => ({ ...RUN, run_id: `r${n}` }));
+  render(<HistoryList runs={many} />);
+  await press("Select several");
+  await press("Select all 45 shown");
+  await press("Remove 45");
+  expect(sent.map(([, body]) => (body as { run_ids: string[] }).run_ids.length)).toEqual([40, 5]);
+  expect(listed()).toEqual([]);
+});

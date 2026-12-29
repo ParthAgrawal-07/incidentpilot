@@ -206,7 +206,16 @@ input[aria-invalid="true"] { border-color: var(--bad); box-shadow: 0 0 0 1px var
 .history h1 { font-size: clamp(2.2rem, 4.4vw, 3.6rem); line-height: 1.05; }
 #state { margin-top: .8rem; }
 .history .head { display: flex; flex-wrap: wrap; gap: 1.2rem 2rem; align-items: end; justify-content: space-between; }
+.filters, .picking { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: 1.6rem; }
+.filters a { display: inline-flex; align-items: center; min-height: 2.75rem; padding: .3rem 1rem; border: 1px solid var(--line);
+  border-radius: 999px; color: var(--soft); text-decoration: none; }
+.filters a:hover { background: var(--raised); color: var(--ink); }
+.filters a[aria-current] { border-color: var(--ink); color: var(--ink); font-weight: 600; }
+.picking { gap: .4rem 1.4rem; margin-top: 1.2rem; min-height: 3.1rem; }
+.picking + .runs { margin-top: .8rem; }
 .runs { margin-top: 2.4rem; }
+.runs.choosing li { grid-template-columns: auto minmax(0, 1fr); }
+.runs input { width: 1.35rem; height: 1.35rem; margin: .8rem; accent-color: var(--ink); }
 .runs:focus { outline: 0; }
 .runs li { border-top: 1px solid var(--line); display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 1.2rem; align-items: center; }
 .runs li > .link { color: var(--soft); }
