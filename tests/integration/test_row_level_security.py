@@ -36,7 +36,8 @@ async def two_people(engine: AsyncEngine) -> tuple[PostgresAccountStore, Account
         run_id = uuid4()
         async with engine.begin() as db:
             await db.execute(insert(runs).values(id=run_id, status="succeeded", document={}))
-        await store.open_session(person, person.email, NOW + timedelta(days=1))
+        until = NOW + timedelta(days=1)
+        await store.open_session(person, person.email, opened_at=NOW, expires_at=until)
         await store.add_run(person.id, StartedRun(run_id=run_id, preset="p", started_at=NOW))
     return store, people[0], people[1], run_id
 

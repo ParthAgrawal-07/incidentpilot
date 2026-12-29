@@ -26,7 +26,7 @@ from incidentpilot.api.accounts import (
 from incidentpilot.api.limits import VISITOR
 from incidentpilot.api.paging import Before, link_next
 from incidentpilot.api.problems import ProblemError, problem_responses
-from incidentpilot.domain.accounts import Account
+from incidentpilot.domain.accounts import Account, Device
 from incidentpilot.domain.ports.identity import (
     CodeNeededError,
     IdentityError,
@@ -97,6 +97,10 @@ class ListedRun(_Body):
     run_id: UUID
 
 
+class ListedDevice(_Body):
+    device_id: UUID
+
+
 class AccountView(BaseModel):
     email: str
     two_factor: bool = False
@@ -113,6 +117,7 @@ def get_accounts(request: Request) -> AccountService:
 Accounts = Annotated[AccountService, Depends(get_accounts)]
 Visitor = Annotated[str | None, Header(alias=VISITOR, include_in_schema=False)]
 Session = Annotated[str | None, Cookie(alias=SESSION_COOKIE, include_in_schema=False)]
+UserAgent = Annotated[str | None, Header(include_in_schema=False)]
 
 
 async def current_account(accounts: Accounts, session: Session = None) -> Account:
@@ -184,11 +189,15 @@ async def resend(body: EmailOnly, accounts: Accounts, visitor: Visitor = None) -
 
 @router.post("/auth/login", responses={**PROBLEMS, **problem_responses(401, 403)})
 async def sign_in(
-    body: SignIn, accounts: Accounts, response: Response, visitor: Visitor = None
+    body: SignIn,
+    accounts: Accounts,
+    response: Response,
+    visitor: Visitor = None,
+    user_agent: UserAgent = None,
 ) -> AccountView:
     with identity_problems():
         account, token = await accounts.sign_in(
-            visitor or "unknown", body.email, body.password, body.code
+            visitor or "unknown", body.email, body.password, body.code, user_agent
         )
     response.set_cookie(
         SESSION_COOKIE,
@@ -229,6 +238,33 @@ async def account(person: SignedIn, accounts: Accounts) -> AccountView:
 async def _view(person: Account, accounts: AccountService) -> AccountView:
     offered = await accounts.offers_two_factor()
     return AccountView(email=person.email, two_factor=person.two_factor, two_factor_offered=offered)
+
+
+@router.get("/account/devices", responses=problem_responses(401, 404))
+async def devices(person: SignedIn, accounts: Accounts, session: Session = None) -> list[Device]:
+    """Where this person is signed in, last used first (ADR-0068)."""
+    return await accounts.devices(person, session)
+
+
+@router.post(
+    "/account/devices/remove",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=problem_responses(401, 404, 422),
+)
+async def sign_out_device(body: ListedDevice, person: SignedIn, accounts: Accounts) -> None:
+    """Sign one device out. Its next request is answered as if it had never signed in."""
+    if not await accounts.sign_out_device(person, body.device_id):
+        raise ProblemError(404, "device-not-listed", "This device is not signed in", None)
+
+
+@router.post(
+    "/account/devices/remove-others",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=problem_responses(401, 404),
+)
+async def sign_out_others(person: SignedIn, accounts: Accounts, session: Session = None) -> None:
+    """Sign out everywhere but here."""
+    await accounts.sign_out_others(person, session)
 
 
 TWO_FACTOR_PROBLEMS = {**PROBLEMS, **problem_responses(401, 403)}

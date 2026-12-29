@@ -1,14 +1,15 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Toasts } from "@/components/common/Toasts";
 import { nextPage } from "@/lib/api";
 import { forgetOlder } from "@/lib/olderRuns";
 import { STEPS, wrongFields } from "@/lib/signin";
-import type { HistoryEntry } from "@/lib/types";
+import type { Device, HistoryEntry } from "@/lib/types";
 
 import { DeleteAccount } from "./DeleteAccount";
+import { Devices } from "./Devices";
 import { HistoryList } from "./HistoryList";
 import { SignInForm } from "./SignInForm";
 
@@ -266,4 +267,45 @@ it("deletes nothing without the right password", async () => {
   expect(sent).toEqual([["/v1/account/delete", { password: "nope" }]]);
   expect(problemAt(screen.getByLabelText("Your password"))).toBe("Wrong password. Nothing was deleted.");
   expect(router.push).not.toHaveBeenCalled();
+});
+
+describe("signed-in devices", () => {
+  const device = (id: string, name: string, current = false): Device => ({
+    id, name, current, opened_at: "2026-12-29T04:00:00Z", last_seen_at: "2026-12-29T05:00:00Z",
+  });
+  const rows = () => screen.getAllByRole("listitem").map((row) => row.textContent);
+
+  async function open(devices: Device[]) {
+    vi.stubGlobal("fetch", async (path: string, options: RequestInit = {}) => {
+      if (path === "/v1/account/devices") return Response.json(devices);
+      sent.push([path, JSON.parse(String(options.body))]);
+      return new Response(null, { status: answers[path]?.status ?? 204 });
+    });
+    render(<><Devices /><Toasts /></>);
+    screen.getByText("Signed-in devices").closest("details")!.open = true;
+    await waitFor(() => expect(rows()).toHaveLength(devices.length));
+  }
+
+  it("signs one out, then all the others", async () => {
+    await open([device("1", "Chrome on Mac", true), device("2", "Safari on iPhone"), device("3", "")]);
+    expect(rows()[0]).toBe("Chrome on MacThis device");
+    await press("Sign out Safari on iPhone");
+    expect(await screen.findByText("Safari on iPhone is signed out.")).toBeTruthy();
+    expect(rows()).toHaveLength(2);
+    await press("Sign out everywhere else");
+    expect(rows()).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Sign out everywhere else" })).toBeNull();
+    expect(sent).toEqual([
+      ["/v1/account/devices/remove", { device_id: "2" }],
+      ["/v1/account/devices/remove-others", {}],
+    ]);
+  });
+
+  it("keeps a device that the server did not sign out", async () => {
+    answers["/v1/account/devices/remove"] = { status: 503 };
+    await open([device("1", "Chrome on Mac", true), device("2", "Safari on iPhone")]);
+    await press("Sign out Safari on iPhone");
+    expect(await screen.findByText(/Nothing was signed out/)).toBeTruthy();
+    expect(rows()).toHaveLength(2);
+  });
 });

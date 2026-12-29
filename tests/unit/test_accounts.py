@@ -18,7 +18,7 @@ from incidentpilot.adapters.memory import InMemoryAccountStore
 from incidentpilot.api import create_app
 from incidentpilot.api.account_routes import SESSION_COOKIE
 from incidentpilot.api.accounts import SESSION_LIFE, AccountService
-from incidentpilot.domain.accounts import Account
+from incidentpilot.domain.accounts import Account, device_name
 from incidentpilot.domain.ports.identity import (
     CodeNeededError,
     IdentityError,
@@ -201,6 +201,78 @@ async def test_a_password_reset_signs_out_everywhere(ada: httpx.AsyncClient) -> 
     assert (await ada.post("/v1/auth/reset", json=body)).status_code == 204
     assert (await ada.get("/v1/account")).status_code == 401
     assert (await ada.post("/v1/auth/login", json=ADA)).status_code == 401
+
+
+MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"
+PHONE = "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko)"
+
+
+@pytest.mark.parametrize(
+    ("said", "name"),
+    [
+        (f"{MAC} Version/26.1 Safari/605.1.15", "Safari on Mac"),
+        (f"{MAC} Chrome/143.0.0.0 Safari/537.36", "Chrome on Mac"),
+        (f"{MAC} Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0", "Edge on Mac"),
+        (f"{PHONE} Chrome/143.0.0.0 Mobile Safari/537.36", "Chrome on Android"),
+        (
+            "Mozilla/5.0 (X11; Linux x86_64; rv:146.0) Gecko/20100101 Firefox/146.0",
+            "Firefox on Linux",
+        ),
+        ("curl/8.5.0 Windows", "Windows"),
+        ("Chrome/143", "Chrome"),
+        ("<script>alert(1)</script>", ""),
+        (None, ""),
+    ],
+)
+def test_a_device_is_named_by_its_browser_and_system(said: str | None, name: str) -> None:
+    assert device_name(said) == name
+
+
+async def test_people_see_where_they_are_signed_in_and_can_sign_a_device_out(
+    site: Site, ada: httpx.AsyncClient
+) -> None:
+    async with site.browser() as phone, site.browser() as laptop:
+        for browser, agent in ((phone, f"{PHONE} Chrome/143.0"), (laptop, f"{MAC} Safari/605")):
+            site.env.clock.time += timedelta(minutes=5)
+            signed_in = await browser.post(
+                "/v1/auth/login", json=ADA, headers={"User-Agent": agent}
+            )
+            assert signed_in.status_code == 200
+
+        async def listed() -> dict[str, tuple[str, bool]]:
+            devices = (await laptop.get("/v1/account/devices")).json()
+            assert all(
+                set(d) == {"id", "name", "opened_at", "last_seen_at", "current"} for d in devices
+            )
+            return {d["name"]: (d["id"], d["current"]) for d in devices}
+
+        held = await listed()
+        assert {name: current for name, (_, current) in held.items()} == {
+            "Safari on Mac": True,
+            "Chrome on Android": False,
+            "": False,  # the test's first browser says nothing about itself
+        }
+        body = {"device_id": held["Chrome on Android"][0]}
+        assert (await laptop.post("/v1/account/devices/remove", json=body)).status_code == 204
+        assert (await phone.get("/v1/account")).status_code == 401
+        assert (await laptop.post("/v1/account/devices/remove", json=body)).status_code == 404
+
+        assert (await laptop.post("/v1/account/devices/remove-others")).status_code == 204
+        assert list(await listed()) == ["Safari on Mac"]
+        assert (await ada.get("/v1/account/devices")).status_code == 401
+
+
+async def test_nobody_can_sign_someone_elses_device_out(site: Site, ada: httpx.AsyncClient) -> None:
+    (device,) = (await ada.get("/v1/account/devices")).json()
+    async with site.browser() as other:
+        bob = {"email": "bob@example.org", "password": PASSWORD}
+        await other.post("/v1/auth/signup", json=bob)
+        await other.post("/v1/auth/confirm", json={"email": bob["email"], "code": "123456"})
+        assert (await other.post("/v1/auth/login", json=bob)).status_code == 200
+        body = {"device_id": device["id"]}
+        assert (await other.post("/v1/account/devices/remove", json=body)).status_code == 404
+        assert (await other.post("/v1/account/devices/remove-others")).status_code == 204
+    assert (await ada.get("/v1/account")).status_code == 200
 
 
 async def test_deleting_needs_the_password_and_removes_everything(

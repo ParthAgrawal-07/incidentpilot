@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import delete, func, select, tuple_, update
@@ -17,10 +17,12 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from incidentpilot.adapters.postgres.tables import account_runs, accounts, runs, sessions
-from incidentpilot.domain.accounts import Account, StartedRun
+from incidentpilot.domain.accounts import Account, Device, StartedRun
 from incidentpilot.domain.paging import Mark
 
 PERSON_ROLE = "incidentpilot_person"
+SEEN_EVERY = timedelta(hours=1)
+"""How stale "last used" may get, so that not every request writes to the database."""
 
 
 async def _name(
@@ -51,7 +53,15 @@ class PostgresAccountStore:
             await _name(db, account=named, session=session, email=email)
             yield db
 
-    async def open_session(self, account: Account, token_hash: str, expires_at: datetime) -> None:
+    async def open_session(
+        self,
+        account: Account,
+        token_hash: str,
+        *,
+        opened_at: datetime,
+        expires_at: datetime,
+        device: str = "",
+    ) -> None:
         told = {"email": account.email, "two_factor": account.two_factor}
         person = insert(accounts).values(id=account.id, **told)
         async with self.transaction(account=account.id) as db:
@@ -60,21 +70,62 @@ class PostgresAccountStore:
             )
             await db.execute(
                 insert(sessions).values(
-                    token_hash=token_hash, account_id=account.id, expires_at=expires_at
+                    token_hash=token_hash,
+                    account_id=account.id,
+                    expires_at=expires_at,
+                    device=device,
+                    opened_at=opened_at,
+                    last_seen_at=opened_at,
                 )
             )
 
     async def session_account(self, token_hash: str, now: datetime) -> Account | None:
         query = (
-            select(accounts.c.id, accounts.c.email, accounts.c.two_factor)
+            select(accounts.c.id, accounts.c.email, accounts.c.two_factor, sessions.c.last_seen_at)
             .join(sessions, sessions.c.account_id == accounts.c.id)
             .where(sessions.c.token_hash == token_hash, sessions.c.expires_at > now)
         )
         async with self.transaction(session=token_hash) as db:
             row = (await db.execute(query)).one_or_none()
-        if row is None:
-            return None
+            if row is None:
+                return None
+            if now - row.last_seen_at >= SEEN_EVERY:
+                this = sessions.c.token_hash == token_hash
+                await db.execute(update(sessions).where(this).values(last_seen_at=now))
         return Account(id=row.id, email=row.email, two_factor=row.two_factor)
+
+    async def devices(self, account_id: UUID, token_hash: str, now: datetime) -> list[Device]:
+        query = (
+            select(sessions)
+            .where(sessions.c.account_id == account_id, sessions.c.expires_at > now)
+            .order_by(sessions.c.last_seen_at.desc(), sessions.c.id)
+        )
+        async with self.transaction(account=account_id) as db:
+            rows = (await db.execute(query)).all()
+        return [
+            Device(
+                id=row.id,
+                name=row.device,
+                opened_at=row.opened_at,
+                last_seen_at=row.last_seen_at,
+                current=row.token_hash == token_hash,
+            )
+            for row in rows
+        ]
+
+    async def close_device(self, account_id: UUID, device_id: UUID) -> bool:
+        query = (
+            delete(sessions)
+            .where(sessions.c.account_id == account_id, sessions.c.id == device_id)
+            .returning(sessions.c.id)
+        )
+        async with self.transaction(account=account_id) as db:
+            return (await db.execute(query)).one_or_none() is not None
+
+    async def close_other_sessions(self, account_id: UUID, token_hash: str) -> None:
+        others = (sessions.c.account_id == account_id, sessions.c.token_hash != token_hash)
+        async with self.transaction(account=account_id) as db:
+            await db.execute(delete(sessions).where(*others))
 
     async def set_two_factor(self, account_id: UUID, on: bool) -> None:
         async with self.transaction(account=account_id) as db:

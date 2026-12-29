@@ -4,16 +4,38 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
-from incidentpilot.domain.accounts import Account, StartedRun
+from incidentpilot.domain.accounts import Account, Device, StartedRun
 from incidentpilot.domain.paging import Mark
 
 
 class AccountStore(Protocol):
-    async def open_session(self, account: Account, token_hash: str, expires_at: datetime) -> None:
+    async def open_session(
+        self,
+        account: Account,
+        token_hash: str,
+        *,
+        opened_at: datetime,
+        expires_at: datetime,
+        device: str = "",
+    ) -> None:
         """Save the account if it is new, and a session for it. Only the token's hash is kept."""
         ...
 
-    async def session_account(self, token_hash: str, now: datetime) -> Account | None: ...
+    async def session_account(self, token_hash: str, now: datetime) -> Account | None:
+        """Whose session it is, if it is still open. Notes that it was used."""
+        ...
+
+    async def devices(self, account_id: UUID, token_hash: str, now: datetime) -> list[Device]:
+        """The person's open sessions, last used first. ``token_hash`` is the current one."""
+        ...
+
+    async def close_device(self, account_id: UUID, device_id: UUID) -> bool:
+        """Sign one of the person's devices out. False when they have no such session."""
+        ...
+
+    async def close_other_sessions(self, account_id: UUID, token_hash: str) -> None:
+        """Sign the person out everywhere but here."""
+        ...
 
     async def close_session(self, token_hash: str) -> None: ...
 

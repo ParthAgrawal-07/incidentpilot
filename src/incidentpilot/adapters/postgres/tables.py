@@ -153,6 +153,11 @@ sessions = Table(
     Column("token_hash", String(64), primary_key=True),
     Column("account_id", Uuid, ForeignKey("accounts.id", ondelete="CASCADE")),
     Column("expires_at", DateTime(timezone=True), nullable=False),
+    # For the list of signed-in devices (ADR-0068). The id names a session without its token.
+    Column("id", Uuid, nullable=False, server_default=func.gen_random_uuid()),
+    Column("device", String(60), nullable=False, server_default=""),
+    Column("opened_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("last_seen_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Index("ix_sessions_account_id", "account_id"),
 )
 
