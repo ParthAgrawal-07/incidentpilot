@@ -3,6 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { DeleteAccount } from "@/components/account/DeleteAccount";
+import { Devices } from "@/components/account/Devices";
 import { HistoryList } from "@/components/account/HistoryList";
 import { TwoFactor } from "@/components/account/TwoFactor";
 import { SiteHeader } from "@/components/common/SiteHeader";
@@ -46,6 +47,7 @@ export default async function HistoryPage() {
             </Link>
           </div>
         )}
+        <Devices />
         <TwoFactor
           on={account?.two_factor ?? false}
           offered={account?.two_factor_offered ?? false}

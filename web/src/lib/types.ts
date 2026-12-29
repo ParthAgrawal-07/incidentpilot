@@ -107,6 +107,16 @@ export interface Account {
   two_factor_offered?: boolean;
 }
 
+/** One place where the person is signed in (ADR-0068). */
+export interface Device {
+  id: string;
+  /** Such as "Chrome on Windows"; empty when the browser did not say. */
+  name: string;
+  opened_at: string;
+  last_seen_at: string;
+  current: boolean;
+}
+
 export interface HistoryEntry {
   run_id: string;
   preset: string;

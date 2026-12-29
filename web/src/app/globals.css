@@ -221,7 +221,11 @@ input[aria-invalid="true"] { border-color: var(--bad); box-shadow: 0 0 0 1px var
 .more { margin-top: 1.4rem; display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; }
 .empty .button { margin-top: 1.4rem; }
 .danger, .second-step { margin-top: clamp(3rem, 6vw, 5rem); border-top: 1px solid var(--line); padding-top: 1.4rem; }
-.second-step + .danger { margin-top: 1.4rem; }
+.second-step + .danger, .second-step + .second-step { margin-top: 1.4rem; }
+.devices { max-width: 44rem; margin-block: 1.2rem .6rem; }
+.devices li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .2rem 1.4rem;
+  min-height: 4.4rem; padding-block: .6rem; border-top: 1px solid var(--line); }
+.devices span { color: var(--soft); }
 .second-step summary, .danger summary { cursor: pointer; font-weight: 600; padding-block: .5rem; }
 .second-step .form, .danger .form { max-width: 26rem; }
 .app-key { display: flex; flex-wrap: wrap; gap: 1.2rem 2rem; align-items: center; margin-top: 1.4rem; }

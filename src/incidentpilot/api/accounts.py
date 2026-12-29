@@ -13,7 +13,7 @@ from incidentpilot.api.demo import PRESETS
 from incidentpilot.api.report import build_report
 from incidentpilot.api.salt import salted
 from incidentpilot.api.service import RunService
-from incidentpilot.domain.accounts import Account, StartedRun
+from incidentpilot.domain.accounts import Account, Device, StartedRun, device_name
 from incidentpilot.domain.flags import Flag
 from incidentpilot.domain.paging import Mark
 from incidentpilot.domain.ports.account_store import AccountStore
@@ -100,14 +100,25 @@ class AccountService:
         await self._store.close_sessions_of(email)
 
     async def sign_in(
-        self, visitor: str, email: str, password: SecretStr, code: str | None = None
+        self,
+        visitor: str,
+        email: str,
+        password: SecretStr,
+        code: str | None = None,
+        user_agent: str | None = None,
     ) -> tuple[Account, str]:
         """The account and a new session token. Only the token's hash is stored."""
         await self._attempt(visitor, email)
         account = await self._identity.sign_in(email, password, code)
         token = secrets.token_urlsafe(32)
-        expires_at = self._runs.clock.now() + SESSION_LIFE
-        await self._store.open_session(account, _hash(token), expires_at)
+        now = self._runs.clock.now()
+        await self._store.open_session(
+            account,
+            _hash(token),
+            opened_at=now,
+            expires_at=now + SESSION_LIFE,
+            device=device_name(user_agent),
+        )
         return account, token
 
     async def account(self, token: str | None) -> Account | None:
@@ -118,6 +129,17 @@ class AccountService:
     async def sign_out(self, token: str | None) -> None:
         if token:
             await self._store.close_session(_hash(token))
+
+    async def devices(self, account: Account, token: str | None) -> list[Device]:
+        """Where the person is signed in (ADR-0068)."""
+        return await self._store.devices(account.id, _hash(token or ""), self._runs.clock.now())
+
+    async def sign_out_device(self, account: Account, device_id: UUID) -> bool:
+        return await self._store.close_device(account.id, device_id)
+
+    async def sign_out_others(self, account: Account, token: str | None) -> None:
+        """Everywhere but here."""
+        await self._store.close_other_sessions(account.id, _hash(token or ""))
 
     async def add_run(self, account_id: UUID, run_id: UUID, preset: str) -> None:
         started = StartedRun(run_id=run_id, preset=preset, started_at=self._runs.clock.now())

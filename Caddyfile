@@ -59,7 +59,7 @@
 
 	@account_read {
 		method GET
-		path /v1/account /v1/account/runs
+		path /v1/account /v1/account/runs /v1/account/devices
 	}
 	handle @account_read {
 		reverse_proxy {$API_UPSTREAM:api:8800} {
@@ -69,7 +69,7 @@
 
 	@account_write {
 		method POST
-		path /v1/auth/signup /v1/auth/confirm /v1/auth/resend /v1/auth/login /v1/auth/logout /v1/auth/forgot /v1/auth/reset /v1/account/delete /v1/account/runs/remove /v1/account/runs/restore /v1/account/two-factor/start /v1/account/two-factor/finish /v1/account/two-factor/stop
+		path /v1/auth/signup /v1/auth/confirm /v1/auth/resend /v1/auth/login /v1/auth/logout /v1/auth/forgot /v1/auth/reset /v1/account/delete /v1/account/runs/remove /v1/account/runs/restore /v1/account/devices/remove /v1/account/devices/remove-others /v1/account/two-factor/start /v1/account/two-factor/finish /v1/account/two-factor/stop
 	}
 	handle @account_write {
 		request_body {

@@ -9,6 +9,8 @@ All notable changes, newest first. The format follows
 The first complete release: six one-week sprints, 34 architecture decisions.
 
 ### Security
+- **Signed-in devices** (ADR-0068): the account page lists where someone is signed in, by browser and
+  system, and can sign out one device or all the others.
 - **An audit log that shows tampering** (ADR-0067): the database refuses to change or delete an event,
   each event is sealed with the one before it, and `make deploy-audit` checks them all.
 - **A closed network for the databases** (ADR-0066): on the VM, Postgres, Redis and the backups cannot

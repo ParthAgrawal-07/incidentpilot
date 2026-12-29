@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from incidentpilot.domain.accounts import Account, StartedRun
+from incidentpilot.domain.accounts import Account, Device, StartedRun
 from incidentpilot.domain.events import RunEvent
 from incidentpilot.domain.flags import Flag
 from incidentpilot.domain.models import Incident
@@ -255,16 +255,52 @@ class InMemoryAccountStore:
     def __init__(self) -> None:
         self.accounts: dict[UUID, Account] = {}
         self.sessions: dict[str, tuple[UUID, datetime]] = {}
+        self.opened: dict[str, Device] = {}
         self.history: dict[UUID, list[StartedRun]] = {}
         self.hidden: set[UUID] = set()
 
-    async def open_session(self, account: Account, token_hash: str, expires_at: datetime) -> None:
+    async def open_session(
+        self,
+        account: Account,
+        token_hash: str,
+        *,
+        opened_at: datetime,
+        expires_at: datetime,
+        device: str = "",
+    ) -> None:
         self.accounts[account.id] = account
         self.sessions[token_hash] = (account.id, expires_at)
+        self.opened[token_hash] = Device(
+            id=uuid4(), name=device, opened_at=opened_at, last_seen_at=opened_at
+        )
 
     async def session_account(self, token_hash: str, now: datetime) -> Account | None:
         held = self.sessions.get(token_hash)
-        return self.accounts[held[0]] if held is not None and held[1] > now else None
+        if held is None or held[1] <= now:
+            return None
+        seen = {"last_seen_at": now}
+        self.opened[token_hash] = self.opened[token_hash].model_copy(update=seen)
+        return self.accounts[held[0]]
+
+    async def devices(self, account_id: UUID, token_hash: str, now: datetime) -> list[Device]:
+        found = [
+            self.opened[token].model_copy(update={"current": token == token_hash})
+            for token, (owner, expires_at) in self.sessions.items()
+            if owner == account_id and expires_at > now
+        ]
+        return sorted(found, key=lambda device: device.last_seen_at, reverse=True)
+
+    async def close_device(self, account_id: UUID, device_id: UUID) -> bool:
+        for token, (owner, _) in self.sessions.items():
+            if owner == account_id and self.opened[token].id == device_id:
+                del self.sessions[token]
+                return True
+        return False
+
+    async def close_other_sessions(self, account_id: UUID, token_hash: str) -> None:
+        self.sessions = {
+            t: s for t, s in self.sessions.items() if s[0] != account_id or t == token_hash
+        }
 
     async def close_session(self, token_hash: str) -> None:
         self.sessions.pop(token_hash, None)

@@ -22,7 +22,8 @@ async def test_sessions_history_and_deletion(engine: AsyncEngine) -> None:
     store = PostgresAccountStore(engine)
     ada, bob = (Account(id=uuid4(), email=f"{n}@example.org") for n in ("ada", "bob"))
     for person, token in ((ada, "a1"), (ada, "a2"), (bob, "b")):
-        await store.open_session(person, token, NOW + timedelta(days=1))
+        until = NOW + timedelta(days=1)
+        await store.open_session(person, token, opened_at=NOW, expires_at=until)
     assert await store.session_account("a1", NOW) == ada
     assert await store.session_account("a1", NOW + timedelta(days=2)) is None
     assert await store.session_account("nope", NOW) is None
@@ -65,3 +66,33 @@ async def test_sessions_history_and_deletion(engine: AsyncEngine) -> None:
         assert (await db.execute(select(runs.c.id))).scalars().all() == [others]
         assert (await db.execute(select(func.count()).select_from(accounts))).scalar_one() == 1
         assert (await db.execute(select(func.count()).select_from(sessions))).scalar_one() == 1
+
+
+async def test_devices_are_listed_and_signed_out(engine: AsyncEngine) -> None:
+    store = PostgresAccountStore(engine)
+    ada, bob = (Account(id=uuid4(), email=f"{n}@example.org") for n in ("ada", "bob"))
+    for person, token, days in ((ada, "a1", 9), (ada, "a2", 9), (ada, "old", 0), (bob, "b", 9)):
+        until = NOW + timedelta(days=days)
+        await store.open_session(person, token, opened_at=NOW, expires_at=until, device=token)
+
+    async def named(person: Account, token: str, now: datetime) -> list[tuple[str, bool]]:
+        return [(d.name, d.current) for d in await store.devices(person.id, token, now)]
+
+    soon, later = NOW + timedelta(minutes=5), NOW + timedelta(hours=2)
+    assert await store.session_account("a1", soon) == ada
+    assert {d.last_seen_at for d in await store.devices(ada.id, "a1", soon)} == {NOW}
+    assert await store.session_account("a2", later) == ada
+    assert await named(ada, "a1", later) == [("a2", False), ("a1", True)]  # last used first
+    assert (await store.devices(ada.id, "a1", later))[0].last_seen_at == later
+
+    (bobs,) = await store.devices(bob.id, "b", later)
+    assert not await store.close_device(ada.id, bobs.id)  # someone else's
+    second = (await store.devices(ada.id, "a1", later))[0]
+    assert await store.close_device(ada.id, second.id)
+    assert not await store.close_device(ada.id, second.id)
+    assert await store.session_account("a2", later) is None
+
+    await store.open_session(ada, "a3", opened_at=later, expires_at=NOW + timedelta(days=9))
+    await store.close_other_sessions(ada.id, "a3")
+    assert await named(ada, "a3", later) == [("", True)]
+    assert await named(bob, "b", later) == [("b", True)]
