@@ -96,6 +96,13 @@ def test_every_api_route_says_who_is_asking() -> None:
         assert ("import caller" in body) == (name != "health"), name
 
 
+def test_slow_connections_end_and_live_streams_do_not() -> None:
+    options = CADDYFILE[: CADDYFILE.index("(caller)")]
+    assert re.search(r"^\t+read_header 5s$", options, re.MULTILINE)
+    # Go counts a read or write limit from the start of the request, so it would end every stream.
+    assert not re.search(r"^\t+(read_body|write) ", options, re.MULTILINE)
+
+
 def test_the_site_forwards_the_routes_the_proxy_serves() -> None:
     config = (ROOT / "web/next.config.ts").read_text(encoding="utf-8")
     forwarded = re.findall(r'^  "(/v1/[^"]+)",$', config, re.MULTILINE)

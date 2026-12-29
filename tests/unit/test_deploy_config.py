@@ -106,6 +106,19 @@ def test_data_stores_are_not_published(deploy: dict[str, dict[str, Any]]) -> Non
     assert "ports" not in deploy["redis"]
 
 
+def test_only_the_app_and_the_backups_reach_the_databases(
+    deploy: dict[str, dict[str, Any]],
+) -> None:
+    networks = yaml.load(DEPLOY.read_text(), Loader=_ComposeLoader)["networks"]  # noqa: S506
+    assert networks == {"data": {"internal": True}}, "it must have no way out to the internet"
+    on_it = {name for name, service in deploy.items() if "data" in service.get("networks", [])}
+    assert on_it == {"postgres", "redis", "backup", "api", "worker"}
+    for name in ("postgres", "redis", "backup"):
+        assert deploy[name]["networks"] == ["data"], f"{name} needs no other network"
+    for path in BASE:
+        assert not any("networks" in service for service in _services(path).values())
+
+
 def test_alert_sink_is_left_out_by_default(deploy: dict[str, dict[str, Any]]) -> None:
     assert deploy["alert-sink"]["profiles"] == ["alert-sink"]
 

@@ -67,6 +67,20 @@ check "a tested backup of Postgres is there"
 "${COMPOSE[@]}" exec -T backup backup.sh healthy || { "${COMPOSE[@]}" logs --tail=20 backup; exit 1; }
 ok "$("${COMPOSE[@]}" exec -T backup backup.sh list | head -n 1)"
 
+check "the databases have no way out, and the shop cannot reach them"
+if "${COMPOSE[@]}" exec -T postgres timeout 5 bash -c '</dev/tcp/1.1.1.1/443' 2>/dev/null; then
+  echo "Postgres can reach the internet"; exit 1
+fi
+"${COMPOSE[@]}" exec -T gateway python -c '
+import socket, sys
+for name in ("postgres", "redis"):
+    try:
+        socket.getaddrinfo(name, None)
+    except OSError:
+        continue
+    sys.exit(f"the shop can find {name}")'
+ok
+
 check "runbooks indexed in Postgres (pgvector)"
 indexed=$("${COMPOSE[@]}" exec -T worker python -m incidentpilot index 2>&1 | tail -n 1)
 case "$indexed" in "indexed 0 "*|"") echo "$indexed"; exit 1 ;; esac
