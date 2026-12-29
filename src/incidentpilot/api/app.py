@@ -50,6 +50,7 @@ from incidentpilot.api.schemas import (
     StartRun,
     WebhookResult,
 )
+from incidentpilot.api.server import until_stopping
 from incidentpilot.api.service import (
     KeyReusedError,
     RequestInProgressError,
@@ -160,6 +161,7 @@ def create_app(
     app.state.demo = demo
     app.state.accounts = accounts
     app.state.limits = limits
+    app.state.stopping = asyncio.Event()  # set by the server when it stops (ADR-0063)
     app.add_middleware(CompressionMiddleware)
     app.add_middleware(DeadlineMiddleware, timeout_s=request_timeout_s)
     app.add_middleware(RateLimitMiddleware)
@@ -350,7 +352,7 @@ def create_app(
             disconnected=request.is_disconnected,
         )
         return StreamingResponse(
-            stream,
+            until_stopping(stream, request.app.state.stopping),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )

@@ -21,6 +21,9 @@ The first complete release: six one-week sprints, 34 architecture decisions.
   all API processes, answered with 429 and `Retry-After`.
 
 ### Fixed
+- **A deploy no longer cuts the API off** (ADR-0063): when it stops, live pages are told to come back,
+  open requests may finish and a demo in progress puts the shop back. Before, one open live page made
+  Docker kill the API after 10 s, and the shop could stay broken and the demo locked for minutes.
 - Loki now deletes logs after 7 days; it kept them until the disk was full. A deploy that changes a
   file in `observability/` restarts those containers, so that they read it.
 - The worker's container has a health check, so a deploy waits until the worker really works.
