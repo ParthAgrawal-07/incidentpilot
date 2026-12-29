@@ -1,6 +1,19 @@
 # The public side of the one-VM deploy (ADR-0035): reading a run, and the capped live demo
 # (ADR-0036), and accounts (ADR-0038). Anything not listed is a 404: starting runs from your own alerts, the webhook, approvals, metrics and the API docs stay behind the SSH tunnel.
 
+{
+	servers {
+		timeouts {
+			# Ends connections that send their headers a byte at a time to use up all the slots.
+			# No read_body here: it would also cut live event streams off. The API answers a slow
+			# request with 504 by itself (ADR-0052).
+			read_header 5s
+			idle 2m
+		}
+		max_header_size 64KB
+	}
+}
+
 # Who is asking, for the API's limits (ADR-0050): the visitor's address as Vercel saw it, and the
 # address that really connected here, which nobody can make up.
 (caller) {

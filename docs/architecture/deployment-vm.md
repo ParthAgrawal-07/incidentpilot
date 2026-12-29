@@ -34,10 +34,12 @@ flowchart LR
             worker[worker<br/>MCP tool servers as child processes]
         end
         proxy[proxy: Caddy :443<br/>only with compose.public.yaml]
-        backup[backup: pg_dump every day,<br/>restored into a scratch database]
         files[[../incidentpilot-backups on the VM]]
-        pg[(Postgres + pgvector<br/>runs, documents)]
-        redis[(Redis<br/>run queue)]
+        subgraph data[Network data: no way out to the internet]
+            backup[backup: pg_dump every day,<br/>restored into a scratch database]
+            pg[(Postgres + pgvector<br/>runs, documents)]
+            redis[(Redis<br/>run queue)]
+        end
         repo[[this checkout at /repo]]
         sock[[docker.sock<br/>only with compose.fixes.yaml]]
     end
@@ -76,6 +78,7 @@ flowchart LR
 
 The API and the worker run the same image (`Dockerfile`) with different commands, as a
 non-root user. The worker waits for the API to be healthy, so migrations run once before it
-starts. `alert-sink` is left out (profile `alert-sink`): Alertmanager sends to the API instead.
+starts. Only they and the backups are on the databases' network
+([ADR-0066](../adr/0066-a-closed-network-for-the-databases.md)). `alert-sink` is left out (profile `alert-sink`): Alertmanager sends to the API instead.
 A unit test checks the ports, the wiring and that the memory limits fit a 4 GB VM with 2 GB of
 swap.
