@@ -165,7 +165,7 @@ pipeline with a scripted model and Groq's base-plan rate limits simulated
 | New runs are refused when too many wait, and failed runs can be started again | [0065](docs/adr/0065-refuse-early-and-keep-failed-runs.md) |
 | Two-factor sign-in with an authenticator app | [0061](docs/adr/0061-two-factor-with-an-authenticator-app.md) |
 | Row level security: the database itself keeps people's rows apart | [0059](docs/adr/0059-row-level-security-for-accounts.md) |
-| Take an investigation off your history, with Undo | [0058](docs/adr/0058-undo-instead-of-are-you-sure.md) |
+| Take investigations off your history, one or several, with Undo | [0058](docs/adr/0058-undo-instead-of-are-you-sure.md) |
 | A light theme, short messages, and form errors at the field | [0057](docs/adr/0057-light-theme-toasts-and-errors-at-the-field.md) |
 | Several API processes behind a load balancer on the VM | [0056](docs/adr/0056-several-api-processes-behind-a-load-balancer.md) |
 | Daily Postgres backups, each one restored before it counts | [0055](docs/adr/0055-daily-tested-backups.md) |

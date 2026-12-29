@@ -1,5 +1,6 @@
 """Account store port: sessions and each person's run history (ADR-0038)."""
 
+from collections.abc import Collection
 from datetime import datetime
 from typing import Protocol
 from uuid import UUID
@@ -48,15 +49,18 @@ class AccountStore(Protocol):
     async def add_run(self, account_id: UUID, run: StartedRun) -> None: ...
 
     async def runs(
-        self, account_id: UUID, limit: int, before: Mark | None = None
+        self, account_id: UUID, limit: int, before: Mark | None = None, preset: str | None = None
     ) -> list[StartedRun]:
-        """Newest first, at most ``limit``, all older than ``before``. Hidden runs are left out."""
+        """Newest first, at most ``limit``, all older than ``before``, optionally only one
+        preset's. Hidden runs are left out."""
         ...
 
-    async def hide_run(self, account_id: UUID, run_id: UUID, at: datetime | None) -> bool:
-        """Take the run off the person's history, or put it back when ``at`` is None.
+    async def hide_runs(
+        self, account_id: UUID, run_ids: Collection[UUID], at: datetime | None
+    ) -> bool:
+        """Take runs off the person's history, or put them back when ``at`` is None.
 
-        False when the run is not in this person's history, hidden or not.
+        False when none of them is in this person's history, hidden or not.
         """
         ...
 

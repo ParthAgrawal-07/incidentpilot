@@ -7,7 +7,7 @@ forgets its ``where`` finds nothing of anyone else's.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from uuid import UUID
@@ -153,7 +153,7 @@ class PostgresAccountStore:
             )
 
     async def runs(
-        self, account_id: UUID, limit: int, before: Mark | None = None
+        self, account_id: UUID, limit: int, before: Mark | None = None, preset: str | None = None
     ) -> list[StartedRun]:
         query = (
             select(account_runs.c.run_id, account_runs.c.preset, account_runs.c.started_at)
@@ -161,6 +161,8 @@ class PostgresAccountStore:
             .order_by(account_runs.c.started_at.desc(), account_runs.c.run_id.desc())
             .limit(limit)
         )
+        if preset is not None:
+            query = query.where(account_runs.c.preset == preset)
         if before is not None:
             query = query.where(tuple_(account_runs.c.started_at, account_runs.c.run_id) < before)
         async with self.transaction(account=account_id) as db:
@@ -170,15 +172,17 @@ class PostgresAccountStore:
             for row in rows
         ]
 
-    async def hide_run(self, account_id: UUID, run_id: UUID, at: datetime | None) -> bool:
+    async def hide_runs(
+        self, account_id: UUID, run_ids: Collection[UUID], at: datetime | None
+    ) -> bool:
         query = (
             update(account_runs)
-            .where(account_runs.c.account_id == account_id, account_runs.c.run_id == run_id)
+            .where(account_runs.c.account_id == account_id, account_runs.c.run_id.in_(run_ids))
             .values(hidden_at=at)
             .returning(account_runs.c.run_id)
         )
         async with self.transaction(account=account_id) as db:
-            return (await db.execute(query)).one_or_none() is not None
+            return bool((await db.execute(query)).all())
 
     async def delete(self, account_id: UUID) -> None:
         own = select(account_runs.c.run_id).where(account_runs.c.account_id == account_id)

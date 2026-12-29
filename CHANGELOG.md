@@ -41,6 +41,8 @@ The first complete release: six one-week sprints, 34 architecture decisions.
 - The live event stream no longer breaks when a run is quiet for 5 s (ADR-0052).
 
 ### Changed
+- **The history can be filtered and tidied**: show one kind of failure, with an address of its own, and
+  remove several investigations together, with Undo.
 - **Critical alerts go first** (ADR-0069): when investigations wait, the ones for critical alerts are
   started before the others, and after three of them one of the others gets its turn.
 - Two steps that ask the same question at the same moment share one tool or model call (ADR-0069).

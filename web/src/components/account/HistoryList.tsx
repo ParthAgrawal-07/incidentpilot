@@ -37,10 +37,33 @@ interface HistoryListProps {
   /** The address of the next page, or null. */
   older?: string | null;
   /** Whose list it is. What they added to it is there again when they come back to the page. */
-  owner?: string;
+  owner?: string | null;
 }
 
-export function HistoryList({ runs, older = null, owner = "" }: HistoryListProps) {
+/** What one request may name (api/account_routes.py). */
+const AT_ONCE = 40;
+
+/** Tells the server about every run, in as many requests as it takes. */
+async function tell(what: "remove" | "restore", runs: HistoryEntry[]): Promise<boolean> {
+  const ids = runs.map((run) => run.run_id);
+  const batches = [];
+  for (let i = 0; i < ids.length; i += AT_ONCE) batches.push(ids.slice(i, i + AT_ONCE));
+  const answers = await Promise.all(
+    batches.map((some) =>
+      callApi(
+        `/v1/account/runs/${what}`,
+        some.length === 1 ? { run_id: some[0] } : { run_ids: some },
+      ),
+    ),
+  );
+  return answers.every((answer) => answer.ok);
+}
+
+const named = (runs: HistoryEntry[]) =>
+  runs.length === 1 ? `“${runs[0]?.title}”` : `${runs.length} investigations`;
+
+export function HistoryList({ runs, older = null, owner: person }: HistoryListProps) {
+  const owner = person ?? "";
   const router = useRouter();
   const list = useRef<HTMLUListElement>(null);
   /** Everything shown so far that the server's first page may no longer have. */
@@ -50,9 +73,12 @@ export function HistoryList({ runs, older = null, owner = "" }: HistoryListProps
   const [next, setNext] = useState<string | null | undefined>(() => olderOf(owner).next);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
+  /** The runs ticked for removing together; null while nobody is choosing. */
+  const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
   const working = runs.some(isWorking);
   const address = next === undefined ? older : next;
   const all = joined(runs, seen).filter((run) => !removed.has(run.run_id));
+  const chosen = all.filter((run) => picked?.has(run.run_id));
 
   useEffect(() => {
     keepOlder(owner, { seen: seen.filter((run) => !removed.has(run.run_id)), next });
@@ -70,43 +96,55 @@ export function HistoryList({ runs, older = null, owner = "" }: HistoryListProps
     setNext(answer.next);
   }
 
-  function mark(id: string, gone: boolean) {
+  function mark(some: HistoryEntry[], gone: boolean) {
     setRemoved((held) => {
       const changed = new Set(held);
-      if (gone) changed.add(id);
+      for (const { run_id } of some) {
+        if (gone) changed.add(run_id);
+        else changed.delete(run_id);
+      }
+      return changed;
+    });
+  }
+
+  function pick(id: string, on: boolean) {
+    setPicked((held) => {
+      const changed = new Set(held);
+      if (on) changed.add(id);
       else changed.delete(id);
       return changed;
     });
   }
 
   /** Shows the change at once, and takes it back if the server did not take it. */
-  async function remove(run: HistoryEntry) {
-    setSeen((held) => joined(held, [run])); // for Undo, after the server has dropped it
-    mark(run.run_id, true);
+  async function remove(some: HistoryEntry[]) {
+    if (some.length === 0) return;
+    setSeen((held) => joined(held, some)); // for Undo, after the server has dropped them
+    mark(some, true);
+    setPicked(null);
     list.current?.focus(); // the pressed button is gone
-    const answer = await callApi("/v1/account/runs/remove", { run_id: run.run_id });
-    if (!answer.ok) {
-      mark(run.run_id, false);
-      toast(`“${run.title}” could not be removed. Try again.`, { bad: true });
+    if (!(await tell("remove", some))) {
+      mark(some, false);
+      if (some.length > AT_ONCE) router.refresh(); // some may be gone
+      toast(`${named(some)} could not be removed. Try again.`, { bad: true });
       return;
     }
-    router.refresh(); // or the page kept for the Back button would still list it
-    toast(`Removed “${run.title}” from your history.`, {
-      action: { label: "Undo", run: () => void restore(run) },
+    router.refresh(); // or the page kept for the Back button would still list them
+    toast(`Removed ${named(some)} from your history.`, {
+      action: { label: "Undo", run: () => void restore(some) },
     });
   }
 
-  async function restore(run: HistoryEntry) {
-    mark(run.run_id, false);
-    const answer = await callApi("/v1/account/runs/restore", { run_id: run.run_id });
-    if (answer.ok) {
+  async function restore(some: HistoryEntry[]) {
+    mark(some, false);
+    if (await tell("restore", some)) {
       router.refresh();
       return;
     }
-    mark(run.run_id, true);
-    toast(`“${run.title}” could not be put back.`, {
+    mark(some, true);
+    toast(`${named(some)} could not be put back.`, {
       bad: true,
-      action: { label: "Try again", run: () => void restore(run) },
+      action: { label: "Try again", run: () => void restore(some) },
     });
   }
 
@@ -118,9 +156,47 @@ export function HistoryList({ runs, older = null, owner = "" }: HistoryListProps
 
   return (
     <>
-      <ul ref={list} className="runs" tabIndex={-1} aria-label="Investigations">
+      {all.length > 1 && (
+        <div className="picking" role="group" aria-label="Remove several">
+          {picked === null ? (
+            <button type="button" className="link" onClick={() => setPicked(new Set())}>
+              Select several
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="plain"
+                disabled={chosen.length === 0}
+                onClick={() => void remove(chosen)}
+              >
+                {chosen.length > 0 ? `Remove ${chosen.length}` : "Remove"}
+              </button>
+              <button
+                type="button"
+                className="link"
+                onClick={() => setPicked(new Set(all.map((run) => run.run_id)))}
+              >
+                Select all {all.length} shown
+              </button>
+              <button type="button" className="link" onClick={() => setPicked(null)}>
+                Cancel
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      <ul ref={list} className={picked ? "runs choosing" : "runs"} tabIndex={-1} aria-label="Investigations">
         {all.map((run) => (
           <li key={run.run_id}>
+            {picked && (
+              <input
+                type="checkbox"
+                aria-label={`Select ${run.title}`}
+                checked={picked.has(run.run_id)}
+                onChange={(event) => pick(run.run_id, event.target.checked)}
+              />
+            )}
             <Link href={runUrl(run.run_id, run.preset)}>
               <span>
                 <b>{run.title}</b>
@@ -135,18 +211,24 @@ export function HistoryList({ runs, older = null, owner = "" }: HistoryListProps
               </span>
               <span className="state">{stateOf(run)}</span>
             </Link>
-            <button
-              type="button"
-              className="link"
-              aria-label={`Remove ${run.title} from your history`}
-              onClick={() => void remove(run)}
-            >
-              Remove
-            </button>
+            {!picked && (
+              <button
+                type="button"
+                className="link"
+                aria-label={`Remove ${run.title} from your history`}
+                onClick={() => void remove([run])}
+              >
+                Remove
+              </button>
+            )}
           </li>
         ))}
       </ul>
-      {all.length === 0 && <p className="lead">You removed everything on this page.</p>}
+      {all.length === 0 && (
+        <p className="lead">
+          {removed.size > 0 ? "You removed everything on this page." : "There are none of these."}
+        </p>
+      )}
       {address !== null && (
         <p className="more">
           <button type="button" className="plain" onClick={showOlder} aria-busy={loading}>

@@ -7,6 +7,7 @@ import { Devices } from "@/components/account/Devices";
 import { HistoryList } from "@/components/account/HistoryList";
 import { TwoFactor } from "@/components/account/TwoFactor";
 import { SiteHeader } from "@/components/common/SiteHeader";
+import { PRESETS } from "@/lib/demo";
 import { currentAccount, history } from "@/lib/session";
 
 export const metadata: Metadata = {
@@ -14,8 +15,12 @@ export const metadata: Metadata = {
   robots: { index: false },
 };
 
-export default async function HistoryPage() {
-  const [page, account] = await Promise.all([history(), currentAccount()]);
+type Query = Promise<{ show?: string }>;
+
+export default async function HistoryPage({ searchParams }: { searchParams: Query }) {
+  const { show } = await searchParams;
+  const only = PRESETS.find((preset) => preset.id === show);
+  const [page, account] = await Promise.all([history(only?.id), currentAccount()]);
   if (page === null) redirect("/signin");
   const { runs, older } = page;
   return (
@@ -30,10 +35,26 @@ export default async function HistoryPage() {
             Run a live demo
           </Link>
         </div>
-        {runs.length > 0 ? (
+        {runs.length > 0 || only ? (
           <>
             <p className="lead">Newest first. Open one to read its report.</p>
-            <HistoryList runs={runs} older={older} owner={account?.email} />
+            <nav className="filters" aria-label="Show only">
+              {[undefined, ...PRESETS].map((preset) => (
+                <Link
+                  key={preset?.id ?? "all"}
+                  href={preset ? `/history?show=${preset.id}` : "/history"}
+                  aria-current={preset === only ? "page" : undefined}
+                >
+                  {preset?.title ?? "All"}
+                </Link>
+              ))}
+            </nav>
+            <HistoryList
+              key={only?.id ?? "all"}
+              runs={runs}
+              older={older}
+              owner={account && `${account.email} ${only?.id ?? ""}`}
+            />
           </>
         ) : (
           <div className="empty">

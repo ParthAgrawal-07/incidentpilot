@@ -8,12 +8,19 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Annotated
+from typing import Annotated, Self
 from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import APIRouter, Cookie, Depends, Header, Query, Request, Response, status
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    StringConstraints,
+    model_validator,
+)
 
 from incidentpilot.api.accounts import (
     HISTORY,
@@ -93,8 +100,21 @@ class AppKey(BaseModel):
     uri: str = Field(description="The same key as an otpauth address, for a QR code.")
 
 
-class ListedRun(_Body):
-    run_id: UUID
+class ListedRuns(_Body):
+    """One run or several. The proxy lets 2 KB through, which is room for 40."""
+
+    run_id: UUID | None = None
+    run_ids: list[UUID] = Field(default=[], max_length=40)
+
+    @model_validator(mode="after")
+    def _names_a_run(self) -> Self:
+        if not self.ids():
+            msg = "name at least one run"
+            raise ValueError(msg)
+        return self
+
+    def ids(self) -> set[UUID]:
+        return {*self.run_ids, *([self.run_id] if self.run_id else [])}
 
 
 class ListedDevice(_Body):
@@ -317,9 +337,12 @@ async def history(
     response: Response,
     before: Before = None,
     limit: Annotated[int, Query(ge=1, le=100)] = HISTORY,
+    preset: Annotated[
+        str | None, Query(max_length=50, description="Only the demos of this failure.")
+    ] = None,
 ) -> list[HistoryEntry]:
     """The demos this person started, newest first. The ``Link`` header has the next page."""
-    entries, older = await accounts.history(person, limit, before)
+    entries, older = await accounts.history(person, limit, before, preset)
     link_next(request, response, older)
     return entries
 
@@ -329,9 +352,9 @@ async def history(
     status_code=status.HTTP_204_NO_CONTENT,
     responses=problem_responses(401, 404, 422),
 )
-async def remove_run(body: ListedRun, person: SignedIn, accounts: Accounts) -> None:
-    """Take a run off this person's history (ADR-0058). ``/account/runs/restore`` undoes it."""
-    _known(await accounts.remove_run(person, body.run_id))
+async def remove_runs(body: ListedRuns, person: SignedIn, accounts: Accounts) -> None:
+    """Take runs off this person's history (ADR-0058). ``/account/runs/restore`` undoes it."""
+    _known(await accounts.remove_runs(person, body.ids()))
 
 
 @router.post(
@@ -339,14 +362,14 @@ async def remove_run(body: ListedRun, person: SignedIn, accounts: Accounts) -> N
     status_code=status.HTTP_204_NO_CONTENT,
     responses=problem_responses(401, 404, 422),
 )
-async def restore_run(body: ListedRun, person: SignedIn, accounts: Accounts) -> None:
-    """Put a removed run back where it was in the history."""
-    _known(await accounts.restore_run(person, body.run_id))
+async def restore_runs(body: ListedRuns, person: SignedIn, accounts: Accounts) -> None:
+    """Put removed runs back where they were in the history."""
+    _known(await accounts.restore_runs(person, body.ids()))
 
 
 def _known(found: bool) -> None:
     if not found:
-        raise ProblemError(404, "run-not-listed", "This run is not in your history", None)
+        raise ProblemError(404, "run-not-listed", "This is not in your history", None)
 
 
 @router.post(

@@ -32,3 +32,5 @@ it back, and approving or rejecting a fix is a decision on the record, not a set
 ## Consequences
 - A removed run still takes its space until the account is deleted.
 - The report of a removed run can be opened by anyone who has its link, as before (ADR-0035).
+- Added 2026-12-29: several runs can be removed in one request, up to 40, and one Undo puts them all back.
+  A request that names runs of someone else as well changes only the person's own.

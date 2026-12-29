@@ -39,8 +39,10 @@ export interface HistoryPage {
   older: string | null;
 }
 
-export async function history(): Promise<HistoryPage | null> {
-  const response = await ask("/v1/account/runs");
+/** ``preset``: only the investigations of that failure. */
+export async function history(preset?: string): Promise<HistoryPage | null> {
+  const only = preset ? `?preset=${encodeURIComponent(preset)}` : "";
+  const response = await ask(`/v1/account/runs${only}`);
   if (!response) return null;
   const runs = (await response.json()) as HistoryEntry[];
   return { runs, older: nextPage(response.headers.get("link")) };

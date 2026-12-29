@@ -172,8 +172,23 @@ async def test_a_run_can_be_taken_off_the_history_and_put_back(
     assert (await ada.post("/v1/account/runs/restore", json=body)).status_code == 204
     assert await listed() == [newest, oldest]  # back in its old place
 
+    both = {"run_ids": [newest, oldest, str(uuid4())]}
+    assert (await ada.post("/v1/account/runs/remove", json=both)).status_code == 204
+    assert await listed() == []
+    assert (await ada.post("/v1/account/runs/restore", json=both)).status_code == 204
+    assert await listed() == [newest, oldest]
+
+    only = await ada.get("/v1/account/runs", params={"preset": "charges-fail", "limit": 1})
+    assert [entry["run_id"] for entry in only.json()] == [newest]
+    assert "link" not in only.headers  # the other one is of another kind
+
     unknown = await ada.post("/v1/account/runs/remove", json={"run_id": str(uuid4())})
     assert unknown.status_code == 404
+    bad: list[dict[str, Any]] = [{}, {"run_ids": []}, {"run_ids": [str(uuid4())] * 41}]
+    for nothing in bad:
+        assert (await ada.post("/v1/account/runs/remove", json=nothing)).status_code == 422
+    most = json.dumps({"run_ids": [str(uuid4()) for _ in range(40)]}, separators=(",", ":"))
+    assert len(most) <= 2000  # what the public proxy lets through (Caddyfile)
     async with site.browser() as stranger:
         for path in ("remove", "restore"):
             answer = await stranger.post(f"/v1/account/runs/{path}", json=body)
