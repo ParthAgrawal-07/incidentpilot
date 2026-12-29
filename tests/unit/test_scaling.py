@@ -142,14 +142,14 @@ async def test_a_stopping_worker_lets_the_run_finish_within_the_drain_time() -> 
     finished, status, queue, _ = await drained(drain_s=5.0)
     assert finished == 1
     assert status is RunStatus.SUCCEEDED
-    assert not queue.pending
+    assert await queue.waiting() == 0
 
 
 async def test_a_run_longer_than_the_drain_time_goes_back_to_the_queue() -> None:
     finished, status, queue, recorder = await drained(drain_s=0.01)
     assert finished == 0
     assert status is not RunStatus.SUCCEEDED
-    assert len(queue.pending) == 1
+    assert await queue.waiting() == 1
     assert recorder.running == 0
 
 

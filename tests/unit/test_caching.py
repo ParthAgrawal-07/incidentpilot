@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -13,8 +15,15 @@ from pydantic import BaseModel, JsonValue
 from incidentpilot.adapters.cache import InMemoryCache
 from incidentpilot.adapters.fake_llm import FakeLLM
 from incidentpilot.config import Optimization, Settings
-from incidentpilot.domain.llm import LLMRequest, LLMTask, LLMUnavailableError, Message, TokenUsage
-from incidentpilot.domain.tools import ToolItem, ToolResult
+from incidentpilot.domain.llm import (
+    LLMRequest,
+    LLMResponse,
+    LLMTask,
+    LLMUnavailableError,
+    Message,
+    TokenUsage,
+)
+from incidentpilot.domain.tools import ToolItem, ToolResult, ToolSpec
 from incidentpilot.orchestrator.caching import (
     CachingLLMClient,
     CachingTools,
@@ -277,3 +286,59 @@ def test_the_cache_is_built_only_in_v2() -> None:
     assert cached_tools(tools, v1, None) is tools
     assert isinstance(cached_llm(llm, v2, InMemoryCache()), CachingLLMClient)
     assert isinstance(cached_tools(tools, v2, InMemoryCache()), CachingTools)
+
+
+async def test_the_same_question_asked_at_once_is_paid_for_once() -> None:
+    cache, go = InMemoryCache(), asyncio.Event()
+    asked: list[object] = []
+
+    class Slow(FakeLLM):
+        async def complete[T: BaseModel](self, request: LLMRequest[T]) -> LLMResponse[T]:
+            asked.append(request)
+            await go.wait()
+            return await super().complete(request)
+
+    llm = CachingLLMClient(Slow(responder=lambda r: {"answer": "x"}), cache, 60)
+    calls = [asyncio.create_task(llm.complete(request())) for _ in range(4)]
+    other = asyncio.create_task(llm.complete(request("something else")))
+    await asyncio.sleep(0.01)
+    go.set()
+    first, *rest = await asyncio.gather(*calls)
+    await other
+    assert len(asked) == 2
+    assert {reply.value.answer for reply in (first, *rest)} == {"x"}
+    assert sum(a.cost_usd for reply in rest for a in reply.attempts) == 0
+    assert await cache.counters() == {"llm_miss": 2, "llm_hit": 3}
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+async def test_when_the_first_call_fails_the_others_ask_for_themselves(cancelled: bool) -> None:
+    calls = 0
+    started = asyncio.Event()
+
+    class Flaky:
+        async def list_tools(self) -> tuple[ToolSpec, ...]:
+            return ()
+
+        async def call(self, tool: str, arguments: Mapping[str, JsonValue]) -> ToolResult:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                started.set()
+                await asyncio.sleep(3600 if cancelled else 0.01)
+                raise RuntimeError
+            return LOGS
+
+    tools = CachingTools(Flaky(), InMemoryCache(), 60)
+    first = asyncio.create_task(tools.call("search_logs", WINDOW))
+    await started.wait()
+    others = [asyncio.create_task(tools.call("search_logs", WINDOW)) for _ in range(2)]
+    await asyncio.sleep(0)
+    if cancelled:
+        first.cancel()
+    with pytest.raises(asyncio.CancelledError if cancelled else RuntimeError):
+        await first
+    async with asyncio.timeout(1):
+        assert len(await asyncio.gather(*others)) == 2
+        await tools.call("search_logs", WINDOW)
+    assert calls in (2, 3)  # nobody waits any more, and the next one finds the answer

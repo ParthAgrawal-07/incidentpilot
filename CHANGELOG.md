@@ -41,6 +41,11 @@ The first complete release: six one-week sprints, 34 architecture decisions.
 - The live event stream no longer breaks when a run is quiet for 5 s (ADR-0052).
 
 ### Changed
+- **Critical alerts go first** (ADR-0069): when investigations wait, the ones for critical alerts are
+  started before the others, and after three of them one of the others gets its turn.
+- Two steps that ask the same question at the same moment share one tool or model call (ADR-0069).
+- **A daily clean-up** (ADR-0069): ended sessions and step results of deleted runs are cleared away.
+  `INCIDENTPILOT_KEEP_RUNS_DAYS` also deletes old runs; it is off by default.
 - A Postgres pool now opens at most 10 connections (4 for accounts and incident memory) instead of
   15 and 12, so that several API processes and workers cannot use up the server's 100.
 - **Time limits and circuit breakers** (ADR-0052): requests, Postgres and Redis calls end after a

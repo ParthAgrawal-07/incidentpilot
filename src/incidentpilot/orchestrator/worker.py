@@ -15,7 +15,7 @@ import socket
 import time
 from collections.abc import Awaitable, Callable
 
-from incidentpilot.domain.memory import past_incident
+from incidentpilot.domain.memory import is_urgent, past_incident
 from incidentpilot.domain.notify import notice_of
 from incidentpilot.domain.ports.heartbeat import Heartbeats
 from incidentpilot.domain.ports.incident_memory import IncidentMemory
@@ -31,6 +31,8 @@ logger = logging.getLogger("incidentpilot.worker")
 
 MOST_FAILURES = 3
 """A run that breaks its worker this often is given up, so it cannot do so for ever (ADR-0065)."""
+
+UPKEEP_EVERY_S = 24 * 3600.0
 
 
 def default_worker_id() -> str:
@@ -65,6 +67,7 @@ class Worker:
         public_url: str | None = None,
         heartbeats: Heartbeats | None = None,
         worker_id: str | None = None,
+        upkeep: Callable[[], Awaitable[object]] | None = None,
     ) -> None:
         renew = lease_ttl_s / 3 if renew_every_s is None else renew_every_s
         if lease_ttl_s <= 0:
@@ -89,6 +92,8 @@ class Worker:
         self.public_url = public_url
         self.heartbeats = heartbeats
         self.worker_id = worker_id or default_worker_id()
+        self.upkeep = upkeep
+        """Clears away what is no longer needed, at start and then once a day (ADR-0069)."""
 
     async def submit(self, run: Run) -> None:
         """Checkpoint a new run, then queue it. Saving first means a queued id always loads."""
@@ -97,7 +102,7 @@ class Worker:
             await self.store.dispatch(self.queue, run.id)
         else:
             await self.store.save_run(run)
-            await self.queue.enqueue(run.id)
+            await self.queue.enqueue(run.id, urgent=is_urgent(run))
 
     async def run_once(self) -> Run | None:
         """Claim one run and execute it. Returns the run as it ended, or None if none ran."""
@@ -198,7 +203,7 @@ class Worker:
         checkpoint instead of waiting for the lease to expire (ADR-0049).
         """
         finished = 0
-        next_recovery = self.monotonic()
+        next_recovery = next_upkeep = self.monotonic()
         beating = asyncio.create_task(self._beat_until(stop), name="worker-heartbeat")
         try:
             while not stop.is_set():
@@ -210,6 +215,9 @@ class Worker:
                         if recovered:
                             logger.info("put %d abandoned run(s) back on the queue", len(recovered))
                         next_recovery = self.monotonic() + self.lease_ttl_s
+                    if self.monotonic() >= next_upkeep:
+                        next_upkeep = self.monotonic() + UPKEEP_EVERY_S  # also after a failure
+                        await self._tidy()
                     if await self._once_or_drain(stop, drain_s) is not None:
                         finished += 1
                 except Exception:
@@ -220,6 +228,14 @@ class Worker:
             await asyncio.gather(beating, return_exceptions=True)
             await self._gone()
         return finished
+
+    async def _tidy(self) -> None:
+        if self.upkeep is None:
+            return
+        try:
+            await self.upkeep()
+        except Exception:
+            logger.warning("could not clear old rows away; trying again tomorrow", exc_info=True)
 
     async def _once_or_drain(self, stop: asyncio.Event, drain_s: float) -> Run | None:
         work = asyncio.create_task(self.run_once(), name="worker-run")

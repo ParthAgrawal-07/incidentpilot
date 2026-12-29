@@ -52,6 +52,7 @@ from incidentpilot.adapters.postgres import (
 )
 from incidentpilot.adapters.postgres.accounts import PostgresAccountStore
 from incidentpilot.adapters.postgres.audit import PostgresAuditLog
+from incidentpilot.adapters.postgres.cleanup import clean_up
 from incidentpilot.adapters.postgres.flags import PostgresFlagStore
 from incidentpilot.adapters.redis_cache import RedisCache
 from incidentpilot.adapters.redis_client import redis_client
@@ -289,6 +290,10 @@ async def worker_runtime(
         scheduler = DagScheduler(
             handlers, store, events or LoggingEventSink(), SystemClock(), concurrency=concurrency
         )
+
+        async def upkeep() -> None:
+            await clean_up(engine, SystemClock().now(), keep_runs_days=resolved.keep_runs_days)
+
         async with notifier(resolved) as notify:
             yield Worker(
                 RedisRunQueue(redis),
@@ -299,6 +304,7 @@ async def worker_runtime(
                 notifier=notify,
                 public_url=resolved.public_url,
                 heartbeats=worker_heartbeats(redis, resolved),
+                upkeep=upkeep,
             )
     finally:
         await redis.aclose()

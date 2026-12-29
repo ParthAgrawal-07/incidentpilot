@@ -97,7 +97,7 @@ async def test_a_new_run_is_saved_and_queued_to_be_planned(
     assert body["prompts"] == []  # no model was called yet
     assert body["budget"]["max_steps"] == 10
     assert [(s["id"], s["action"]) for s in body["steps"]] == [("plan", "planner")]
-    assert list(env.queue.pending) == list(env.store.runs) == [UUID(body["id"])]
+    assert list(env.queue.urgent) == list(env.store.runs) == [UUID(body["id"])]
 
 
 async def test_the_same_key_returns_the_same_run_and_queues_it_once(
@@ -110,7 +110,7 @@ async def test_the_same_key_returns_the_same_run_and_queues_it_once(
     assert again.status_code == 200
     assert again.headers["idempotent-replayed"] == "true"
     assert again.json()["id"] == first.json()["id"]
-    assert len(env.queue.pending) == 1
+    assert await env.queue.waiting() == 1
 
 
 async def test_a_key_reused_for_another_request_is_refused(client: httpx.AsyncClient) -> None:
@@ -326,7 +326,7 @@ async def test_the_same_alert_sent_again_starts_nothing_new(
     again = (await post_hook(client, payload())).json()["alerts"][0]
 
     assert again == {**first, "duplicate": True}
-    assert len(env.queue.pending) == 1
+    assert await env.queue.waiting() == 1
 
 
 async def test_the_same_alert_firing_again_later_starts_a_new_run(
@@ -353,7 +353,7 @@ async def test_resolved_and_unusable_alerts_are_ignored(
     outcomes = response.json()["alerts"]
     assert [o["ignored"] for o in outcomes] == ["resolved", "no alertname or service label", None]
     assert len(outcomes[2]["fingerprint"]) == 16
-    assert len(env.queue.pending) == 1
+    assert await env.queue.waiting() == 1
 
 
 @pytest.mark.parametrize(

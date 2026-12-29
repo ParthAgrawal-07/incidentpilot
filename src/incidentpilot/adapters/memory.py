@@ -13,7 +13,7 @@ from incidentpilot.domain.flags import Flag
 from incidentpilot.domain.models import Incident
 from incidentpilot.domain.paging import Mark
 from incidentpilot.domain.ports.event_log import LoggedEvent
-from incidentpilot.domain.ports.run_queue import Claim
+from incidentpilot.domain.ports.run_queue import MOST_URGENT_IN_A_ROW, Claim
 from incidentpilot.domain.run import Run, StepResult
 
 
@@ -135,6 +135,9 @@ class InMemoryRunQueue:
         new_token: Callable[[], str] = lambda: uuid4().hex,
     ) -> None:
         self.pending: deque[UUID] = deque()
+        self.urgent: deque[UUID] = deque()
+        self._urgent_ids: set[UUID] = set()
+        self._in_a_row = 0
         self.processing: list[UUID] = []
         self.leases: dict[UUID, tuple[str, float]] = {}
         self.lost: dict[UUID, int] = {}
@@ -142,21 +145,34 @@ class InMemoryRunQueue:
         self._new_token = new_token
         self._arrived = asyncio.Event()
 
-    async def enqueue(self, run_id: UUID) -> None:
-        self.pending.append(run_id)
+    async def enqueue(self, run_id: UUID, *, urgent: bool = False) -> None:
+        if urgent:
+            self._urgent_ids.add(run_id)
+        self._line(run_id).append(run_id)
         self._arrived.set()
 
+    def _line(self, run_id: UUID) -> deque[UUID]:
+        return self.urgent if run_id in self._urgent_ids else self.pending
+
+    def _next(self) -> UUID | None:
+        others_turn = self._in_a_row >= MOST_URGENT_IN_A_ROW and self.pending
+        if self.urgent and not others_turn:
+            self._in_a_row += 1
+            return self.urgent.popleft()
+        self._in_a_row = 0
+        return self.pending.popleft() if self.pending else None
+
     async def claim(self, ttl_s: float, wait_s: float) -> Claim | None:
-        if not self.pending and wait_s > 0:
+        if not (self.pending or self.urgent) and wait_s > 0:
             self._arrived.clear()
             try:
                 async with asyncio.timeout(wait_s):
                     await self._arrived.wait()
             except TimeoutError:
                 return None
-        if not self.pending:
+        run_id = self._next()
+        if run_id is None:
             return None
-        run_id = self.pending.popleft()
         if self._holder(run_id) is not None:
             return None  # a duplicate of a run another worker holds; that worker finishes it
         self.processing.append(run_id)
@@ -174,6 +190,7 @@ class InMemoryRunQueue:
         if not self._let_go(claim):
             return False
         self.lost.pop(claim.run_id, None)
+        self._urgent_ids.discard(claim.run_id)
         return True
 
     def _let_go(self, claim: Claim) -> bool:
@@ -186,7 +203,7 @@ class InMemoryRunQueue:
     async def release(self, claim: Claim) -> bool:
         if not self._let_go(claim):
             return False
-        self.pending.appendleft(claim.run_id)
+        self._line(claim.run_id).appendleft(claim.run_id)
         self._arrived.set()
         return True
 
@@ -196,13 +213,13 @@ class InMemoryRunQueue:
             self.processing.remove(run_id)
             self.leases.pop(run_id, None)
             self.lost[run_id] = self.lost.get(run_id, 0) + 1
-            self.pending.append(run_id)
+            self._line(run_id).append(run_id)
         if expired:
             self._arrived.set()
         return expired
 
     async def waiting(self) -> int:
-        return len(self.pending)
+        return len(self.urgent) + len(self.pending)
 
     def _holder(self, run_id: UUID) -> str | None:
         """Token of the live lease on a run, or None when there is none or it expired."""

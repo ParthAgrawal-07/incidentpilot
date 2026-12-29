@@ -14,14 +14,19 @@ nothing. Keys are the SHA-256 of a canonical JSON of everything that decides the
 A hit is a ``hit`` on the current span and adds one to ``<layer>_hit``; a miss adds to
 ``<layer>_miss``. A cached model reply is returned with zero usage and cost, so the run's
 budget is not charged for it. Failures are never cached, and a cache that fails is skipped.
+
+Steps run side by side, so two can ask the same at the same moment. The second then waits for the
+first and takes its answer from the cache (``Asking``) instead of paying for it again.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from typing import Any
 
 from opentelemetry import trace
@@ -79,6 +84,33 @@ async def _put(cache: Cache, key: str, value: str, ttl_s: float) -> None:
         logger.warning("cache write failed", exc_info=True)
 
 
+class Asking:
+    """Which keys are being worked out right now, in this process."""
+
+    def __init__(self) -> None:
+        self._keys: dict[str, asyncio.Event] = {}
+
+    async def another(self, key: str) -> bool:
+        """False when nobody is working on the key. Otherwise True, once they are done."""
+        done = self._keys.get(key)
+        if done is None:
+            return False
+        await done.wait()
+        return True
+
+    @asynccontextmanager
+    async def first(self, key: str) -> AsyncIterator[None]:
+        """Others who ask for the key wait until this ends, however it ends. After a failure they
+        all ask for themselves at once, as they would without this."""
+        done = self._keys.setdefault(key, asyncio.Event())
+        try:
+            yield
+        finally:
+            if self._keys.get(key) is done:
+                del self._keys[key]
+            done.set()
+
+
 class CachingTools:
     """A ToolPort that answers repeated, window-pinned calls from the cache."""
 
@@ -86,6 +118,7 @@ class CachingTools:
         self._inner = inner
         self._cache = cache
         self._ttl_s = ttl_s
+        self._asking = Asking()
 
     async def list_tools(self) -> tuple[ToolSpec, ...]:
         return await self._inner.list_tools()
@@ -94,19 +127,27 @@ class CachingTools:
         if not cacheable_tool_call(tool, arguments):
             return await self._inner.call(tool, arguments)
         key = cache_key(TOOL_LAYER, {"tool": tool, "arguments": dict(arguments)})
-        cached = await _get(self._cache, key)
-        if cached is not None:
-            try:
-                result = ToolResult.model_validate_json(cached)
-            except ValidationError:
-                logger.warning("unreadable cached result for %s; calling through", tool)
-            else:
-                await _record(self._cache, TOOL_LAYER, hit=True)
-                return result
-        await _record(self._cache, TOOL_LAYER, hit=False)
-        result = await self._inner.call(tool, arguments)
-        await _put(self._cache, key, result.model_dump_json(), self._ttl_s)
+        held = await self._held(key, tool)
+        if held is None and await self._asking.another(key):
+            held = await self._held(key, tool)
+        if held is not None:
+            await _record(self._cache, TOOL_LAYER, hit=True)
+            return held
+        async with self._asking.first(key):  # no await before this, or two could be first
+            await _record(self._cache, TOOL_LAYER, hit=False)
+            result = await self._inner.call(tool, arguments)
+            await _put(self._cache, key, result.model_dump_json(), self._ttl_s)
         return result
+
+    async def _held(self, key: str, tool: str) -> ToolResult | None:
+        cached = await _get(self._cache, key)
+        if cached is None:
+            return None
+        try:
+            return ToolResult.model_validate_json(cached)
+        except ValidationError:
+            logger.warning("unreadable cached result for %s; calling through", tool)
+            return None
 
 
 class CachingLLMClient:
@@ -117,6 +158,7 @@ class CachingLLMClient:
         self._cache = cache
         self._ttl_s = ttl_s
         self._namespace = namespace
+        self._asking = Asking()
 
     def key(self, request: LLMRequest[Any]) -> str:
         schema = request.schema_
@@ -136,24 +178,33 @@ class CachingLLMClient:
 
     async def complete[T: BaseModel](self, request: LLMRequest[T]) -> LLMResponse[T]:
         key = self.key(request)
-        cached = await _get(self._cache, key)
-        if cached is not None:
-            try:
-                stored = json.loads(cached)
-                value = request.schema_.model_validate(stored["value"])
-                model = str(stored["model"])
-            except (ValueError, KeyError, TypeError, ValidationError):
-                logger.warning("unreadable cached reply for %s; calling through", request.task)
-            else:
-                await _record(self._cache, LLM_LAYER, hit=True)
-                return LLMResponse[T](
-                    value=value, model=model, attempts=(Attempt(model=model, outcome="ok"),)
-                )
-        await _record(self._cache, LLM_LAYER, hit=False)
-        response = await self._inner.complete(request)
-        payload = {"model": response.model, "value": response.value.model_dump(mode="json")}
-        await _put(self._cache, key, json.dumps(payload), self._ttl_s)
+        held = await self._held(key, request)
+        if held is None and await self._asking.another(key):
+            held = await self._held(key, request)
+        if held is not None:
+            await _record(self._cache, LLM_LAYER, hit=True)
+            return held
+        async with self._asking.first(key):  # no await before this, or two could be first
+            await _record(self._cache, LLM_LAYER, hit=False)
+            response = await self._inner.complete(request)
+            payload = {"model": response.model, "value": response.value.model_dump(mode="json")}
+            await _put(self._cache, key, json.dumps(payload), self._ttl_s)
         return response
+
+    async def _held[T: BaseModel](self, key: str, request: LLMRequest[T]) -> LLMResponse[T] | None:
+        cached = await _get(self._cache, key)
+        if cached is None:
+            return None
+        try:
+            stored = json.loads(cached)
+            value = request.schema_.model_validate(stored["value"])
+            model = str(stored["model"])
+        except (ValueError, KeyError, TypeError, ValidationError):
+            logger.warning("unreadable cached reply for %s; calling through", request.task)
+            return None
+        return LLMResponse[T](
+            value=value, model=model, attempts=(Attempt(model=model, outcome="ok"),)
+        )
 
 
 def prometheus_text(counters: Mapping[str, int]) -> str:
