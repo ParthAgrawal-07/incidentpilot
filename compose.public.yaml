@@ -9,7 +9,7 @@ services:
       # Accounts (ADR-0038) are on when .env has INCIDENTPILOT_COGNITO_CLIENT_ID.
 
   proxy:
-    image: caddy:2.10-alpine
+    image: caddy:2.11-alpine
     environment:
       # The public DNS name of this VM. Caddy gets and renews its TLS certificate.
       PUBLIC_HOST: ${PUBLIC_HOST:?set PUBLIC_HOST in .env}
