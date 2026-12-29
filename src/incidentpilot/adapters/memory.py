@@ -137,6 +137,7 @@ class InMemoryRunQueue:
         self.pending: deque[UUID] = deque()
         self.processing: list[UUID] = []
         self.leases: dict[UUID, tuple[str, float]] = {}
+        self.lost: dict[UUID, int] = {}
         self._monotonic = monotonic
         self._new_token = new_token
         self._arrived = asyncio.Event()
@@ -161,7 +162,7 @@ class InMemoryRunQueue:
         self.processing.append(run_id)
         token = self._new_token()
         self.leases[run_id] = (token, self._monotonic() + ttl_s)
-        return Claim(run_id=run_id, token=token)
+        return Claim(run_id=run_id, token=token, lost=self.lost.get(run_id, 0))
 
     async def renew(self, claim: Claim, ttl_s: float) -> bool:
         if self._holder(claim.run_id) != claim.token:
@@ -170,6 +171,12 @@ class InMemoryRunQueue:
         return True
 
     async def complete(self, claim: Claim) -> bool:
+        if not self._let_go(claim):
+            return False
+        self.lost.pop(claim.run_id, None)
+        return True
+
+    def _let_go(self, claim: Claim) -> bool:
         if self._holder(claim.run_id) != claim.token:
             return False
         del self.leases[claim.run_id]
@@ -177,7 +184,7 @@ class InMemoryRunQueue:
         return True
 
     async def release(self, claim: Claim) -> bool:
-        if not await self.complete(claim):
+        if not self._let_go(claim):
             return False
         self.pending.appendleft(claim.run_id)
         self._arrived.set()
@@ -188,10 +195,14 @@ class InMemoryRunQueue:
         for run_id in expired:
             self.processing.remove(run_id)
             self.leases.pop(run_id, None)
+            self.lost[run_id] = self.lost.get(run_id, 0) + 1
             self.pending.append(run_id)
         if expired:
             self._arrived.set()
         return expired
+
+    async def waiting(self) -> int:
+        return len(self.pending)
 
     def _holder(self, run_id: UUID) -> str | None:
         """Token of the live lease on a run, or None when there is none or it expired."""

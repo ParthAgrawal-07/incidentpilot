@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from functools import partial
+from uuid import UUID
 
 import httpx
 from fastapi import FastAPI
@@ -76,10 +77,11 @@ from incidentpilot.api.flags import FeatureFlags
 from incidentpilot.api.limits import ApiLimits, Group
 from incidentpilot.api.service import Probe
 from incidentpilot.config import Environment, Optimization, Settings
+from incidentpilot.domain.access import Action
 from incidentpilot.domain.audit import AuditEvent, Outcome
 from incidentpilot.domain.budget import Budget
 from incidentpilot.domain.flags import DEFAULTS, Flag
-from incidentpilot.domain.memory import RESOLVED, past_incident
+from incidentpilot.domain.memory import RESOLVED, alert_of, past_incident
 from incidentpilot.domain.ports.audit_log import AuditLog
 from incidentpilot.domain.ports.cache import Cache
 from incidentpilot.domain.ports.change_request import ChangeRequestPort
@@ -97,6 +99,7 @@ from incidentpilot.domain.ports.request_counter import RequestCounter
 from incidentpilot.domain.ports.run_queue import RunQueue
 from incidentpilot.domain.ports.state_store import StateStore
 from incidentpilot.domain.ports.tool_port import ToolPort
+from incidentpilot.domain.run import Run, RunStatus
 from incidentpilot.domain.services import IncidentService
 from incidentpilot.mcp_servers.repo_runbook import load_runbooks, section_document
 from incidentpilot.orchestrator import DagScheduler, StepHandler, Worker
@@ -222,6 +225,43 @@ async def feature_flags(
         held = await store.read()
         return {flag: (held.get(flag, on), flag in held) for flag, on in DEFAULTS.items()}
     finally:
+        await engine.dispose()
+
+
+async def failed_runs(again: UUID | None = None, settings: Settings | None = None) -> list[Run]:
+    """The newest failed runs (ADR-0065). With ``again``, start that one's alert as a new run and
+    return only the new run. Asking twice within a day starts it once."""
+    resolved = settings or Settings()
+    if resolved.database_url is None:
+        msg = "INCIDENTPILOT_DATABASE_URL is not set, so no failed runs are kept"
+        raise RuntimeError(msg)
+    engine = create_engine(resolved.database_url.get_secret_value(), pool_size=1)
+    redis = redis_client(resolved.redis_url.get_secret_value())
+    try:
+        store = PostgresStateStore(engine)
+        if again is None:
+            return await store.newest(RunStatus.FAILED, limit=20)
+        run = await store.load_run(again)
+        alert = alert_of(run) if run is not None and run.status is RunStatus.FAILED else None
+        if run is None or alert is None:
+            msg = f"{again} is not a failed run"
+            raise LookupError(msg)
+        runs = RunService(store, RedisRunQueue(redis), RedisIdempotencyStore(redis), SystemClock())
+        started = await runs.start(alert, f"again:{run.id}", run.budget)
+        if started.created:
+            await PostgresAuditLog(engine).record(
+                AuditEvent(
+                    at=SystemClock().now(),
+                    actor="command line",
+                    action=Action.START_RUNS,
+                    target=f"run:{started.run.id}",
+                    outcome=Outcome.ALLOWED,
+                    detail=f"again, after run:{run.id} failed",
+                )
+            )
+        return [started.run]
+    finally:
+        await redis.aclose()
         await engine.dispose()
 
 
@@ -581,6 +621,7 @@ async def api_runtime(
             probes=probes,
             heartbeats=beats,
             flags=flags,
+            most_waiting=resolved.most_waiting_runs,
         )
 
 

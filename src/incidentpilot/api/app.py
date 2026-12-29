@@ -34,7 +34,7 @@ from incidentpilot.api.demo import (
     KeyRefusedError,
     UnknownPresetError,
 )
-from incidentpilot.api.events import run_events
+from incidentpilot.api.events import MOST_STREAMS, StreamCount, run_events
 from incidentpilot.api.limits import VISITOR, ApiLimits, RateLimitMiddleware
 from incidentpilot.api.paging import Before, link_next
 from incidentpilot.api.problems import ProblemError, install_problem_handlers, problem_responses
@@ -53,6 +53,7 @@ from incidentpilot.api.schemas import (
 from incidentpilot.api.server import until_stopping
 from incidentpilot.api.service import (
     KeyReusedError,
+    QueueFullError,
     RequestInProgressError,
     RunNotFoundError,
     RunService,
@@ -105,6 +106,16 @@ def get_service(request: Request) -> RunService:
     return service
 
 
+def queue_full() -> ProblemError:
+    return ProblemError(
+        503,
+        "queue-full",
+        "Too many investigations are waiting",
+        "try again in a minute",
+        headers={"Retry-After": "60"},
+    )
+
+
 Service = Annotated[RunService, Depends(get_service)]
 
 
@@ -139,6 +150,7 @@ def create_app(
     open_starts: bool = True,
     limits: ApiLimits | None = None,
     request_timeout_s: float = REQUEST_TIMEOUT_S,
+    most_streams: int = MOST_STREAMS,
 ) -> FastAPI:
     """The API. Pass ``service`` directly (tests) or set ``app.state.service`` in ``lifespan``.
 
@@ -161,6 +173,7 @@ def create_app(
     app.state.demo = demo
     app.state.accounts = accounts
     app.state.limits = limits
+    app.state.streams = StreamCount(most_streams)
     app.state.stopping = asyncio.Event()  # set by the server when it stops (ADR-0063)
     app.add_middleware(CompressionMiddleware)
     app.add_middleware(DeadlineMiddleware, timeout_s=request_timeout_s)
@@ -259,6 +272,8 @@ def create_app(
             )
         try:
             started = await svc.start(body.alert, f"run:{key}", body.budget)
+        except QueueFullError as exc:
+            raise queue_full() from exc
         except KeyReusedError as exc:
             raise ProblemError(
                 422, "idempotency-key-reused", "Key used for another request", str(exc)
@@ -340,6 +355,17 @@ def create_app(
                 503, "events-disabled", "Run events are not kept on this server", None
             )
 
+        streams: StreamCount = request.app.state.streams
+        if streams.full:
+            # The run page then asks for the report every few seconds instead.
+            raise ProblemError(
+                503,
+                "too-many-streams",
+                "Too many people are watching live",
+                "read the run and its report instead",
+                headers={"Retry-After": "60"},
+            )
+
         async def status(rid: UUID) -> RunStatus:
             return (await _load(svc, rid)).status
 
@@ -352,7 +378,7 @@ def create_app(
             disconnected=request.is_disconnected,
         )
         return StreamingResponse(
-            until_stopping(stream, request.app.state.stopping),
+            streams.counted(until_stopping(stream, request.app.state.stopping)),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
@@ -472,7 +498,11 @@ def create_app(
                 "The request is not valid",
                 f"not an Alertmanager webhook payload: {exc.error_count()} error(s)",
             ) from exc
-        result = WebhookResult(alerts=await svc.from_alertmanager(payload))
+        try:
+            result = WebhookResult(alerts=await svc.from_alertmanager(payload))
+        except QueueFullError as exc:
+            # Alertmanager sends the group again. Alerts that did start a run do not start another.
+            raise queue_full() from exc
         for alert in result.alerts:
             if alert.run_id is not None and not alert.duplicate:
                 await audit(

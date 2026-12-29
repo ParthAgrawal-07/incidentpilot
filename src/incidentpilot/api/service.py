@@ -53,6 +53,10 @@ class RequestInProgressError(Exception):
     """The idempotency key's first request is still being saved."""
 
 
+class QueueFullError(Exception):
+    """Too many runs wait already; a new one would only wait longer (ADR-0065)."""
+
+
 @dataclass(frozen=True)
 class Started:
     run: Run
@@ -82,6 +86,7 @@ class RunService:
         probes: Mapping[str, Probe] | None = None,
         heartbeats: Heartbeats | None = None,
         flags: FeatureFlags | None = None,
+        most_waiting: int = 0,
     ) -> None:
         self.store = store
         self.queue = queue
@@ -106,6 +111,8 @@ class RunService:
         """Who started runs and decided fixes (ADR-0048); None records nothing."""
         self.flags = flags or FeatureFlags()
         """What is switched on right now (ADR-0060)."""
+        self.most_waiting = most_waiting
+        """How many runs may wait for a worker before new ones are refused; 0: any number."""
         self.alerts_start_runs = alerts_start_runs
         """False on a public demo server: each demo raises its own alert (ADR-0036)."""
 
@@ -120,8 +127,9 @@ class RunService:
         """Save and queue a run for the alert, unless ``key`` already started one. The worker
         that takes it plans it first (ADR-0051), so this never waits for a model.
 
-        Raises KeyReusedError when the key started a run for a different request, and
-        RequestInProgressError while the key's first request is still being saved. With
+        Raises KeyReusedError when the key started a run for a different request,
+        RequestInProgressError while the key's first request is still being saved, and
+        QueueFullError, which forgets the key, when too many runs wait already. With
         ``model_key`` every model call of the run, planning included, uses that API key.
         """
         if model_key is not None and self.own_keys is None:
@@ -136,6 +144,8 @@ class RunService:
             return await self._replay(key, held, digest)
         saved = False
         try:
+            if self.most_waiting and await self.queue.waiting() >= self.most_waiting:
+                raise QueueFullError
             if model_key is not None and self.own_keys is not None:
                 await self.own_keys.put(run.id, model_key)  # before a worker can claim it
             if isinstance(self.store, DurableStateStore):

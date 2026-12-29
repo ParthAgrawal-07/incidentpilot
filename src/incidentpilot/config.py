@@ -201,6 +201,12 @@ class Settings(BaseSettings):
         ge=0,
         description="Alertmanager webhook requests per caller and minute. 0: no limit.",
     )
+    most_waiting_runs: int = Field(
+        default=100,
+        ge=0,
+        description="Runs that may wait for a worker before new ones are answered with 503"
+        " (INCIDENTPILOT_MOST_WAITING_RUNS, ADR-0065). 0: any number.",
+    )
     audit_max_events: int = Field(
         default=10_000, ge=100, description="Audit events kept in memory when there is no database."
     )

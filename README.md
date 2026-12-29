@@ -158,6 +158,7 @@ pipeline with a scripted model and Groq's base-plan rate limits simulated
 | Errors grouped in Sentry, on its free plan and with nothing about people in them | [0062](docs/adr/0062-error-tracking-with-sentry.md) |
 | The API ends live streams and puts the demo shop back before it stops | [0063](docs/adr/0063-the-api-stops-in-good-order.md) |
 | A broken part of a page stays small, and pages back off while the server is down | [0064](docs/adr/0064-the-site-recovers-by-itself.md) |
+| New runs are refused when too many wait, and failed runs can be started again | [0065](docs/adr/0065-refuse-early-and-keep-failed-runs.md) |
 | Two-factor sign-in with an authenticator app | [0061](docs/adr/0061-two-factor-with-an-authenticator-app.md) |
 | Row level security: the database itself keeps people's rows apart | [0059](docs/adr/0059-row-level-security-for-accounts.md) |
 | Take an investigation off your history, with Undo | [0058](docs/adr/0058-undo-instead-of-are-you-sure.md) |

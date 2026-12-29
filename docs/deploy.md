@@ -211,6 +211,20 @@ Each caller may send 600 reads and 60 writes a minute, and gets 429 after that. 
 with `INCIDENTPILOT_RATE_LIMIT_READS`, `INCIDENTPILOT_RATE_LIMIT_WRITES` and
 `INCIDENTPILOT_RATE_LIMIT_WEBHOOK`; 0 turns one off.
 
+When 100 runs already wait for a worker, a new one gets 503 and Alertmanager sends its alert again
+later. Change that with `INCIDENTPILOT_MOST_WAITING_RUNS`
+([ADR-0065](adr/0065-refuse-early-and-keep-failed-runs.md)).
+
+## Failed runs
+
+A run fails when its worker had three errors with it, or when three workers stopped while running it.
+It is kept, and with Slack or PagerDuty set up you hear about it.
+
+```bash
+make deploy-failed               # the newest 20, with the reason
+make deploy-failed RUN=<id>      # investigate that alert again, as a new run
+```
+
 ## Switch a feature off for a while
 
 Feature flags change the running server within 10 seconds, with no restart
