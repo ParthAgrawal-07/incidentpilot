@@ -55,7 +55,12 @@ def test_the_palette_goes_anywhere_from_the_keyboard(page: Page) -> None:
     page.keyboard.press("Enter")
     expect(page).to_have_url(f"{SITE}/#accuracy")
     expect(page.get_by_role("dialog")).to_have_count(0)
-    page.keyboard.press("Control+k")
+    # The new page listens a moment after its address shows.
+    for _ in range(10):
+        page.keyboard.press("Control+k")
+        if box.is_visible():
+            break
+        page.wait_for_timeout(100)
     expect(box).to_have_value("")
     page.keyboard.press("Escape")
     expect(page.get_by_role("dialog")).to_have_count(0)
