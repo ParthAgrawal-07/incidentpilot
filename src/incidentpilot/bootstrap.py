@@ -78,7 +78,7 @@ from incidentpilot.api.limits import ApiLimits, Group
 from incidentpilot.api.service import Probe
 from incidentpilot.config import Environment, Optimization, Settings
 from incidentpilot.domain.access import Action
-from incidentpilot.domain.audit import AuditEvent, Outcome
+from incidentpilot.domain.audit import AuditCheck, AuditEvent, Outcome
 from incidentpilot.domain.budget import Budget
 from incidentpilot.domain.flags import DEFAULTS, Flag
 from incidentpilot.domain.memory import RESOLVED, alert_of, past_incident
@@ -709,6 +709,17 @@ async def _stop_worker(stop: asyncio.Event, task: asyncio.Task[int]) -> None:
     except TimeoutError:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+async def check_audit_log(settings: Settings | None = None) -> AuditCheck:
+    """Whether every sealed event of the audit log is as it was written (ADR-0067)."""
+    resolved = settings or Settings()
+    if resolved.database_url is not None:
+        async with api_runtime(resolved) as runs:
+            if isinstance(runs.audit, PostgresAuditLog):
+                return await runs.audit.check()
+    msg = "INCIDENTPILOT_DATABASE_URL is not set, so no audit log is kept"
+    raise RuntimeError(msg)
 
 
 def create_api(

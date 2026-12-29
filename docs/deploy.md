@@ -205,6 +205,16 @@ Set `INCIDENTPILOT_ACCESS_FILE=/repo/access.json` in `.env` and `make deploy-up`
 viewer, responder (start runs), approver (decide fixes), admin (read `GET /v1/audit`). To remove
 someone, delete their line and restart the API. `access.json` is git-ignored.
 
+The database refuses to change or delete an event, and each event carries a seal that depends on all
+the events before it ([ADR-0067](adr/0067-an-audit-log-that-shows-tampering.md)). To check them all:
+
+```bash
+make deploy-audit
+```
+
+It prints how many events there are and the newest seal. Keep that line somewhere else now and then: a
+later check must still hold that number and that seal.
+
 ## Request limits
 
 Each caller may send 600 reads and 60 writes a minute, and gets 429 after that. Change the numbers

@@ -1,4 +1,5 @@
-"""Command line: ``python -m incidentpilot api``, ``worker``, ``index``, ``flags``, ``failed``."""
+"""Command line: ``python -m incidentpilot api``, ``worker``, ``index``, ``flags``, ``failed``,
+``audit``."""
 
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ def main(argv: list[str] | None = None) -> int:
     flags.add_argument("to", nargs="?", choices=["on", "off", "default"])
     failed = commands.add_parser("failed", help="list the newest failed runs, or start one again")
     failed.add_argument("again", nargs="?", type=UUID, metavar="RUN_ID")
+    commands.add_parser("audit", help="check that nobody changed the audit log")
     args = parser.parse_args(argv)
     if args.command == "flags" and args.name and not args.to:
         parser.error("say what to change it to: on, off or default")
@@ -62,6 +64,17 @@ def main(argv: list[str] | None = None) -> int:
             alert = alert_of(run)
             about = f"{alert.name} on {alert.service}" if alert else "no alert"
             print(f"{run.id}  {run.created_at:%Y-%m-%d %H:%M}  {about}: {run.reason or run.status}")
+        return 0
+    if args.command == "audit":
+        from incidentpilot.bootstrap import check_audit_log
+
+        check = asyncio.run(check_audit_log())
+        if check.broken_at is not None:
+            print(f"event {check.broken_at} was changed or is missing; those before it are fine")
+            return 1
+        print(
+            f"{check.last.number} events, none changed. The newest seal: {check.last.value or '-'}"
+        )
         return 0
     from incidentpilot.bootstrap import run_worker
 

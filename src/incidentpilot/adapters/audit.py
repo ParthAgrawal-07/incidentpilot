@@ -9,19 +9,21 @@ from __future__ import annotations
 import logging
 from collections import deque
 
-from incidentpilot.domain.audit import AuditEvent
+from incidentpilot.domain.audit import AuditEvent, Seal
 from incidentpilot.domain.paging import Mark
 
 logger = logging.getLogger("incidentpilot.audit")
 
 
-def log_event(event: AuditEvent) -> None:
+def log_event(event: AuditEvent, seal: Seal | None = None) -> None:
+    """The seal in the log lines is a copy that someone who can change the database cannot reach."""
     logger.info(
-        "audit %s %s by %s on %s",
+        "audit %s %s by %s on %s%s",
         event.action,
         event.outcome,
         event.actor,
         event.target or "-",
+        f", event {seal.number} sealed {seal.value}" if seal is not None else "",
     )
 
 

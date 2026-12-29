@@ -81,6 +81,10 @@ for name in ("postgres", "redis"):
     sys.exit(f"the shop can find {name}")'
 ok
 
+check "nobody changed the audit log"
+sealed=$("${COMPOSE[@]}" exec -T api python -m incidentpilot audit | tail -n 1)
+case "$sealed" in *"none changed"*) ok "${sealed%%,*}" ;; *) echo "$sealed"; exit 1 ;; esac
+
 check "runbooks indexed in Postgres (pgvector)"
 indexed=$("${COMPOSE[@]}" exec -T worker python -m incidentpilot index 2>&1 | tail -n 1)
 case "$indexed" in "indexed 0 "*|"") echo "$indexed"; exit 1 ;; esac

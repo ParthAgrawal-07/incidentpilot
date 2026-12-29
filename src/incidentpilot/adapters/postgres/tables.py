@@ -3,6 +3,7 @@
 from typing import Any
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Column,
     Computed,
@@ -177,7 +178,8 @@ feature_flags = Table(
     Column("changed_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
 )
 
-# Append-only audit log (ADR-0048). Nothing in the app updates or deletes a row.
+# Append-only audit log (ADR-0048). A trigger refuses to update or delete a row, and each row is
+# sealed together with the one before it (ADR-0067). Rows from before that have no number or seal.
 audit_events = Table(
     "audit_events",
     metadata,
@@ -190,6 +192,9 @@ audit_events = Table(
     Column("target", String(200)),
     Column("outcome", String(10), nullable=False),
     Column("detail", String(500)),
+    Column("number", BigInteger),
+    Column("seal", String(64)),
+    Index("ix_audit_events_number", "number", unique=True),
     Index("ix_audit_events_at", "at"),
     Index("ix_audit_events_actor_at", "actor", "at"),
 )

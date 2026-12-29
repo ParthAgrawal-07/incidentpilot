@@ -154,6 +154,9 @@ deploy-flags: ## Feature flags of the running deploy: list them, or make deploy-
 deploy-failed: ## Failed runs of the running deploy: list them, or start one again with RUN=<id>
 	$(DEPLOY) exec -T api python -m incidentpilot failed $(RUN)
 
+deploy-audit: ## Check that nobody changed the audit log of the running deploy
+	$(DEPLOY) exec -T api python -m incidentpilot audit
+
 deploy-smoke: ## Check the running one-VM deploy: API, worker, git checkout, webhook, index
 	./scripts/deploy_smoke.sh
 

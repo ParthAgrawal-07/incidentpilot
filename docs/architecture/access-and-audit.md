@@ -47,11 +47,18 @@ classDiagram
         record(event)
         recent(limit, actor, action)
     }
-    class PostgresAuditLog
+    class PostgresAuditLog {
+        check() AuditCheck
+    }
+    class Seal {
+        number
+        value
+    }
     class InMemoryAuditLog
     AccessList o-- Member
     Member --> Role
     AuditLog <|.. PostgresAuditLog
+    PostgresAuditLog --> Seal : one per event, over the one before
     AuditLog <|.. InMemoryAuditLog
     RunService --> AuditLog : audit
     API --> AccessList : require(action)
