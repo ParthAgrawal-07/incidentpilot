@@ -23,6 +23,7 @@ beforeEach(() => {
   sent = [];
   answers = {};
   router.push.mockClear();
+  sessionStorage.clear();
   vi.stubGlobal("fetch", async (path: string, options: RequestInit = {}) => {
     sent.push([path, JSON.parse(String(options.body))]);
     const { status, problem } = answers[path] ?? { status: 204 };
@@ -66,7 +67,12 @@ it("creates an account, confirms the code and then signs in", async () => {
     ["/v1/auth/signup", { email: "ada@example.org", password: "too short no more" }],
     ["/v1/auth/confirm", { email: "ada@example.org", code: "123456" }],
   ]);
-  expect(localStorage.length + sessionStorage.length).toBe(0);
+  // The address stays in this tab, for a look at the mail app. The password and the code do not.
+  expect({ ...sessionStorage }).toEqual({ "incidentpilot:draft:email": "ada@example.org" });
+  expect(localStorage.length).toBe(0);
+  cleanup();
+  render(<SignInForm first="confirm" />);
+  expect(screen.getByLabelText<HTMLInputElement>("Email").value).toBe("ada@example.org");
 });
 
 it("marks every wrong field at once and goes to the first", async () => {

@@ -102,14 +102,29 @@ interface EvidenceListProps extends Omit<ReportPartProps, "onOpen"> {
   onToggle: (key: string, open: boolean) => void;
   search: string;
   onSearch: (value: string) => void;
+  /** Only the observations from here; empty for all. */
+  source: string;
+  onSource: (source: string) => void;
 }
 
-export function EvidenceList({ report, index, opened, onToggle, search, onSearch }: EvidenceListProps) {
+export function EvidenceList({
+  report,
+  index,
+  opened,
+  onToggle,
+  search,
+  onSearch,
+  source,
+  onSource,
+}: EvidenceListProps) {
   // The box follows every key; the list waits for a pause, because evidence can be long.
   const query = useDebounced(search, SEARCH_PAUSE_MS).trim().toLowerCase();
+  const sources = new Map([["", index.size]]);
+  for (const item of index.values()) sources.set(item.source, (sources.get(item.source) ?? 0) + 1);
+  const narrowed = query !== "" || source !== "";
   const items = [...index.values()].filter((item) =>
-    !query || [item.source, sourceName(item.source), item.id, item.query, item.summary, ...item.citedBy]
-      .some((text) => text?.toLowerCase().includes(query)),
+    (!source || item.source === source) && (!query || [item.source, sourceName(item.source), item.id, item.query, item.summary, ...item.citedBy]
+      .some((text) => text?.toLowerCase().includes(query))),
   );
   return (
     <section id="evidence" aria-labelledby="evidence-title">
@@ -122,10 +137,35 @@ export function EvidenceList({ report, index, opened, onToggle, search, onSearch
       </div>
       <p role="status">
         {!index.size ? (report.complete ? "No evidence was cited." : "Waiting for evidence…")
-          : query ? `${items.length} of ${index.size} observations match.`
+          : narrowed ? `${items.length} of ${index.size} observations match.`
           : `${index.size} cited. Open an observation to inspect the original data and query.`}
       </p>
-      {query && <button className="link" onClick={() => onSearch("")}>Clear search</button>}
+      {sources.size > 2 && (
+        <div className="sources" role="group" aria-label="Show evidence from">
+          {[...sources].map(([name, count]) => (
+            <button
+              key={name}
+              type="button"
+              className="plain"
+              aria-pressed={source === name}
+              onClick={() => onSource(name)}
+            >
+              {name ? sourceName(name) : "all"} {count}
+            </button>
+          ))}
+        </div>
+      )}
+      {narrowed && (
+        <button
+          className="link"
+          onClick={() => {
+            onSearch("");
+            onSource("");
+          }}
+        >
+          Clear search
+        </button>
+      )}
       <ol className="evidence-list">
         {items.map((item) => (
           <li key={item.key}>

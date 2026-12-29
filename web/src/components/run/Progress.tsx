@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { LocalTime } from "@/components/common/LocalTime";
 import { describeEvent, levels, meters } from "@/lib/report";
 import type { Run, RunEvent } from "@/lib/types";
+import { useLocale } from "@/lib/useLocale";
 
 interface ProgressProps {
   run: Run;
@@ -14,6 +15,7 @@ interface ProgressProps {
 }
 
 export function Progress({ run, events, markdown }: ProgressProps) {
+  const locale = useLocale();
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [failed, setFailed] = useState(false);
@@ -52,7 +54,7 @@ export function Progress({ run, events, markdown }: ProgressProps) {
         <dd>{run.trace_id}</dd>
       </dl>
       <div className="budget">
-        {meters(run).map(({ label, text: shown, fraction }) => (
+        {meters(run, locale).map(({ label, text: shown, fraction }) => (
           <div key={label} className="meter-row">
             <span className="meter-label">{label}</span>
             {fraction !== null && (

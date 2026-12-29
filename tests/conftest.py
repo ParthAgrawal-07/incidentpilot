@@ -21,7 +21,7 @@ pytest_plugins = ["tests.support.demo_fixtures", "tests.support.no_live_llm"]
 
 # GUI tests need the optional `gui` dependency group (Playwright). Skip collecting them in
 # environments that only installed the default groups, instead of failing on the import.
-collect_ignore_glob = [] if importlib.util.find_spec("playwright") else ["gui/*"]
+collect_ignore_glob = [] if importlib.util.find_spec("playwright") else ["gui/*", "site/*"]
 
 FROZEN_NOW = datetime(2026, 12, 21, 9, 0, tzinfo=UTC)
 TESTS_ROOT = Path(__file__).parent
@@ -47,9 +47,12 @@ FOLDER_MARKERS: dict[str, tuple[str, ...]] = {
     "integration": ("integration",),
     "system": ("system",),
     "gui": ("gui",),
+    "site": ("site",),
     "live": ("live",),
 }
-LEVELS = frozenset({"unit", "integration", "system", "gui", "load", "load_api", "stress", "live"})
+LEVELS = frozenset(
+    {"unit", "integration", "system", "gui", "site", "load", "load_api", "stress", "live"}
+)
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:

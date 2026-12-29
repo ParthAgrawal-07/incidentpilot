@@ -40,6 +40,11 @@ describe("the report", () => {
 
   it("shows what was spent against the budget", () => {
     expect(meters(run).map((m) => m.label)).toEqual(["Tokens", "Cost", "Time"]);
+    const priced = { ...run, usage: { tokens: 24251, cost_usd: "0.0065", wall_s: 42 } };
+    expect(meters(priced).map((m) => m.text.split(" of ")[0])).toEqual(["24,251", "$0.0065", "42 s"]);
+    expect(meters(priced, "de").map((m) => m.text.split(" of ")[0]?.replace(/\s/g, " "))).toEqual([
+      "24.251", "0,0065 $", "42 s",
+    ]);
     expect(meters(run).every((m) => m.fraction !== null && m.fraction <= 1)).toBe(true);
   });
 });

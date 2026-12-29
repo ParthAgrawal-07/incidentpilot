@@ -78,6 +78,22 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm audit --omit=dev
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: The built site in a real browser
+        working-directory: .
+        run: |
+          uv sync --locked --python 3.12 --group gui
+          make gui-install test-site
+      - name: Pictures and traces
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: site-pictures
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 14
 
   integration:
     name: integration tests

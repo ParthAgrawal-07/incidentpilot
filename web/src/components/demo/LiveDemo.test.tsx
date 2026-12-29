@@ -35,6 +35,7 @@ const button = (name: string) => screen.findByRole<HTMLButtonElement>("button", 
 beforeEach(() => {
   sent = [];
   push.mockClear();
+  sessionStorage.clear();
 });
 afterEach(() => {
   cleanup();
@@ -91,7 +92,7 @@ it("checks an own key, sends it once and forgets it", async () => {
   await userEvent.click(await button("Break the shop"));
   await waitFor(() => expect(sent).toEqual([{ preset: "charges-fail", groq_api_key: KEY }]));
   expect(field.value).toBe("");
-  expect(localStorage.length + sessionStorage.length).toBe(0);
+  expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toContain("gsk_");
 });
 
 it("points to the recordings when the server is down", async () => {
@@ -130,4 +131,18 @@ it("keeps the stages and the place for a key on the page from the start", () => 
   const { container } = render(<LiveDemo />);
   expect(container.querySelectorAll(".steps li")).toHaveLength(3);
   expect(container.querySelector(".own-key-space")).not.toBeNull();
+});
+
+it("remembers the picked failure in this tab, and nothing it does not know", async () => {
+  serve(FREE);
+  const picked = () => screen.getByRole<HTMLInputElement>("radio", { checked: true }).value;
+  render(<LiveDemo />);
+  await userEvent.click(screen.getByLabelText(/Orders are timing out/));
+  cleanup();
+  render(<LiveDemo />);
+  expect(picked()).toBe("orders-time-out");
+  cleanup();
+  sessionStorage.setItem("incidentpilot:draft:preset", "drop-tables");
+  render(<LiveDemo />);
+  expect(picked()).toBe("charges-fail");
 });

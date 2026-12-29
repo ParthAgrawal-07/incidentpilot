@@ -180,7 +180,8 @@ export interface Meter {
   fraction: number | null;
 }
 
-export function meters(run: Run): Meter[] {
+/** ``locale`` decides how the numbers look; the money is in dollars, as Groq bills it. */
+export function meters(run: Run, locale: string | undefined = "en"): Meter[] {
   const meter = (
     label: string,
     used: string | number | undefined,
@@ -194,11 +195,16 @@ export function meters(run: Run): Meter[] {
       fraction: limit ? Math.min(spent / limit, 1) : null,
     };
   };
-  const whole = (n: number) => Math.round(n).toLocaleString("en");
+  const whole = (n: number) => Math.round(n).toLocaleString(locale);
+  const dollars = new Intl.NumberFormat(locale, {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 4,
+  });
   return [
     meter("Tokens", run.usage.tokens, run.budget.max_tokens, whole),
-    meter("Cost", run.usage.cost_usd, run.budget.max_cost_usd, (n) => `$${n.toFixed(4)}`),
-    meter("Time", run.usage.wall_s, run.budget.max_wall_s, (n) => `${Math.round(n)} s`),
+    meter("Cost", run.usage.cost_usd, run.budget.max_cost_usd, (n) => dollars.format(n)),
+    meter("Time", run.usage.wall_s, run.budget.max_wall_s, (n) => `${whole(n)} s`),
   ];
 }
 

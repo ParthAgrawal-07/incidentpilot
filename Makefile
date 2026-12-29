@@ -4,7 +4,7 @@ SRC := src tests demo tools benchmark comparisons
 
 .PHONY: help install lint format typecheck arch test test-integration check docs-check sandbox-image \
 	test-unit test-blackbox test-whitebox test-property coverage test-system gui-install \
-	test-gui test-load test-load-api test-stress test-mutation test-stack test-live \
+	test-gui test-site test-load test-load-api test-stress test-mutation test-stack test-live \
 	up down demo-up demo-down demo-load demo-smoke dashboards obs-check obs-smoke \
 	access-key bench-list bench-one bench-all bench bench-compare bench-offline profile bench-generate bench-check clean api worker e2e eval-retrieval index \
 	deploy-up deploy-down deploy-logs deploy-index deploy-smoke deploy-clean \
@@ -92,6 +92,9 @@ gui-install: ## Download Chromium for the GUI tests (once per machine)
 test-gui: ## GUI tests: Playwright drives Grafana, Prometheus and Alertmanager (stack running)
 	uv run --group gui pytest -m gui --tracing retain-on-failure \
 		--screenshot only-on-failure --output test-results --junitxml=$(REPORTS)/junit-gui.xml
+
+test-site: ## Browser tests of the public site (needs `npm run build` in web/ first)
+	uv run --group gui pytest -m site --tracing retain-on-failure --output test-results/failures
 
 test-load: ## Load test: 20 shoppers for 60 s must meet p95 and error budget (stack running)
 	uv run --group perf pytest -m load --junitxml=$(REPORTS)/junit-load.xml

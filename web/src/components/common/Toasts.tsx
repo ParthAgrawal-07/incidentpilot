@@ -39,7 +39,7 @@ function Message({ toast }: { toast: Toast }) {
           {action.label}
         </button>
       )}
-      <button type="button" aria-label="Close this message" onClick={() => dismiss(id)}>
+      <button type="button" aria-label="Close this message" data-tip="Close" onClick={() => dismiss(id)}>
         <span aria-hidden="true">✕</span>
       </button>
     </div>

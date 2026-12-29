@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import Link from "next/link";
 
 import { SignOutButton } from "@/components/account/SignOutButton";
+import { CommandPalette } from "@/components/common/CommandPalette";
 import { ThemeSwitch } from "@/components/common/ThemeSwitch";
 import { currentAccount } from "@/lib/session";
 import { THEME_COOKIE, themeNamed } from "@/lib/theme";
@@ -28,6 +29,7 @@ export async function SiteHeader({ skipTo }: { skipTo?: string }) {
         <Link href="/#self-host">Self-host</Link>
       </nav>
       <div className="who">
+        <CommandPalette signedIn={account !== null} />
         <ThemeSwitch first={theme} />
         {account ? (
           <>
