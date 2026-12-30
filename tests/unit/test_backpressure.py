@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+import asyncio
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from fastapi.responses import StreamingResponse
 from pydantic import SecretStr
+from starlette.types import Send
 
 from incidentpilot.__main__ import main
 from incidentpilot.adapters.memory import (
@@ -19,7 +21,6 @@ from incidentpilot.adapters.memory import (
     InMemoryStateStore,
 )
 from incidentpilot.api import RunService, create_app
-from incidentpilot.api.events import StreamCount
 from incidentpilot.config import Settings
 from incidentpilot.domain.models import Alert, Severity
 from incidentpilot.domain.plan import planning_graph
@@ -115,20 +116,47 @@ async def test_a_live_stream_too_many_is_refused() -> None:
         assert (await http.get(f"/v1/runs/{run_id}")).status_code == 200
 
 
-async def test_streams_are_counted_only_while_they_are_open() -> None:
-    async def two() -> AsyncIterator[str]:
-        yield "a"
-        yield "b"
+async def test_stream_cap_includes_responses_whose_body_has_not_started(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runs = service()
+    app = create_app(runs, most_streams=1)
+    started, release = asyncio.Event(), asyncio.Event()
+    first = True
+    stream_response = StreamingResponse.stream_response
 
-    streams = StreamCount(1)
-    first = streams.counted(two())
-    assert not streams.full  # not started: a visitor who left at once holds no place
-    assert await anext(first) == "a"
-    assert streams.full
-    await first.aclose()
-    assert not streams.full
-    assert [text async for text in streams.counted(two())] == ["a", "b"]
-    assert streams.open == 0
+    async def hold_first_response(response: StreamingResponse, send: Send) -> None:
+        nonlocal first
+        if first:
+            first = False
+            started.set()
+            await release.wait()
+        await stream_response(response, send)
+
+    monkeypatch.setattr(StreamingResponse, "stream_response", hold_first_response)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://api") as http:
+        run = Run.create(planning_graph(ALERT), created_at=NOW).move_to(RunStatus.RUNNING)
+        run = run.move_to(RunStatus.FAILED, "worker failure")
+        await runs.store.save_run(run)
+        path = f"/v1/runs/{run.id}/events"
+        pending = asyncio.create_task(http.get(path))
+        try:
+            await asyncio.wait_for(started.wait(), 1)
+            app.state.stopping.set()
+            response = await asyncio.wait_for(http.get(path), 1)
+            assert response.status_code == 503
+            assert response.json()["type"] == "urn:incidentpilot:problem:too-many-streams"
+            assert response.headers["retry-after"] == "60"
+        finally:
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+            release.set()
+
+        assert app.state.streams.open == 0
+        # A disconnected first caller freed the place; a completed stream does the same.
+        assert (await http.get(path)).status_code == 200
+        assert app.state.streams.open == 0
 
 
 def test_the_command_lists_failed_runs_and_starts_one_again(

@@ -375,10 +375,11 @@ class RunEventLogContract:
         assert [e.event for e in rest] == [started(run, 1), started(run, 2)]
         assert await log.read(run, first[-1].id) == []
 
-    async def test_an_unknown_id_reads_from_the_start(self, log: RunEventLog) -> None:
+    @pytest.mark.parametrize("cursor", ["not-an-id", "²", "9" * 5000, "18446744073709551616"])
+    async def test_an_unknown_id_reads_from_the_start(self, log: RunEventLog, cursor: str) -> None:
         run = uuid4()
         await log.publish(started(run, 0))
-        assert [e.event for e in await log.read(run, "not-an-id")] == [started(run, 0)]
+        assert [e.event for e in await log.read(run, cursor)] == [started(run, 0)]
 
     async def test_waits_for_the_next_event(self, log: RunEventLog) -> None:
         run = uuid4()
@@ -397,6 +398,9 @@ class RunEventLogContract:
     async def test_a_wait_with_no_news_returns_nothing(self, log: RunEventLog) -> None:
         run = uuid4()
         assert await log.read(run, wait_s=0.05) == []
+
+    async def test_a_submillisecond_wait_is_bounded(self, log: RunEventLog) -> None:
+        assert await asyncio.wait_for(log.read(uuid4(), wait_s=0.0001), 1) == []
 
     async def test_keeps_only_the_latest_events_of_a_long_run(self, log: RunEventLog) -> None:
         run = uuid4()

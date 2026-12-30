@@ -7,6 +7,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import datetime
 from uuid import UUID, uuid4
 
+from incidentpilot.adapters.event_ids import unsigned_component
 from incidentpilot.domain.accounts import Account, Device, StartedRun
 from incidentpilot.domain.events import RunEvent
 from incidentpilot.domain.flags import Flag
@@ -118,9 +119,7 @@ class InMemoryRunEventLog:
 
 def _position(after: str | None) -> int:
     """An id from this log as a number; anything else reads from the start."""
-    if after is None or not after.isdigit():
-        return 0
-    return int(after)
+    return (unsigned_component(after) or 0) if after is not None else 0
 
 
 class InMemoryRunQueue:
