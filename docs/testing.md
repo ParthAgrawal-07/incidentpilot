@@ -43,6 +43,7 @@ flowchart TB
 | Deploy smoke | The one-VM deploy starts and is wired right: API, worker, git checkout, webhook secret, Alertmanager route, runbook index, a run span in Jaeger, a run event from worker to API, the run page's CSP, ports on 127.0.0.1 only (ADR-0020, ADR-0023, ADR-0024); no LLM calls | `scripts/deploy_smoke.sh`, plus `tests/unit/test_deploy_config.py` for the config | `make deploy-up && make deploy-smoke` | every PR (deploy job) |
 | ARM64 build | The app and demo images build and start on ARM64, the CPU of AWS Graviton instances (docs/deploy.md) | `.github/workflows/ci.yml` (deploy-arm64 job, under QEMU) | `docker buildx build --platform linux/arm64 .` | every PR (deploy-arm64 job) |
 | GUI | Dashboards and web UIs render, with live data and no errors | `tests/gui` | `make up && make gui-install && make test-gui` | every PR (full-stack job) |
+| Site | The built public site in a real Chromium: keyboard palette, tour, deep links, drafts, no script or style blocked by the CSP, nothing wider than a phone | `tests/site` | `cd web && npm run build && cd .. && make gui-install test-site` | every PR (site job, which keeps pictures of the pages) |
 | Load | Expected traffic meets the latency and error budget | `tests/perf/test_load.py` | `make up && make test-load` | weekly, by hand, perf-related PRs |
 | API load | IncidentPilot's own API meets its budget with many readers | `tests/perf/test_api_load.py` | `make deploy-up && make test-load-api` | weekly, by hand, PRs that touch the API |
 | Stress | Where the system breaks, and that it recovers afterwards | `tests/perf/test_stress.py` | `make up && make test-stress` | weekly, by hand, perf-related PRs |
@@ -70,6 +71,7 @@ fast offline tests; every slower level is opt-in.
 | `integration` | needs Docker or real services |
 | `system` | needs the whole stack (`make up`) |
 | `gui` | Playwright browser test, needs the stack |
+| `site` | Playwright test of the public site, needs `npm run build` in `web/` |
 | `load`, `stress` | Locust performance tests, need the stack |
 | `load_api` | Locust test of IncidentPilot's own API, needs the one-VM deploy |
 | `live` | calls the real Groq API; skipped without `GROQ_API_KEY` |
@@ -180,6 +182,9 @@ error badge, that the request-rate panel shows live data, that Prometheus shows 
 targets up and that Alertmanager shows the IncidentPilot receiver. Failures keep a screenshot
 and a Playwright trace in `test-results/` (open with `uv run --group gui playwright show-trace`).
 Run `make gui-install` once to download Chromium.
+
+The public site has its own browser tests in `tests/site` (ADR-0070). They start the built site with a
+stand-in API, need no stack, and keep pictures of the pages in `test-results/site`.
 
 ## Load and stress tests
 Locust simulates shoppers (`tests/perf/locustfile.py`): mostly checkouts, which cross all four

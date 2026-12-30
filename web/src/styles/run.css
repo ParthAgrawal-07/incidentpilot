@@ -34,6 +34,18 @@
   input { font: inherit; padding: .55rem .8rem; width: min(20rem, 100%); border-radius: 6px;
     border: 1px solid var(--line); background: var(--bg); color: var(--text); }
   .evidence-tools { margin-bottom: .6rem; }
+  .sources { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .8rem; }
+  .sources button { min-height: 2.75rem; padding: .3rem .95rem; border-radius: 999px; font-size: .92rem; font-weight: 550; }
+  .sources button[aria-pressed="true"] { background: var(--ink); color: var(--canvas); }
+  .tour-offer, .tour-again { display: flex; flex-wrap: wrap; align-items: center; gap: 0 1.2rem; font-size: .94rem; }
+  .tour-offer { margin-top: 1rem; padding: .3rem 1rem; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); }
+  [data-toured] { outline: 3px solid var(--ink); outline-offset: 2px; }
+  .tour { position: fixed; z-index: 15; left: 50%; bottom: 1rem; transform: translateX(-50%); width: min(30rem, 100% - 2rem);
+    padding: 1.1rem 1.3rem; border: 1px solid var(--edge); border-radius: 14px; background: var(--raised); box-shadow: 0 18px 60px #0008; }
+  .tour:focus { outline: 0; }
+  .tour small { color: var(--muted); }
+  .tour-buttons { display: flex; flex-wrap: wrap; gap: .4rem .9rem; margin-top: .9rem; }
+  .tour-buttons button { min-height: 2.75rem; padding: .4rem 1.1rem; }
   #evidence > p { font-size: .92rem; }
   .badge { padding: .1rem .5rem; border-radius: 999px; border: 1px solid currentColor;
     font-size: .85rem; }

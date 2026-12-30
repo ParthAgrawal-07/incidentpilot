@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { Part } from "@/components/common/Part";
 import { Alternatives, EvidenceList, Headline, InShort, Story } from "@/components/run/Findings";
 import { Progress } from "@/components/run/Progress";
+import { Tour } from "@/components/run/Tour";
 import { evidenceIndex } from "@/lib/report";
 import type { Report, Run, RunEvent } from "@/lib/types";
 
@@ -27,6 +28,8 @@ export function Investigation({ run, report, state, events = [], markdown, answe
   const index = useMemo(() => evidenceIndex(report), [report]);
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const [search, setSearch] = useState("");
+  const [source, setSource] = useState("");
+  const landed = useRef(false);
   const working = run.status === "pending" || run.status === "running";
   const alert = report.alert;
   const notice = notices[run.status];
@@ -45,6 +48,7 @@ export function Investigation({ run, report, state, events = [], markdown, answe
     const target = index.get(key);
     if (!target) return;
     setSearch("");
+    setSource("");
     toggle(key, true);
     // The destination may have been filtered out before this click.
     requestAnimationFrame(() => {
@@ -53,6 +57,15 @@ export function Investigation({ run, report, state, events = [], markdown, answe
       panel?.querySelector("summary")?.focus({ preventScroll: true });
     });
   }
+
+  // An address like #ev-3 opens that observation. Numbers can still change while a run is going.
+  useEffect(() => {
+    if (landed.current || !report.complete) return;
+    landed.current = true;
+    const anchor = window.location.hash.slice(1);
+    const linked = [...index.values()].find((item) => item.anchor === anchor);
+    if (linked) follow(linked.key);
+  });
 
   const parts = { report, index };
   const progress = (
@@ -77,6 +90,7 @@ export function Investigation({ run, report, state, events = [], markdown, answe
           <a href="#alternatives">Other findings</a>
           {!working && <a href="#progress">Run details</a>}
         </nav>
+        {!working && <Tour />}
       </header>
       {notice && (
         <aside className="run-notice" role="status">
@@ -96,7 +110,15 @@ export function Investigation({ run, report, state, events = [], markdown, answe
       {working && progress}
       <Part name="The timeline"><Story {...parts} onOpen={follow} /></Part>
       <Part name="The evidence">
-        <EvidenceList {...parts} opened={opened} onToggle={toggle} search={search} onSearch={setSearch} />
+        <EvidenceList
+          {...parts}
+          opened={opened}
+          onToggle={toggle}
+          search={search}
+          onSearch={setSearch}
+          source={source}
+          onSource={setSource}
+        />
       </Part>
       <Part name="The other findings"><Alternatives {...parts} onOpen={follow} /></Part>
       {!working && progress}

@@ -8,6 +8,7 @@ import { ServiceMap } from "@/components/demo/ServiceMap";
 import { callApi } from "@/lib/api";
 import { backoff } from "@/lib/backoff";
 import { demoView, GROQ_KEY, PRESETS, refusal, runUrl, STAGES } from "@/lib/demo";
+import { draft, keepDraft } from "@/lib/draft";
 import type { DemoStatus } from "@/lib/types";
 
 const BUSY_POLL_MS = 2500;
@@ -32,6 +33,11 @@ export function LiveDemo() {
   const starts = useRef(0);
   const failures = useRef(0);
   const busy = Boolean(status?.current);
+
+  useEffect(() => {
+    const before = draft("preset");
+    if (PRESETS.some((option) => option.id === before)) setPreset(before);
+  }, []);
 
   const show = useCallback(
     (next: DemoStatus) => {
@@ -145,7 +151,10 @@ export function LiveDemo() {
               name="preset"
               value={option.id}
               checked={preset === option.id}
-              onChange={() => setPreset(option.id)}
+              onChange={() => {
+                setPreset(option.id);
+                keepDraft("preset", option.id);
+              }}
             />
             <span>
               <b>{option.title}</b>

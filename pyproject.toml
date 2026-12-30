@@ -129,7 +129,7 @@ pythonpath = ["."]
 # Default run = fast, offline tests only. Every other level has its own make target
 # (see docs/testing.md); tests/conftest.py marks each test by the folder it lives in.
 addopts = """-ra --strict-markers --strict-config
-  -m 'not integration and not system and not gui and not load and not load_api and not stress and not live'"""
+  -m 'not integration and not system and not gui and not site and not load and not load_api and not stress and not live'"""
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 timeout = 120
@@ -143,6 +143,7 @@ markers = [
     "integration: needs Docker or real services (Testcontainers); run with make test-integration",
     "system: end-to-end against the whole running stack (make up); run with make test-system",
     "gui: browser test with Playwright against the running stack; run with make test-gui",
+    "site: browser test with Playwright against the built public site; run with make test-site",
     "load: expected-traffic performance test (Locust); run with make test-load",
     "load_api: expected traffic on the API of the running deploy; run with make test-load-api",
     "stress: beyond-capacity test that finds the breaking point and checks recovery",

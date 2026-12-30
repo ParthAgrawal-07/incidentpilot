@@ -41,6 +41,12 @@ The first complete release: six one-week sprints, 34 architecture decisions.
 - The live event stream no longer breaks when a run is quiet for 5 s (ADR-0052).
 
 ### Changed
+- **Ctrl+K on every page** (ADR-0070): search pages, reports and your investigations, or paste a run id.
+- **A tour of a report** (ADR-0070): offered once, and there to start again.
+- **Links to one observation**: the page opens at it. The evidence can be narrowed to one source.
+- The picked failure and the email address survive a refresh; passwords, codes and keys are never kept.
+- Dates, numbers and prices follow the browser's language, and picture buttons show their name.
+- The site is tested in a real browser on every pull request (`tests/site`).
 - **The history can be filtered and tidied**: show one kind of failure, with an address of its own, and
   remove several investigations together, with Undo.
 - **Critical alerts go first** (ADR-0069): when investigations wait, the ones for critical alerts are

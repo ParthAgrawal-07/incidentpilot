@@ -2,23 +2,24 @@
 
 import { useEffect, useState } from "react";
 
-import { pickTheme, themeNamed, type Theme } from "@/lib/theme";
+import { pickTheme, THEME_CHANGED, themeNamed, type Theme } from "@/lib/theme";
 
 /** Says what a press does, so it needs no separate on or off state. */
 export function ThemeSwitch({ first }: { first: Theme }) {
   const [theme, setTheme] = useState<Theme>(first);
   // A page the browser kept from before the last change still says the old theme.
-  useEffect(() => setTheme(themeNamed(document.documentElement.dataset.theme ?? first)), [first]);
+  useEffect(() => {
+    const look = () => setTheme(themeNamed(document.documentElement.dataset.theme ?? first));
+    look();
+    window.addEventListener(THEME_CHANGED, look);
+    return () => window.removeEventListener(THEME_CHANGED, look);
+  }, [first]);
   const other = theme === "dark" ? "light" : "dark";
   const label = `Use ${other} colours`;
 
-  function change() {
-    pickTheme(other);
-    setTheme(other);
-  }
-
   return (
-    <button type="button" className="theme" aria-label={label} title={label} onClick={change}>
+    <button type="button" className="round" aria-label={label} data-tip={label}
+      onClick={() => pickTheme(other)}>
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
         strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         {other === "light" ? (

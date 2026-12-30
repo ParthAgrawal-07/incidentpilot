@@ -1,10 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { Field } from "@/components/common/Field";
 import { callApi } from "@/lib/api";
+import { draft, keepDraft } from "@/lib/draft";
 import {
   check,
   explain,
@@ -24,7 +25,8 @@ interface Message {
   bad?: boolean;
 }
 
-/** One form for every step. Passwords and codes are sent once and never stored. */
+/** One form for every step. Passwords and codes are sent once and never stored; the address stays in
+ *  this tab until someone is signed in. */
 export function SignInForm({ first }: { first: StepName }) {
   const router = useRouter();
   const form = useRef<HTMLFormElement>(null);
@@ -35,8 +37,15 @@ export function SignInForm({ first }: { first: StepName }) {
   const [busy, setBusy] = useState(false);
   const step = STEPS[name];
 
+  // The code is in the mail app, and a phone may have to load this page again after a look there.
+  useEffect(() => {
+    const email = draft("email");
+    if (email) setTyped((now) => (now.email ? now : { ...now, email }));
+  }, []);
+
   const type = (field: keyof Typed) => (event: { target: { value: string } }) => {
     setTyped({ ...typed, [field]: event.target.value });
+    if (field === "email") keepDraft("email", event.target.value.trim());
     if (wrong[field]) setWrong({ ...wrong, [field]: undefined });
   };
 
@@ -82,6 +91,7 @@ export function SignInForm({ first }: { first: StepName }) {
     });
     setBusy(false);
     if (answer.ok && step.next === "history") {
+      keepDraft("email", "");
       toast("You are signed in.");
       router.push("/history");
       router.refresh();

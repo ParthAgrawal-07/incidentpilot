@@ -27,6 +27,9 @@ export function EvidenceItem({ item, open, onToggle }: EvidenceItemProps) {
       <div className="cite">Query: {item.query}</div>
       {item.id && <div className="cite">Id: {item.id}</div>}
       <div className="cite">Cited by: {item.citedBy.join("; ")}</div>
+      <div className="cite">
+        <a href={`#${item.anchor}`}>Link to this observation</a>
+      </div>
     </details>
   );
 }

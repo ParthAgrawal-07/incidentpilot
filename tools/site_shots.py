@@ -17,6 +17,8 @@ import subprocess
 import threading
 import time
 import urllib.request
+from collections.abc import Iterator
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, ClassVar
@@ -57,7 +59,24 @@ def history() -> list[dict[str, Any]]:
 class StandIn(BaseHTTPRequestHandler):
     answers: ClassVar[dict[str, Any]] = {
         "/v1/account": {"email": "you@example.org"},
+        "/v1/demo": {"current": None, "own_key": False, "error": None},
         "/v1/account/runs": history(),
+        "/v1/account/devices": [
+            {
+                "id": "1",
+                "name": "Chrome on Windows",
+                "opened_at": "2026-12-20T09:00:00Z",
+                "last_seen_at": "2026-12-28T09:00:00Z",
+                "current": True,
+            },
+            {
+                "id": "2",
+                "name": "Safari on iPhone",
+                "opened_at": "2026-12-21T09:00:00Z",
+                "last_seen_at": "2026-12-27T18:30:00Z",
+                "current": False,
+            },
+        ],
     }
 
     def do_GET(self) -> None:
@@ -141,7 +160,9 @@ def capture(camera: Camera) -> None:
         camera.take(page, f"{name}{suffix}", (x, y, width - x, height))
 
 
-def main() -> None:
+@contextmanager
+def site_running() -> Iterator[None]:
+    """The built site at ``SITE``, with the stand-in API behind it."""
     api = ThreadingHTTPServer(("127.0.0.1", API_PORT), StandIn)
     threading.Thread(target=api.serve_forever, daemon=True).start()
     command = ["node", "node_modules/next/dist/bin/next", "start", "-p", SITE.rsplit(":", 1)[1]]
@@ -156,15 +177,19 @@ def main() -> None:
                 break
             except OSError:
                 time.sleep(0.5)
-        with sync_playwright() as playwright:
-            camera = Camera(playwright.chromium.launch())
-            capture(camera)
-        text = json.dumps(camera.sizes, indent=2, sort_keys=True) + "\n"
-        (WEB / "src/data/shots.json").write_text(text, encoding="utf-8", newline="\n")
-        print(text)
+        yield
     finally:
         site.terminate()
         api.shutdown()
+
+
+def main() -> None:
+    with site_running(), sync_playwright() as playwright:
+        camera = Camera(playwright.chromium.launch())
+        capture(camera)
+    text = json.dumps(camera.sizes, indent=2, sort_keys=True) + "\n"
+    (WEB / "src/data/shots.json").write_text(text, encoding="utf-8", newline="\n")
+    print(text)
 
 
 if __name__ == "__main__":

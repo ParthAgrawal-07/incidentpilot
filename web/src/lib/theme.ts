@@ -4,6 +4,8 @@
 export type Theme = "dark" | "light";
 
 export const THEME_COOKIE = "theme";
+/** Sent on the window by ``pickTheme``, for whatever else shows the theme. */
+export const THEME_CHANGED = "incidentpilot:theme";
 const YEAR_S = 365 * 24 * 3600;
 
 /** The canvas of globals.css, for the browser's own bars. */
@@ -20,5 +22,6 @@ export function pickTheme(theme: Theme): void {
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", CANVAS[theme]);
   document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", theme);
   const secure = window.location.protocol === "https:" ? "; Secure" : "";
+  window.dispatchEvent(new Event(THEME_CHANGED));
   document.cookie = `${THEME_COOKIE}=${theme}; Path=/; Max-Age=${YEAR_S}; SameSite=Lax${secure}`;
 }
