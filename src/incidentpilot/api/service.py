@@ -123,6 +123,7 @@ class RunService:
         budget: Budget | None = None,
         *,
         model_key: SecretStr | None = None,
+        key_only_replay: bool = False,
     ) -> Started:
         """Save and queue a run for the alert, unless ``key`` already started one. The worker
         that takes it plans it first (ADR-0051), so this never waits for a model.
@@ -131,6 +132,9 @@ class RunService:
         RequestInProgressError while the key's first request is still being saved, and
         QueueFullError, which forgets the key, when too many runs wait already. With
         ``model_key`` every model call of the run, planning included, uses that API key.
+
+        Only Alertmanager uses ``key_only_replay``: its server-derived key identifies the
+        firing alert even when its changing annotations differ on a later delivery.
         """
         if model_key is not None and self.own_keys is None:
             msg = "this server takes no model keys"
@@ -141,7 +145,7 @@ class RunService:
         value = f"{run.id} {digest}"
         held = await self.idempotency.remember(key, value, self.key_ttl_s)
         if held is not None:
-            return await self._replay(key, held, digest)
+            return await self._replay(key, held, None if key_only_replay else digest)
         saved = False
         try:
             if self.most_waiting and await self.queue.waiting() >= self.most_waiting:
@@ -165,9 +169,9 @@ class RunService:
         logger.info("started run %s for %s on %s", run.id, alert.name, alert.service)
         return Started(run, created=True)
 
-    async def _replay(self, key: str, held: str, digest: str) -> Started:
+    async def _replay(self, key: str, held: str, digest: str | None) -> Started:
         held_id, _, held_digest = held.partition(" ")
-        if held_digest != digest:
+        if digest is not None and held_digest != digest:
             msg = f"the key {key!r} was already used for a different request"
             raise KeyReusedError(msg)
         run = await self.store.load_run(UUID(held_id))
@@ -248,7 +252,7 @@ class RunService:
                 continue
             key = f"alertmanager:{fingerprint}:{item.starts_at.isoformat()}"
             try:
-                started = await self.start(alert, key)
+                started = await self.start(alert, key, key_only_replay=True)
             except RequestInProgressError:
                 outcomes.append(AlertOutcome(fingerprint=fingerprint, duplicate=True))
                 continue
