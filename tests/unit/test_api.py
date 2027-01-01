@@ -329,6 +329,29 @@ async def test_the_same_alert_sent_again_starts_nothing_new(
     assert await env.queue.waiting() == 1
 
 
+async def test_redelivery_with_changed_annotations_does_not_fail_the_group(
+    env: Env, client: httpx.AsyncClient
+) -> None:
+    first = (await post_hook(client, payload())).json()["alerts"][0]
+    repeat = am_alert(annotations={"summary": "5xx above 20%"})
+    another = am_alert(
+        labels={"alertname": "HighErrorRate", "service": "orders"},
+        fingerprint="orders",
+    )
+    response = await post_hook(client, payload(repeat, another))
+
+    assert response.status_code == 202
+    duplicate, new = response.json()["alerts"]
+    assert duplicate == {**first, "duplicate": True}
+    assert new["duplicate"] is False
+    assert new["run_id"] != first["run_id"]
+    assert await env.queue.waiting() == 2
+    original = await env.store.load_run(UUID(first["run_id"]))
+    assert original is not None
+    alert = Alert.model_validate(original.graph.step("plan").inputs["alert"])
+    assert alert.summary == "5xx above 5%"
+
+
 async def test_the_same_alert_firing_again_later_starts_a_new_run(
     client: httpx.AsyncClient,
 ) -> None:
