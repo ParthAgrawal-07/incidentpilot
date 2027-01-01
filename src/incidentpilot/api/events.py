@@ -9,9 +9,14 @@ reconnects sends ``Last-Event-ID`` and gets only what it missed.
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import aclosing, contextmanager
 from uuid import UUID
 
+from fastapi.responses import StreamingResponse
+from starlette.types import Receive, Scope, Send
+
+from incidentpilot.api.problems import ProblemError
 from incidentpilot.domain.ports.event_log import LoggedEvent, RunEventLog
 from incidentpilot.domain.run import RunStatus
 
@@ -38,14 +43,42 @@ class StreamCount:
     def full(self) -> bool:
         return self.open >= self._most
 
-    async def counted(self, stream: AsyncIterator[str]) -> AsyncIterator[str]:
-        """``stream``, counted from its first item until it ends or the client leaves."""
+    @contextmanager
+    def slot(self) -> Iterator[None]:
+        """Reserve before any response I/O and release even on disconnect."""
+        if self.full:
+            raise ProblemError(
+                503,
+                "too-many-streams",
+                "Too many people are watching live",
+                "read the run and its report instead",
+                headers={"Retry-After": "60"},
+            )
         self.open += 1
         try:
-            async for text in stream:
-                yield text
+            yield
         finally:
             self.open -= 1
+
+
+class EventStreamResponse(StreamingResponse):
+    """Acquire a stream slot atomically before sending response headers."""
+
+    def __init__(self, stream: AsyncGenerator[str, None], streams: StreamCount) -> None:
+        self._stream = stream
+        self._streams = streams
+        super().__init__(
+            stream,
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        # Route handlers can return several responses before any iterator begins. Count at
+        # ASGI response entry instead, so the capacity check cannot race the reservation.
+        with self._streams.slot():
+            async with aclosing(self._stream):
+                await super().__call__(scope, receive, send)
 
 
 def sse_event(logged: LoggedEvent) -> str:

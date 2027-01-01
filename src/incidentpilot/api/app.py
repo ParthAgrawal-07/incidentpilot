@@ -34,7 +34,7 @@ from incidentpilot.api.demo import (
     KeyRefusedError,
     UnknownPresetError,
 )
-from incidentpilot.api.events import MOST_STREAMS, StreamCount, run_events
+from incidentpilot.api.events import MOST_STREAMS, EventStreamResponse, StreamCount, run_events
 from incidentpilot.api.limits import VISITOR, ApiLimits, RateLimitMiddleware
 from incidentpilot.api.paging import Before, link_next
 from incidentpilot.api.problems import ProblemError, install_problem_handlers, problem_responses
@@ -356,15 +356,6 @@ def create_app(
             )
 
         streams: StreamCount = request.app.state.streams
-        if streams.full:
-            # The run page then asks for the report every few seconds instead.
-            raise ProblemError(
-                503,
-                "too-many-streams",
-                "Too many people are watching live",
-                "read the run and its report instead",
-                headers={"Retry-After": "60"},
-            )
 
         async def status(rid: UUID) -> RunStatus:
             return (await _load(svc, rid)).status
@@ -377,11 +368,7 @@ def create_app(
             wait_s=EVENTS_WAIT_S,
             disconnected=request.is_disconnected,
         )
-        return StreamingResponse(
-            streams.counted(until_stopping(stream, request.app.state.stopping)),
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-        )
+        return EventStreamResponse(until_stopping(stream, request.app.state.stopping), streams)
 
     @app.get("/v1/demo", tags=["demo"], responses=problem_responses(404, 503))
     async def demo_status(live: Demo) -> DemoStatus:

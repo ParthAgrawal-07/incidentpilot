@@ -7,12 +7,14 @@ and expiring ``ttl_s`` after its last event. Entry ids are Redis stream ids.
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any, cast
 from uuid import UUID
 
 from pydantic import TypeAdapter, ValidationError
 from redis.asyncio import Redis
 
+from incidentpilot.adapters.event_ids import unsigned_component
 from incidentpilot.domain.events import RunEvent
 from incidentpilot.domain.ports.event_log import LoggedEvent
 
@@ -51,7 +53,7 @@ class RedisRunEventLog:
     ) -> list[LoggedEvent]:
         key = PREFIX + str(run_id)
         start = after if after and _is_stream_id(after) else "0-0"
-        block = int(wait_s * 1000) if wait_s > 0 else None
+        block = math.ceil(wait_s * 1000) if wait_s > 0 else None  # Redis BLOCK 0 waits forever
         reply = cast(
             "list[tuple[Any, list[tuple[Any, dict[Any, Any]]]]] | None",
             await self._redis.xread({key: start}, count=500, block=block),
@@ -74,4 +76,4 @@ def _text(value: object) -> str:
 
 def _is_stream_id(value: str) -> bool:
     ms, sep, seq = value.partition("-")
-    return ms.isdigit() and (not sep or seq.isdigit())
+    return unsigned_component(ms) is not None and (not sep or unsigned_component(seq) is not None)

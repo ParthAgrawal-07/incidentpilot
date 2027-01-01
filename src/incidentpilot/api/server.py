@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import socket
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 
 import uvicorn
 from fastapi import FastAPI
@@ -47,7 +47,9 @@ def serve(app: FastAPI, host: str, port: int) -> None:
         server(app, host, port).run()
 
 
-async def until_stopping(stream: AsyncIterator[str], stopping: asyncio.Event) -> AsyncIterator[str]:
+async def until_stopping(
+    stream: AsyncIterator[str], stopping: asyncio.Event
+) -> AsyncGenerator[str, None]:
     """``stream``, ended early once ``stopping`` is set, even while it waits for its next item."""
     stop = asyncio.ensure_future(stopping.wait())
     item: asyncio.Future[str] | None = None
