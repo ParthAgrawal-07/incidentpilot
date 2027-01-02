@@ -402,7 +402,9 @@ def create_app(
     async def site(request: Request) -> SiteView:
         """What the public site may offer a visitor who is not signed in (ADR-0072)."""
         incidents: OwnIncidents | None = getattr(request.app.state, "incidents", None)
-        return SiteView(own_incidents=incidents is not None and await incidents.open())
+        if incidents is None or not await incidents.open():
+            return SiteView(own_incidents=False, free_first=False)
+        return SiteView(own_incidents=True, free_first=incidents.free_per_day > 0)
 
     @app.get("/v1/demo", tags=["demo"], responses=problem_responses(404, 503))
     async def demo_status(live: Demo) -> DemoStatus:

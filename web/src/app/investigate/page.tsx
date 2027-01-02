@@ -21,7 +21,7 @@ export default async function InvestigatePage() {
       </Notice>
     );
   }
-  if (!account) redirect("/signin?step=signup");
+  if (!account) redirect("/signin?step=signup&to=investigate");
   return (
     <div className="page">
       <div className="bar">

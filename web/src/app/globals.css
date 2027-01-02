@@ -174,6 +174,7 @@ pre { margin: 0; padding: 1.5rem 1.7rem; background: var(--surface); color: var(
 .ask .wrap { display: flex; flex-wrap: wrap; gap: 2rem; align-items: end; justify-content: space-between; }
 .ask h2 { max-width: 11em; font-size: clamp(2.4rem, 5vw, 4.4rem); }
 .ask .actions { margin: 0; }
+.free { margin-top: 1rem; color: var(--soft); }
 .foot { border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: .6rem 2rem; justify-content: space-between; padding-block: 2rem 2.6rem; color: var(--soft); }
 .foot p { max-width: 42em; }
 .legal { max-width: 46rem; }
@@ -212,6 +213,11 @@ textarea[aria-invalid="true"] { border-color: var(--bad); box-shadow: 0 0 0 1px 
 .incident .two { display: grid; gap: 1.3rem; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); }
 .incident .send { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.2rem; color: var(--soft); }
 .paste-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 1rem; }
+.paste textarea { transition: border-color .15s; }
+.paste.over textarea { border-color: var(--ink); border-style: dashed; }
+.paste .said { color: var(--soft); min-height: 1.4em; }
+.incident summary { cursor: pointer; font-weight: 700; }
+.incident .more { display: grid; gap: 1.3rem; margin-top: 1.3rem; }
 .promises { display: grid; gap: .5rem; padding-left: 1.2rem; color: var(--soft); max-width: 44rem; }
 .away { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .swap { display: flex; flex-wrap: wrap; gap: .3rem 1.4rem; margin-top: 1.2rem; }

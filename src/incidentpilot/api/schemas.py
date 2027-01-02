@@ -217,6 +217,7 @@ class SiteView(BaseModel):
     """GET /v1/site: what is switched on for everybody."""
 
     own_incidents: bool = Field(description="People can investigate their own incidents here.")
+    free_first: bool = Field(description="A new account's first one needs no Groq key.")
 
 
 class AlertmanagerAlert(BaseModel):

@@ -19,6 +19,7 @@ from incidentpilot.adapters.redis_run_material import RedisRunMaterialStore
 from incidentpilot.api import create_app
 from incidentpilot.api.flags import FeatureFlags
 from incidentpilot.api.incidents import OWN, OwnIncidents
+from incidentpilot.api.service import QueueFullError
 from incidentpilot.bootstrap import material_handlers
 from incidentpilot.config import Settings
 from incidentpilot.domain.accounts import StartedRun
@@ -54,7 +55,9 @@ BODY: dict[str, Any] = {
 class Open(Site):
     """A site with own incidents switched on."""
 
-    def __init__(self, *, accepted: bool = True, per_day: int = 10, our_key: bool = False) -> None:
+    def __init__(
+        self, *, accepted: bool = True, per_day: int = 10, our_key: bool = False, free: int = 0
+    ) -> None:
         super().__init__()
         self.redis = FakeRedis()
         self.flags = InMemoryFlagStore()
@@ -69,7 +72,13 @@ class Open(Site):
             return accepted
 
         self.incidents = OwnIncidents(
-            runs, self.store, self.materials, check, per_day=per_day, our_key=our_key
+            runs,
+            self.store,
+            self.materials,
+            check,
+            per_day=per_day,
+            our_key=our_key,
+            free_per_day=free,
         )
         app = create_app(runs, accounts=self.accounts, incidents=self.incidents)
         self.transport = httpx.ASGITransport(app=app)
@@ -128,13 +137,16 @@ async def test_nothing_given_is_stored_in_the_clear(site: Open, ada: httpx.Async
 async def test_it_needs_an_account_and_the_flag(site: Open, ada: httpx.AsyncClient) -> None:
     assert DEFAULTS[Flag.OWN_INCIDENTS] is False
     async with site.browser() as stranger:
-        assert (await stranger.get("/v1/site")).json() == {"own_incidents": True}
+        assert (await stranger.get("/v1/site")).json() == {
+            "own_incidents": True,
+            "free_first": False,
+        }
         assert (await start(stranger)).status_code == 401
     del site.flags.flags[Flag.OWN_INCIDENTS]
     off = await start(ada)
     assert (off.status_code, off.json()["type"].split(":")[-1]) == (404, "incidents-off")
     assert (await ada.get("/v1/account")).json()["own_incidents"] is False
-    assert (await ada.get("/v1/site")).json() == {"own_incidents": False}
+    assert (await ada.get("/v1/site")).json() == {"own_incidents": False, "free_first": False}
     assert not site.env.store.runs
 
 
@@ -176,7 +188,13 @@ async def test_a_plan_has_so_many_a_month(site: Open, ada: httpx.AsyncClient) ->
     demo = StartedRun(run_id=uuid4(), preset="charges-fail", started_at=NOW)
     await site.store.add_run(person.id, demo)
     told = (await ada.get("/v1/account/plan")).json()
-    assert told == {"plan": "free", "per_month": free, "used": free - 1, "key_needed": True}
+    assert told == {
+        "plan": "free",
+        "per_month": free,
+        "used": free - 1,
+        "free": False,
+        "key_needed": True,
+    }
     site.finish((await start(ada)).json()["run_id"])
     over = await start(ada)
     assert (over.status_code, over.json()["type"].split(":")[-1]) == (429, "plan-limit")
@@ -201,6 +219,55 @@ async def test_a_paid_plan_needs_no_key_where_the_server_pays() -> None:
                 continue
             assert site.env.runs.own_keys is not None
             assert await site.env.runs.own_keys.get(UUID(answer.json()["run_id"])) is None
+
+
+async def test_the_first_one_is_free_and_needs_no_key() -> None:
+    site = Open(free=3)
+    async with site.browser() as browser:
+        assert (await browser.get("/v1/site")).json()["free_first"] is True
+        await join(browser, ADA)
+        told = (await browser.get("/v1/account/plan")).json()
+        assert (told["free"], told["key_needed"]) == (True, False)
+        first = await start(browser, groq_api_key=None)
+        assert first.status_code == 202
+        run_id = first.json()["run_id"]
+        assert site.env.runs.own_keys is not None
+        assert await site.env.runs.own_keys.get(UUID(run_id)) is None
+        site.finish(run_id)
+        told = (await browser.get("/v1/account/plan")).json()
+        assert (told["free"], told["key_needed"]) == (False, True)
+        second = await start(browser, groq_api_key=None)
+        assert (second.status_code, second.json()["type"].split(":")[-1]) == (422, "key-needed")
+        assert (await start(browser)).status_code == 202
+
+
+async def test_the_free_ones_of_a_day_are_shared_by_everyone() -> None:
+    site = Open(free=1)
+    async with site.browser() as ada, site.browser() as bob:
+        await join(ada, ADA)
+        await join(bob, {"email": "bob@example.org", "password": ADA["password"]})
+        assert (await start(ada, groq_api_key=None)).status_code == 202
+        late = await start(bob, groq_api_key=None)
+        assert (late.status_code, late.json()["type"].split(":")[-1]) == (429, "free-taken")
+        assert (await bob.get("/v1/account/plan")).json()["free"] is True  # still to come
+        assert (await start(bob)).status_code == 202  # with an own key
+
+
+async def test_a_free_one_that_did_not_start_is_given_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    site = Open(free=1)
+    async with site.browser() as browser:
+        await join(browser, ADA)
+        whole = site.env.runs.start
+
+        async def full(*_: Any, **__: Any) -> None:
+            raise QueueFullError
+
+        monkeypatch.setattr(site.env.runs, "start", full)
+        assert (await start(browser, groq_api_key=None)).status_code == 503
+        monkeypatch.setattr(site.env.runs, "start", whole)
+        assert (await start(browser, groq_api_key=None)).status_code == 202
 
 
 async def test_signing_in_again_keeps_the_plan(site: Open, ada: httpx.AsyncClient) -> None:

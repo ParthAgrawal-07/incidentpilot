@@ -116,12 +116,16 @@ export interface Plan {
   plan: "free" | "pro" | "team";
   per_month: number;
   used: number;
+  /** The next one is the free first one. */
+  free: boolean;
   key_needed: boolean;
 }
 
 /** What is switched on for everybody. */
 export interface Site {
   own_incidents: boolean;
+  /** A new account's first one needs no Groq key. */
+  free_first: boolean;
 }
 
 /** One place where the person is signed in (ADR-0068). */

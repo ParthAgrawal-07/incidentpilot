@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { body, check, EMPTY, example, MOST, refused, type Incident } from "./incident";
+import { fit, body, check, EMPTY, example, MOST, refused, type Incident } from "./incident";
 
 const KEY = `gsk_${"Abc123".repeat(8)}`;
 const good: Incident = { ...example(new Date("2027-01-02T10:00:30Z")), key: KEY };
@@ -33,4 +33,16 @@ describe("the form for your own incident", () => {
     expect(refused(409, "incident-running", []).text).toContain("still running");
     expect(refused(0, "offline", []).text).toContain("connection");
   });
+});
+
+it("fits a long text in whole lines, around its first error or at its end", () => {
+  const lines = Array.from({ length: 100 }, (_, n) => `line ${n} fine`);
+  expect(fit("short", 10)).toEqual({ text: "short", cut: false });
+  expect(fit(lines.join("\n"), 60).text.split("\n").at(-1)).toBe("line 99 fine");
+  const broken = [...lines.slice(0, 50), "ERROR here", ...lines.slice(50)].join("\n");
+  const { text, cut } = fit(broken, 80);
+  expect(cut).toBe(true);
+  expect(text).toContain("ERROR here\n");
+  expect(broken.split("\n")).toEqual(expect.arrayContaining(text.trimEnd().split("\n")));
+  expect(fit("x".repeat(50), 20).text).toHaveLength(20);
 });

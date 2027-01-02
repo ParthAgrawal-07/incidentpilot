@@ -54,7 +54,7 @@ export const whatIsOn = cache(async (): Promise<Site> => {
   } catch {
     // Said below.
   }
-  return { own_incidents: false };
+  return { own_incidents: false, free_first: false };
 });
 
 export interface HistoryPage {

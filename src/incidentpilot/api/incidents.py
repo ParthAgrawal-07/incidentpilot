@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Self
 from uuid import UUID, uuid4
 
@@ -46,6 +46,7 @@ logger = logging.getLogger(__name__)
 
 OWN = "own"
 """What the history calls these runs, where a demo has its preset."""
+BEFORE_ALL = datetime(2000, 1, 1, tzinfo=UTC)
 DAY_S = 24 * 3600.0
 START_S = 30.0
 """How long one start may hold the account's place, if this process dies during it."""
@@ -75,6 +76,10 @@ class IncidentKeyRefusedError(Exception):
 
 class PlanLimitError(Exception):
     """This account has used up what its plan allows this month."""
+
+
+class FreeTakenError(Exception):
+    """Everyone's free investigations of today are taken. An own key still works."""
 
 
 class KeyNeededError(Exception):
@@ -164,7 +169,8 @@ class PlanView(BaseModel):
     plan: Plan
     per_month: int
     used: int = Field(description="Started since the month began, in UTC.")
-    key_needed: bool = Field(description="Each investigation needs the person's own Groq key.")
+    free: bool = Field(description="The next one is the free first one, on the server's key.")
+    key_needed: bool = Field(description="The next one needs the person's own Groq key.")
 
 
 class OwnIncidents:
@@ -180,6 +186,7 @@ class OwnIncidents:
         *,
         per_day: int = 10,
         our_key: bool = False,
+        free_per_day: int = 0,
     ) -> None:
         self._runs = runs
         self._accounts = accounts
@@ -188,6 +195,8 @@ class OwnIncidents:
         self._per_day = per_day
         self._our_key = our_key
         """Paid plans run on the server's key. Without it everyone brings their own."""
+        self.free_per_day = free_per_day
+        """First investigations on the server's key, for everyone together (ADR-0075)."""
 
     async def open(self) -> bool:
         return await self._runs.flags.is_on(Flag.OWN_INCIDENTS)
@@ -195,17 +204,21 @@ class OwnIncidents:
     async def plan(self, account: Account) -> PlanView:
         allowed = ALLOWANCES[account.plan]
         month = month_of(self._runs.clock.now())
+        included = self._our_key and allowed.on_our_key
+        first = await self._accounts.count_runs(account.id, OWN, BEFORE_ALL) == 0
+        free = first and not included and self.free_per_day > 0
         return PlanView(
             plan=account.plan,
             per_month=allowed.per_month,
             used=await self._accounts.count_runs(account.id, OWN, month),
-            key_needed=not (self._our_key and allowed.on_our_key),
+            free=free,
+            key_needed=not (included or free),
         )
 
     async def start(self, account: Account, incident: StartIncident) -> Run:
         """Start one. Raises IncidentsOffError, WrongStartError, IncidentRunningError,
-        PlanLimitError, KeyNeededError, IncidentLimitError, IncidentKeyRefusedError or
-        QueueFullError."""
+        PlanLimitError, KeyNeededError, IncidentLimitError, FreeTakenError,
+        IncidentKeyRefusedError or QueueFullError."""
         if not await self.open():
             raise IncidentsOffError
         now = self._runs.clock.now()
@@ -228,6 +241,8 @@ class OwnIncidents:
             key = incident.groq_api_key
             if key is not None and not await self._key_check(key):
                 raise IncidentKeyRefusedError
+            if plan.free and key is None:
+                return await self._start_free(account, incident, token)
             return await self._start(account, incident, token)
         finally:
             await slots.forget(place, token)
@@ -244,6 +259,19 @@ class OwnIncidents:
             if await self._runs.idempotency.remember(key, token, DAY_S) is None:
                 return
         raise IncidentLimitError
+
+    async def _start_free(self, account: Account, incident: StartIncident, token: str) -> Run:
+        """On the server's key, which has a limit of its own: so many a day for everyone."""
+        slots, day = self._runs.idempotency, self._runs.clock.now().date().isoformat()
+        for n in range(self.free_per_day):
+            key = f"incident:free:{day}:{n}"
+            if await slots.remember(key, token, DAY_S) is None:
+                try:
+                    return await self._start(account, incident, token)
+                except Exception:
+                    await slots.forget(key, token)
+                    raise
+        raise FreeTakenError
 
     async def _start(self, account: Account, incident: StartIncident, token: str) -> Run:
         material = incident.material()

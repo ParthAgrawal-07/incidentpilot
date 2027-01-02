@@ -337,6 +337,13 @@ class Settings(BaseSettings):
         " their own Groq key (INCIDENTPILOT_OWN_INCIDENTS_PER_DAY, ADR-0072). The flag"
         " own_incidents switches the whole feature on.",
     )
+    free_incidents_per_day: int = Field(
+        default=3,
+        ge=0,
+        description="First investigations that run on GROQ_API_KEY, for everyone together per UTC"
+        " day, so that a new person needs no key (INCIDENTPILOT_FREE_INCIDENTS_PER_DAY, ADR-0075)."
+        " Each takes about 25,000 tokens; Groq's free tier allows 200,000 a day. 0: none.",
+    )
     paid_plans_on_our_key: bool = Field(
         default=False,
         description="Investigations of accounts on a paid plan run on GROQ_API_KEY, so they need no"

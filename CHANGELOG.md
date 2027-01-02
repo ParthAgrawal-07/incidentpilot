@@ -18,6 +18,8 @@ The first complete release: six one-week sprints, 34 architecture decisions.
 - **Plans** (ADR-0073): free, pro and team, each with a number of investigations a month. `make
   deploy-plan EMAIL=... TO=pro` changes one. Paid plans can run on the server's Groq key, which is off.
   Nothing takes money.
+- **A free first investigation** (ADR-0075): a new person adds a log file and needs no Groq key. At most
+  3 a day for everyone together (`INCIDENTPILOT_FREE_INCIDENTS_PER_DAY`).
 - **Privacy, terms and contact pages** (ADR-0074), hidden until the site is told who runs it and when the
   texts were approved. The site's own address is a setting too.
 

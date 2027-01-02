@@ -33,6 +33,7 @@ from incidentpilot.api.accounts import (
     TwoFactorOffError,
 )
 from incidentpilot.api.incidents import (
+    FreeTakenError,
     IncidentKeyRefusedError,
     IncidentLimitError,
     IncidentRunningError,
@@ -418,6 +419,10 @@ async def start_incident(
     except PlanLimitError as exc:
         raise ProblemError(
             429, "plan-limit", "Your plan's investigations for this month are used up"
+        ) from exc
+    except FreeTakenError as exc:
+        raise ProblemError(
+            429, "free-taken", "Today's free investigations are taken. Use your own Groq key"
         ) from exc
     except KeyNeededError as exc:
         raise ProblemError(422, "key-needed", "This investigation needs your own Groq key") from exc

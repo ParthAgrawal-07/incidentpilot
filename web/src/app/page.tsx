@@ -40,7 +40,7 @@ export default async function Home() {
             <div className="actions">
               {site.own_incidents && (
                 <Link className="button" href="/investigate">
-                  Investigate your incident
+                  {site.free_first ? "Investigate your logs free" : "Investigate your incident"}
                 </Link>
               )}
               <a className={site.own_incidents ? "button plain" : "button"} href="#demo">
@@ -50,6 +50,11 @@ export default async function Home() {
                 Open sample report
               </Link>
             </div>
+            {site.free_first && (
+              <p className="free">
+                Create an account, add your log file, and your first investigation costs nothing.
+              </p>
+            )}
           </div>
           <figure className="trace-panel">
             <figcaption><strong>Service error rates</strong><span>Example incident</span></figcaption>

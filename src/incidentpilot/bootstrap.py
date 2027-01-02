@@ -761,6 +761,7 @@ async def incidents_runtime(
                     GroqKeyCheck(http, settings.groq_base_url),
                     per_day=settings.own_incidents_per_day,
                     our_key=settings.paid_plans_on_our_key,
+                    free_per_day=settings.free_incidents_per_day if settings.groq_api_key else 0,
                 )
             )
     finally:
