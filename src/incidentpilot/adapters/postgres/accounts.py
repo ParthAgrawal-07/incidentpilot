@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from incidentpilot.adapters.postgres.tables import account_runs, accounts, runs, sessions
 from incidentpilot.domain.accounts import Account, Device, StartedRun
 from incidentpilot.domain.paging import Mark
+from incidentpilot.domain.plans import Plan
 
 PERSON_ROLE = "incidentpilot_person"
 SEEN_EVERY = timedelta(hours=1)
@@ -80,8 +81,9 @@ class PostgresAccountStore:
             )
 
     async def session_account(self, token_hash: str, now: datetime) -> Account | None:
+        person = (accounts.c.id, accounts.c.email, accounts.c.two_factor, accounts.c.plan)
         query = (
-            select(accounts.c.id, accounts.c.email, accounts.c.two_factor, sessions.c.last_seen_at)
+            select(*person, sessions.c.last_seen_at)
             .join(sessions, sessions.c.account_id == accounts.c.id)
             .where(sessions.c.token_hash == token_hash, sessions.c.expires_at > now)
         )
@@ -92,7 +94,7 @@ class PostgresAccountStore:
             if now - row.last_seen_at >= SEEN_EVERY:
                 this = sessions.c.token_hash == token_hash
                 await db.execute(update(sessions).where(this).values(last_seen_at=now))
-        return Account(id=row.id, email=row.email, two_factor=row.two_factor)
+        return Account(id=row.id, email=row.email, two_factor=row.two_factor, plan=row.plan)
 
     async def devices(self, account_id: UUID, token_hash: str, now: datetime) -> list[Device]:
         query = (
@@ -179,6 +181,19 @@ class PostgresAccountStore:
         async with self.transaction(account=account_id) as db:
             return (await db.execute(query)).one_or_none() is not None
 
+    async def count_runs(self, account_id: UUID, preset: str, since: datetime) -> int:
+        query = (
+            select(func.count())
+            .select_from(account_runs)
+            .where(
+                account_runs.c.account_id == account_id,
+                account_runs.c.preset == preset,
+                account_runs.c.started_at >= since,
+            )
+        )
+        async with self.transaction(account=account_id) as db:
+            return (await db.execute(query)).scalar_one()
+
     async def hide_runs(
         self, account_id: UUID, run_ids: Collection[UUID], at: datetime | None
     ) -> bool:
@@ -196,3 +211,19 @@ class PostgresAccountStore:
         async with self.transaction(account=account_id) as db:
             await db.execute(delete(runs).where(runs.c.id.in_(own)))
             await db.execute(delete(accounts).where(accounts.c.id == account_id))
+
+
+async def change_plan(engine: AsyncEngine, email: str, plan: Plan | None = None) -> Account | None:
+    """The account with this address, after an optional change of its plan. For the command line: it
+    uses the database user's own rights, which no request of a person has (ADR-0073)."""
+    this = accounts.c.email == email.strip().lower()
+    async with engine.begin() as db:
+        if plan is not None:
+            await db.execute(update(accounts).where(this).values(plan=plan.value))
+        columns = (accounts.c.id, accounts.c.email, accounts.c.two_factor, accounts.c.plan)
+        # An address that was deleted and signed up again can have only one account in Cognito.
+        query = select(*columns).where(this).order_by(accounts.c.created_at.desc()).limit(1)
+        row = (await db.execute(query)).one_or_none()
+    if row is None:
+        return None
+    return Account(id=row.id, email=row.email, two_factor=row.two_factor, plan=row.plan)

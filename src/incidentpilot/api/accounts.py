@@ -120,7 +120,8 @@ class AccountService:
             expires_at=now + SESSION_LIFE,
             device=device_name(user_agent),
         )
-        return account, token
+        # With what only we know about the account, such as its plan.
+        return await self._store.session_account(_hash(token), now) or account, token
 
     async def account(self, token: str | None) -> Account | None:
         if not token:

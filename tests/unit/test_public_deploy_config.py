@@ -75,7 +75,7 @@ def _routes(method: str) -> set[str]:
 def test_the_proxy_lets_through_the_listed_routes_and_nothing_else() -> None:
     methods = set(re.findall(r"^\s*method (.+)$", CADDYFILE, re.MULTILINE))
     assert methods == {"GET", "POST"}
-    read = {f"/v1/account{name}" for name in ("", "/runs", "/devices")}
+    read = {f"/v1/account{name}" for name in ("", "/runs", "/devices", "/plan")}
     assert _routes("GET") == {"/v1/demo", "/v1/site", "/healthz"} | read
     auth = {f"/v1/auth/{name}" for name in AUTH}
     factor = tuple(f"two-factor/{step}" for step in ("start", "finish", "stop"))

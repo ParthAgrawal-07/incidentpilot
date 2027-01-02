@@ -21,9 +21,11 @@ from incidentpilot.api.flags import FeatureFlags
 from incidentpilot.api.incidents import OWN, OwnIncidents
 from incidentpilot.bootstrap import material_handlers
 from incidentpilot.config import Settings
+from incidentpilot.domain.accounts import StartedRun
 from incidentpilot.domain.flags import DEFAULTS, Flag
 from incidentpilot.domain.llm import LLMError
 from incidentpilot.domain.material import LOGS_SOURCE, Material
+from incidentpilot.domain.plans import ALLOWANCES, Plan
 from incidentpilot.domain.ports.run_keys import RunKeyGoneError
 from incidentpilot.domain.ports.run_material import RunMaterialGoneError
 from incidentpilot.domain.run import RunStatus, StepResult
@@ -52,7 +54,7 @@ BODY: dict[str, Any] = {
 class Open(Site):
     """A site with own incidents switched on."""
 
-    def __init__(self, *, accepted: bool = True, per_day: int = 10) -> None:
+    def __init__(self, *, accepted: bool = True, per_day: int = 10, our_key: bool = False) -> None:
         super().__init__()
         self.redis = FakeRedis()
         self.flags = InMemoryFlagStore()
@@ -66,7 +68,9 @@ class Open(Site):
             assert key.get_secret_value() == KEY
             return accepted
 
-        self.incidents = OwnIncidents(runs, self.store, self.materials, check, per_day=per_day)
+        self.incidents = OwnIncidents(
+            runs, self.store, self.materials, check, per_day=per_day, our_key=our_key
+        )
         app = create_app(runs, accounts=self.accounts, incidents=self.incidents)
         self.transport = httpx.ASGITransport(app=app)
 
@@ -153,6 +157,58 @@ async def test_one_at_a_time_and_so_many_a_day() -> None:
         assert (await start(browser)).status_code == 429
         site.env.clock.time += timedelta(days=1)
         assert (await start(browser, started_at=NOW.isoformat())).status_code == 202
+
+
+def put_on(site: Open, plan: Plan) -> None:
+    (person,) = site.store.accounts.values()
+    site.store.accounts[person.id] = person.model_copy(update={"plan": plan})
+
+
+async def test_a_plan_has_so_many_a_month(site: Open, ada: httpx.AsyncClient) -> None:
+    free = ALLOWANCES[Plan.FREE].per_month
+    (person,) = site.store.accounts.values()
+    for n in range(free - 1):
+        old = StartedRun(run_id=uuid4(), preset=OWN, started_at=NOW - timedelta(days=n))
+        await site.store.add_run(person.id, old)
+    await site.store.add_run(
+        person.id, StartedRun(run_id=uuid4(), preset=OWN, started_at=NOW - timedelta(days=40))
+    )
+    demo = StartedRun(run_id=uuid4(), preset="charges-fail", started_at=NOW)
+    await site.store.add_run(person.id, demo)
+    told = (await ada.get("/v1/account/plan")).json()
+    assert told == {"plan": "free", "per_month": free, "used": free - 1, "key_needed": True}
+    site.finish((await start(ada)).json()["run_id"])
+    over = await start(ada)
+    assert (over.status_code, over.json()["type"].split(":")[-1]) == (429, "plan-limit")
+    put_on(site, Plan.PRO)
+    assert (await start(ada)).status_code == 202
+
+
+async def test_a_paid_plan_needs_no_key_where_the_server_pays() -> None:
+    for our_key, plan, status in (
+        (True, Plan.PRO, 202),
+        (True, Plan.FREE, 422),
+        (False, Plan.PRO, 422),
+    ):
+        site = Open(our_key=our_key)
+        async with site.browser() as browser:
+            await join(browser, ADA)
+            put_on(site, plan)
+            answer = await start(browser, groq_api_key=None)
+            assert answer.status_code == status, (our_key, plan)
+            if status == 422:
+                assert answer.json()["type"].endswith("key-needed")
+                continue
+            assert site.env.runs.own_keys is not None
+            assert await site.env.runs.own_keys.get(UUID(answer.json()["run_id"])) is None
+
+
+async def test_signing_in_again_keeps_the_plan(site: Open, ada: httpx.AsyncClient) -> None:
+    put_on(site, Plan.TEAM)
+    await ada.post("/v1/auth/login", json=ADA)
+    assert (await ada.get("/v1/account/plan")).json()["plan"] == "team"
+    del site.flags.flags[Flag.OWN_INCIDENTS]
+    assert (await ada.get("/v1/account/plan")).status_code == 404
 
 
 async def test_a_refused_key_starts_nothing_and_still_counts() -> None:

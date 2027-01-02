@@ -111,6 +111,14 @@ export interface Account {
   own_incidents?: boolean;
 }
 
+/** What an account may do each month, and what it has used (ADR-0073). */
+export interface Plan {
+  plan: "free" | "pro" | "team";
+  per_month: number;
+  used: number;
+  key_needed: boolean;
+}
+
 /** What is switched on for everybody. */
 export interface Site {
   own_incidents: boolean;

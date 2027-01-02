@@ -46,6 +46,16 @@ it("starts the example with the person's key and opens the investigation", async
   expect(JSON.stringify({ ...sessionStorage, ...localStorage })).not.toContain("gsk_");
 });
 
+it("asks for no key when the plan includes the model", async () => {
+  render(<IncidentForm plan={{ plan: "pro", per_month: 100, used: 3, key_needed: false }} />);
+  expect(screen.queryByLabelText("Groq API key")).toBeNull();
+  expect(screen.getByText("3 of 100 investigations used this month.")).toBeTruthy();
+  await press("Fill in an example incident");
+  await press("Investigate");
+  expect(sent[0]).not.toHaveProperty("groq_api_key");
+  expect(router.push).toHaveBeenCalled();
+});
+
 it("reads a file into its field", async () => {
   const { container } = render(<IncidentForm />);
   const input = container.querySelector<HTMLInputElement>("input[type=file]");

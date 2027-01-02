@@ -5,7 +5,7 @@ import { cache } from "react";
 
 import { nextPage } from "./api";
 import { API_ORIGIN } from "./origin";
-import type { Account, HistoryEntry, Site } from "./types";
+import type { Account, HistoryEntry, Plan, Site } from "./types";
 
 const SESSION = "__Host-incidentpilot";
 
@@ -32,6 +32,16 @@ export const currentAccount = cache(async (): Promise<Account | null> => {
     return null;
   }
 });
+
+/** The plan of the person signed in, or null when the API does not say. */
+export async function currentPlan(): Promise<Plan | null> {
+  try {
+    const response = await ask("/v1/account/plan");
+    return response && ((await response.json()) as Plan);
+  } catch {
+    return null;
+  }
+}
 
 /** What the site may offer. When the API does not say, it offers what works without it. */
 export const whatIsOn = cache(async (): Promise<Site> => {

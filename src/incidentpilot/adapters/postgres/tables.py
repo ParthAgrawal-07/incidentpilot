@@ -146,6 +146,8 @@ accounts = Table(
     Column("email", String(320), nullable=False, index=True),
     # As Cognito said at the last sign-in or change (ADR-0061).
     Column("two_factor", Boolean, nullable=False, server_default="false"),
+    # Changed from the command line only (ADR-0073).
+    Column("plan", String(20), nullable=False, server_default="free"),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
 )
 

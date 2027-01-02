@@ -284,7 +284,8 @@ class InMemoryAccountStore:
         expires_at: datetime,
         device: str = "",
     ) -> None:
-        self.accounts[account.id] = account
+        known = self.accounts.get(account.id, account)
+        self.accounts[account.id] = account.model_copy(update={"plan": known.plan})
         self.sessions[token_hash] = (account.id, expires_at)
         self.opened[token_hash] = Device(
             id=uuid4(), name=device, opened_at=opened_at, last_seen_at=opened_at
@@ -348,6 +349,10 @@ class InMemoryAccountStore:
 
     async def has_run(self, account_id: UUID, run_id: UUID) -> bool:
         return any(run.run_id == run_id for run in self.history.get(account_id, []))
+
+    async def count_runs(self, account_id: UUID, preset: str, since: datetime) -> int:
+        held = self.history.get(account_id, [])
+        return sum(run.preset == preset and run.started_at >= since for run in held)
 
     async def hide_runs(
         self, account_id: UUID, run_ids: Collection[UUID], at: datetime | None

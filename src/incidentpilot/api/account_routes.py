@@ -37,7 +37,10 @@ from incidentpilot.api.incidents import (
     IncidentLimitError,
     IncidentRunningError,
     IncidentsOffError,
+    KeyNeededError,
     OwnIncidents,
+    PlanLimitError,
+    PlanView,
     StartedIncident,
     StartIncident,
     WrongStartError,
@@ -378,6 +381,14 @@ async def history(
     return entries
 
 
+@router.get("/account/plan", responses=problem_responses(401, 404))
+async def plan(person: SignedIn, incidents: Incidents) -> PlanView:
+    """What this account may do each month, and what it has used (ADR-0073)."""
+    if incidents is None or not await incidents.open():
+        raise ProblemError(404, "incidents-off", "There are no plans on this server")
+    return await incidents.plan(person)
+
+
 @router.post(
     "/account/incidents",
     status_code=status.HTTP_202_ACCEPTED,
@@ -404,6 +415,12 @@ async def start_incident(
         raise ProblemError(
             409, "incident-running", "Your last investigation is still running"
         ) from exc
+    except PlanLimitError as exc:
+        raise ProblemError(
+            429, "plan-limit", "Your plan's investigations for this month are used up"
+        ) from exc
+    except KeyNeededError as exc:
+        raise ProblemError(422, "key-needed", "This investigation needs your own Groq key") from exc
     except IncidentLimitError as exc:
         raise ProblemError(
             429, "incident-limit", "You have reached today's limit", "try again tomorrow"

@@ -37,6 +37,7 @@ from incidentpilot.domain.material import (
     slug,
 )
 from incidentpilot.domain.models import Alert, Severity
+from incidentpilot.domain.plans import ALLOWANCES, Plan, month_of
 from incidentpilot.domain.ports.account_store import AccountStore
 from incidentpilot.domain.ports.run_material import RunMaterialStore
 from incidentpilot.domain.run import Run
@@ -72,6 +73,14 @@ class IncidentKeyRefusedError(Exception):
     """Groq does not accept the key."""
 
 
+class PlanLimitError(Exception):
+    """This account has used up what its plan allows this month."""
+
+
+class KeyNeededError(Exception):
+    """This account's investigations run on the person's own key, and none was given."""
+
+
 class WrongStartError(ValueError):
     """The incident starts in the future, or too long ago."""
 
@@ -97,14 +106,16 @@ class StartIncident(BaseModel):
     changes: str = Field(
         default="", max_length=MAX_CHANGES, description="`git log`, or one change on each line."
     )
-    groq_api_key: SecretStr = Field(
+    groq_api_key: SecretStr | None = Field(
+        default=None,
         description="Pays for the investigation. Kept encrypted until it ends, then deleted."
+        " Needed unless the account's plan includes the model (GET /v1/account/plan).",
     )
 
     @field_validator("groq_api_key")
     @classmethod
-    def _looks_like_a_key(cls, value: SecretStr) -> SecretStr:
-        if not GROQ_KEY.fullmatch(value.get_secret_value()):
+    def _looks_like_a_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and not GROQ_KEY.fullmatch(value.get_secret_value()):
             msg = "this does not look like a Groq API key"
             raise ValueError(msg)
         return value
@@ -147,8 +158,18 @@ class StartedIncident(BaseModel):
     run_id: UUID
 
 
+class PlanView(BaseModel):
+    """GET /v1/account/plan: what the account may do, and what it has used."""
+
+    plan: Plan
+    per_month: int
+    used: int = Field(description="Started since the month began, in UTC.")
+    key_needed: bool = Field(description="Each investigation needs the person's own Groq key.")
+
+
 class OwnIncidents:
-    """Starts them, one at a time for each account and so many a day."""
+    """Starts them, one at a time for each account, so many a day and as many a month as its plan
+    allows (ADR-0073)."""
 
     def __init__(
         self,
@@ -158,19 +179,33 @@ class OwnIncidents:
         key_check: KeyCheck,
         *,
         per_day: int = 10,
+        our_key: bool = False,
     ) -> None:
         self._runs = runs
         self._accounts = accounts
         self._materials = materials
         self._key_check = key_check
         self._per_day = per_day
+        self._our_key = our_key
+        """Paid plans run on the server's key. Without it everyone brings their own."""
 
     async def open(self) -> bool:
         return await self._runs.flags.is_on(Flag.OWN_INCIDENTS)
 
+    async def plan(self, account: Account) -> PlanView:
+        allowed = ALLOWANCES[account.plan]
+        month = month_of(self._runs.clock.now())
+        return PlanView(
+            plan=account.plan,
+            per_month=allowed.per_month,
+            used=await self._accounts.count_runs(account.id, OWN, month),
+            key_needed=not (self._our_key and allowed.on_our_key),
+        )
+
     async def start(self, account: Account, incident: StartIncident) -> Run:
         """Start one. Raises IncidentsOffError, WrongStartError, IncidentRunningError,
-        IncidentLimitError, IncidentKeyRefusedError or QueueFullError."""
+        PlanLimitError, KeyNeededError, IncidentLimitError, IncidentKeyRefusedError or
+        QueueFullError."""
         if not await self.open():
             raise IncidentsOffError
         now = self._runs.clock.now()
@@ -183,9 +218,15 @@ class OwnIncidents:
         try:
             if await self._running(account):
                 raise IncidentRunningError
+            plan = await self.plan(account)
+            if plan.used >= plan.per_month:
+                raise PlanLimitError
+            if plan.key_needed and incident.groq_api_key is None:
+                raise KeyNeededError
             await self._count(account, token)
             # Counted first and not given back: this must not be a way to test keys.
-            if not await self._key_check(incident.groq_api_key):
+            key = incident.groq_api_key
+            if key is not None and not await self._key_check(key):
                 raise IncidentKeyRefusedError
             return await self._start(account, incident, token)
         finally:

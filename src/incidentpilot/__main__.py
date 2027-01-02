@@ -1,5 +1,5 @@
-"""Command line: ``python -m incidentpilot api``, ``worker``, ``index``, ``flags``, ``failed``,
-``audit``."""
+"""Command line: ``python -m incidentpilot api``, ``worker``, ``index``, ``flags``, ``plan``,
+``failed``, ``audit``."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from uuid import UUID
 
 from incidentpilot.domain.flags import Flag
 from incidentpilot.domain.memory import alert_of
+from incidentpilot.domain.plans import Plan
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -24,6 +25,9 @@ def main(argv: list[str] | None = None) -> int:
     flags = commands.add_parser("flags", help="list the feature flags, or change one")
     flags.add_argument("name", nargs="?", choices=[flag.value for flag in Flag])
     flags.add_argument("to", nargs="?", choices=["on", "off", "default"])
+    plan = commands.add_parser("plan", help="show the plan of an account, or change it")
+    plan.add_argument("email")
+    plan.add_argument("to", nargs="?", choices=[plan.value for plan in Plan])
     failed = commands.add_parser("failed", help="list the newest failed runs, or start one again")
     failed.add_argument("again", nargs="?", type=UUID, metavar="RUN_ID")
     commands.add_parser("audit", help="check that nobody changed the audit log")
@@ -52,6 +56,14 @@ def main(argv: list[str] | None = None) -> int:
         change = (Flag(args.name), to[args.to]) if args.name else None
         for flag, (on, changed) in asyncio.run(feature_flags(change)).items():
             print(f"{flag:<12} {'on' if on else 'off':<4} {'changed' if changed else 'default'}")
+        return 0
+    if args.command == "plan":
+        from incidentpilot.bootstrap import account_plan
+
+        found_plan = asyncio.run(account_plan(args.email, Plan(args.to) if args.to else None))
+        if found_plan is None:
+            parser.error("there is no account with this address")
+        print(found_plan.value)
         return 0
     if args.command == "failed":
         from incidentpilot.bootstrap import failed_runs

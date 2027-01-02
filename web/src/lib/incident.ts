@@ -44,7 +44,8 @@ const tooLong = (text: string, most: number) =>
     ? `This is ${text.length.toLocaleString("en")} characters. The most is ${most.toLocaleString("en")}: keep the part around the start.`
     : undefined;
 
-export function check(incident: Incident): Wrong {
+/** ``keyNeeded``: the person's plan does not include the model. */
+export function check(incident: Incident, keyNeeded = true): Wrong {
   const wrong: Wrong = {};
   if (incident.title.trim().length < 3) wrong.title = "Say in a few words what went wrong.";
   if (!/[a-z0-9]/i.test(incident.service)) wrong.service = "Name the service that is in trouble.";
@@ -57,7 +58,7 @@ export function check(incident: Incident): Wrong {
     const long = tooLong(incident[name], MOST[name]);
     if (long) wrong[name] = long;
   }
-  if (!GROQ_KEY.test(incident.key.trim())) {
+  if (keyNeeded && !GROQ_KEY.test(incident.key.trim())) {
     wrong.key = incident.key.trim()
       ? "That does not look like a Groq key. It starts with gsk_."
       : "Add a Groq key. It pays for the reading.";
@@ -75,7 +76,7 @@ export function body(incident: Incident): Record<string, unknown> {
     logs: incident.logs,
     metrics: incident.metrics,
     changes: incident.changes,
-    groq_api_key: incident.key.trim(),
+    ...(incident.key.trim() ? { groq_api_key: incident.key.trim() } : {}),
   };
 }
 
@@ -85,6 +86,9 @@ const NAMES: Record<string, keyof Incident> = { started_at: "started", groq_api_
 export function refused(status: number, problem: string, fields: string[]): { wrong: Wrong; text: string } {
   if (problem === "key-refused") {
     return { wrong: { key: "Groq did not accept this key. Check it and try again." }, text: "" };
+  }
+  if (problem === "key-needed") {
+    return { wrong: { key: "Add a Groq key. It pays for the reading." }, text: "" };
   }
   if (problem === "wrong-start") {
     return { wrong: { started: "Pick a time in the last 60 days." }, text: "" };
@@ -99,6 +103,7 @@ export function refused(status: number, problem: string, fields: string[]): { wr
     "signed-out": "You are signed out. Sign in again in another tab, then come back here.",
     "incident-running": "Your last investigation is still running. Start this one when it has finished.",
     "incident-limit": "You have reached today's limit. You can start the next one tomorrow.",
+    "plan-limit": "Your plan's investigations for this month are used up. They start again on the 1st.",
     "incidents-off": "This is switched off for now. Nothing was sent to the investigation.",
     "key-check-failed": "Groq could not check your key. Try again in a moment.",
     "queue-full": "Too many investigations are waiting. Try again in a minute.",

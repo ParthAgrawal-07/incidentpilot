@@ -59,7 +59,7 @@
 
 	@account_read {
 		method GET
-		path /v1/account /v1/account/runs /v1/account/devices
+		path /v1/account /v1/account/runs /v1/account/devices /v1/account/plan
 	}
 	handle @account_read {
 		reverse_proxy {$API_UPSTREAM:api:8800} {

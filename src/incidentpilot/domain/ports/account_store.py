@@ -59,6 +59,10 @@ class AccountStore(Protocol):
         """Whether this person started the run, also when they took it off their history."""
         ...
 
+    async def count_runs(self, account_id: UUID, preset: str, since: datetime) -> int:
+        """How many of this kind the person started, hidden ones included."""
+        ...
+
     async def hide_runs(
         self, account_id: UUID, run_ids: Collection[UUID], at: datetime | None
     ) -> bool:

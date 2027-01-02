@@ -24,6 +24,7 @@ from incidentpilot.api import RunService, create_app
 from incidentpilot.config import Settings
 from incidentpilot.domain.models import Alert, Severity
 from incidentpilot.domain.plan import planning_graph
+from incidentpilot.domain.plans import Plan
 from incidentpilot.domain.run import Run, RunStatus
 
 NOW = datetime(2026, 12, 28, 9, 0, tzinfo=UTC)
@@ -202,3 +203,22 @@ def test_the_command_does_not_tell_what_a_private_run_is_about(
     line = capsys.readouterr().out
     assert "a private investigation: worker failure" in line
     assert ALERT.service not in line
+
+
+def test_the_command_shows_and_changes_a_plan(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    held = {"ada@example.org": Plan.FREE}
+
+    async def fake(email: str, plan: Plan | None) -> Plan | None:
+        if email in held and plan is not None:
+            held[email] = plan
+        return held.get(email)
+
+    monkeypatch.setattr("incidentpilot.bootstrap.logs", lambda _command: None)
+    monkeypatch.setattr("incidentpilot.bootstrap.account_plan", fake)
+    for words in (["plan", "ada@example.org"], ["plan", "ada@example.org", "pro"]):
+        assert main(words) == 0
+    assert capsys.readouterr().out.split() == ["free", "pro"]
+    with pytest.raises(SystemExit):
+        main(["plan", "nobody@example.org"])

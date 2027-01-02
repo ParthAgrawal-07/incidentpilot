@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { Notice } from "@/components/common/Notice";
 import { SiteHeader } from "@/components/common/SiteHeader";
 import { IncidentForm } from "@/components/incident/IncidentForm";
-import { currentAccount, whatIsOn } from "@/lib/session";
+import { currentAccount, currentPlan, whatIsOn } from "@/lib/session";
 
 export const metadata: Metadata = {
   title: "Investigate an incident",
@@ -33,7 +33,7 @@ export default async function InvestigatePage() {
           Give us what you would look at yourself. In a few minutes you get a likely cause, with the lines
           that point to it.
         </p>
-        <IncidentForm />
+        <IncidentForm plan={await currentPlan()} />
       </main>
     </div>
   );

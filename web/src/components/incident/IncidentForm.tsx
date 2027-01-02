@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import { Field } from "@/components/common/Field";
 import { callApi } from "@/lib/api";
+import type { Plan } from "@/lib/types";
 import { body, check, EMPTY, example, FIELDS, localMinute, MOST, refused, type Incident, type Wrong } from "@/lib/incident";
 
 interface PasteProps {
@@ -64,7 +65,8 @@ function Paste({ name, label, hint, rows, value, problem, onChange }: PasteProps
 
 /** Starts an investigation of someone's own incident (ADR-0072). Nothing typed here is stored in the
  *  browser: logs and keys should not outlive the page. */
-export function IncidentForm() {
+export function IncidentForm({ plan = null }: { plan?: Plan | null }) {
+  const keyNeeded = plan?.key_needed ?? true;
   const router = useRouter();
   const form = useRef<HTMLFormElement>(null);
   const [typed, setTyped] = useState<Incident>(EMPTY);
@@ -105,7 +107,7 @@ export function IncidentForm() {
   async function submit(event: FormEvent) {
     event.preventDefault();
     setMessage("");
-    if (mark(check(typed))) return;
+    if (mark(check(typed, keyNeeded))) return;
     setBusy(true);
     const answer = await callApi<{ run_id: string }>("/v1/account/incidents", body(typed));
     if (answer.data) {
@@ -164,7 +166,7 @@ export function IncidentForm() {
           {...paste("changes")}
         />
       </fieldset>
-      <fieldset>
+      {keyNeeded && <fieldset>
         <legend>Your Groq key</legend>
         <Field
           label="Groq API key"
@@ -181,10 +183,13 @@ export function IncidentForm() {
           }
           {...field("key")}
         />
-      </fieldset>
+      </fieldset>}
       <ul className="promises">
         <li>Only you can open the report.</li>
-        <li>What you paste and your key are encrypted, and deleted when the investigation ends.</li>
+        <li>
+          What you paste{keyNeeded ? " and your key are" : " is"} encrypted, and deleted when the investigation
+          ends.
+        </li>
         <li>
           Passwords, keys, email addresses and card numbers that we recognise are removed before the AI model,
           which Groq runs, reads a line. Take out anything else that should not leave your company.
@@ -194,9 +199,12 @@ export function IncidentForm() {
       <p className="say bad" role="alert">
         {message}
       </p>
-      <button type="submit" disabled={busy}>
-        {busy ? "Starting" : "Investigate"}
-      </button>
+      <div className="send">
+        <button type="submit" disabled={busy}>
+          {busy ? "Starting" : "Investigate"}
+        </button>
+        {plan && <p>{`${plan.used} of ${plan.per_month} investigations used this month.`}</p>}
+      </div>
     </form>
   );
 }

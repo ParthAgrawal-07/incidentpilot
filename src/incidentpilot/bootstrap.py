@@ -51,7 +51,7 @@ from incidentpilot.adapters.postgres import (
     create_engine,
     migrate,
 )
-from incidentpilot.adapters.postgres.accounts import PostgresAccountStore
+from incidentpilot.adapters.postgres.accounts import PostgresAccountStore, change_plan
 from incidentpilot.adapters.postgres.audit import PostgresAuditLog
 from incidentpilot.adapters.postgres.cleanup import clean_up
 from incidentpilot.adapters.postgres.flags import PostgresFlagStore
@@ -88,6 +88,7 @@ from incidentpilot.domain.catalog import ServiceCatalog
 from incidentpilot.domain.flags import DEFAULTS, Flag
 from incidentpilot.domain.material import Material
 from incidentpilot.domain.memory import RESOLVED, alert_of, past_incident
+from incidentpilot.domain.plans import Plan
 from incidentpilot.domain.ports.audit_log import AuditLog
 from incidentpilot.domain.ports.cache import Cache
 from incidentpilot.domain.ports.change_request import ChangeRequestPort
@@ -230,6 +231,34 @@ async def feature_flags(
             )
         held = await store.read()
         return {flag: (held.get(flag, on), flag in held) for flag, on in DEFAULTS.items()}
+    finally:
+        await engine.dispose()
+
+
+async def account_plan(
+    email: str, plan: Plan | None = None, settings: Settings | None = None
+) -> Plan | None:
+    """The plan of the account with this address, after an optional change, which the audit log
+    keeps without the address (ADR-0073). None when there is no such account."""
+    resolved = settings or Settings()
+    if resolved.database_url is None:
+        msg = "INCIDENTPILOT_DATABASE_URL is not set, so there are no accounts"
+        raise RuntimeError(msg)
+    engine = create_engine(resolved.database_url.get_secret_value(), pool_size=1)
+    try:
+        account = await change_plan(engine, email, plan)
+        if account is not None and plan is not None:
+            await PostgresAuditLog(engine).record(
+                AuditEvent(
+                    at=SystemClock().now(),
+                    actor="command line",
+                    action="plans:change",
+                    target=f"account:{account.id}",
+                    outcome=Outcome.ALLOWED,
+                    detail=plan.value,
+                )
+            )
+        return None if account is None else account.plan
     finally:
         await engine.dispose()
 
@@ -731,6 +760,7 @@ async def incidents_runtime(
                     materials,
                     GroqKeyCheck(http, settings.groq_base_url),
                     per_day=settings.own_incidents_per_day,
+                    our_key=settings.paid_plans_on_our_key,
                 )
             )
     finally:

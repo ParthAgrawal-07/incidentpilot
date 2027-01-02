@@ -206,7 +206,7 @@ textarea[aria-invalid="true"] { border-color: var(--bad); box-shadow: 0 0 0 1px 
 .incident fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 1.3rem; }
 .incident legend { font-size: 1.35rem; font-weight: 700; margin-bottom: 1rem; }
 .incident .two { display: grid; gap: 1.3rem; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); }
-.incident > button { justify-self: start; }
+.incident .send { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.2rem; color: var(--soft); }
 .paste-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 1rem; }
 .promises { display: grid; gap: .5rem; padding-left: 1.2rem; color: var(--soft); max-width: 44rem; }
 .away { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
