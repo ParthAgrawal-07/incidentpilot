@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from incidentpilot.domain.catalog import ServiceCatalog
 from incidentpilot.domain.causal import Assessment
 from incidentpilot.domain.findings import CausalRole, Finding
+from incidentpilot.domain.material import CHANGES_SOURCE
 from incidentpilot.domain.models import Alert
 
 ROLE_POINTS: dict[CausalRole | None, float] = {
@@ -42,7 +43,7 @@ TELEMETRY_POINTS = 3.0
 fault on their own (ADR-0043)."""
 SYMPTOM_POINTS = -3.0
 """The telemetry shows this service only fails because a service it calls fails."""
-DEPLOY_SOURCE = "git"
+DEPLOY_SOURCES = frozenset({"git", CHANGES_SOURCE})
 """Evidence from the repository's history: commits and their diffs."""
 
 
@@ -115,7 +116,7 @@ def score(
                 f"{context.alert_service} depends on {finding.service} ({UPSTREAM_POINTS:+g})"
             )
         if any(
-            e.source == DEPLOY_SOURCE and e.observed_at <= context.alert_start
+            e.source in DEPLOY_SOURCES and e.observed_at <= context.alert_start
             for e in finding.evidence
         ):
             points += DEPLOY_POINTS

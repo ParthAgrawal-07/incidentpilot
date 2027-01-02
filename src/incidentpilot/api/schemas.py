@@ -132,6 +132,7 @@ class RunView(BaseModel):
     budget: Budget
     steps: list[StepView]
     fix: FixView | None = Field(default=None, description="The proposed fix, if the run made one.")
+    private: bool = Field(default=False, description="Only the person who started it can read it.")
 
     @classmethod
     def of(cls, run: Run) -> RunView:
@@ -157,6 +158,7 @@ class RunView(BaseModel):
                 for step_id, state in run.steps.items()
             ],
             fix=FixView.of(run),
+            private=run.private,
         )
 
 
@@ -209,6 +211,12 @@ class Report(BaseModel):
         default_factory=EvidenceQuality,
         description="Cited evidence ids, and how many exist and back a claim the critic kept.",
     )
+
+
+class SiteView(BaseModel):
+    """GET /v1/site: what is switched on for everybody."""
+
+    own_incidents: bool = Field(description="People can investigate their own incidents here.")
 
 
 class AlertmanagerAlert(BaseModel):

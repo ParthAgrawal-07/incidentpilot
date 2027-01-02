@@ -8,7 +8,7 @@ SRC := src tests demo tools benchmark comparisons
 	up down demo-up demo-down demo-load demo-smoke dashboards obs-check obs-smoke \
 	access-key bench-list bench-one bench-all bench bench-compare bench-offline profile bench-generate bench-check clean api worker e2e eval-retrieval index \
 	deploy-up deploy-down deploy-logs deploy-index deploy-smoke deploy-clean \
-	deploy-backup deploy-backups deploy-restore deploy-flags deploy-failed deploy-reload
+	deploy-backup deploy-backups deploy-restore deploy-flags deploy-plan deploy-failed deploy-reload
 COMPOSE := docker compose -f demo/docker-compose.yml
 # One-VM deploy (docs/deploy.md). FIXES=1 adds fix proposals and gives the worker Docker;
 # PUBLIC=1 adds the read-only public proxy (ADR-0035). WORKERS=n and APIS=n run several copies, the
@@ -150,6 +150,9 @@ deploy-logs: ## Follow the API and worker logs of the one-VM deploy
 
 deploy-index: ## Index runbooks and resolved incidents in the one-VM deploy's Postgres
 	$(DEPLOY) exec worker python -m incidentpilot index
+
+deploy-plan: ## The plan of an account on the running deploy, or a change: make deploy-plan EMAIL=a@b.c TO=pro (free, pro, team)
+	$(DEPLOY) exec -T api python -m incidentpilot plan $(EMAIL) $(TO)
 
 deploy-flags: ## Feature flags of the running deploy: list them, or make deploy-flags NAME=sign_up TO=off (on, off, default)
 	$(DEPLOY) exec -T api python -m incidentpilot flags $(NAME) $(TO)

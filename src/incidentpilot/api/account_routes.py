@@ -6,12 +6,14 @@ cannot send with a POST. Answers never say whether an email address has an accou
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Annotated, Self
 from urllib.parse import quote
 from uuid import UUID
 
+import httpx
 from fastapi import APIRouter, Cookie, Depends, Header, Query, Request, Response, status
 from pydantic import (
     BaseModel,
@@ -30,9 +32,23 @@ from incidentpilot.api.accounts import (
     SignUpPausedError,
     TwoFactorOffError,
 )
+from incidentpilot.api.incidents import (
+    IncidentKeyRefusedError,
+    IncidentLimitError,
+    IncidentRunningError,
+    IncidentsOffError,
+    KeyNeededError,
+    OwnIncidents,
+    PlanLimitError,
+    PlanView,
+    StartedIncident,
+    StartIncident,
+    WrongStartError,
+)
 from incidentpilot.api.limits import VISITOR
 from incidentpilot.api.paging import Before, link_next
 from incidentpilot.api.problems import ProblemError, problem_responses
+from incidentpilot.api.service import QueueFullError
 from incidentpilot.domain.accounts import Account, Device
 from incidentpilot.domain.ports.identity import (
     CodeNeededError,
@@ -43,6 +59,8 @@ from incidentpilot.domain.ports.identity import (
     WrongCodeError,
     WrongCredentialsError,
 )
+
+logger = logging.getLogger(__name__)
 
 SESSION_COOKIE = "__Host-incidentpilot"
 
@@ -125,6 +143,9 @@ class AccountView(BaseModel):
     email: str
     two_factor: bool = False
     two_factor_offered: bool = False
+    own_incidents: bool = Field(
+        default=False, description="They can investigate their own incidents here."
+    )
 
 
 def get_accounts(request: Request) -> AccountService:
@@ -134,7 +155,13 @@ def get_accounts(request: Request) -> AccountService:
     return service
 
 
+def get_incidents(request: Request) -> OwnIncidents | None:
+    incidents: OwnIncidents | None = getattr(request.app.state, "incidents", None)
+    return incidents
+
+
 Accounts = Annotated[AccountService, Depends(get_accounts)]
+Incidents = Annotated[OwnIncidents | None, Depends(get_incidents)]
 Visitor = Annotated[str | None, Header(alias=VISITOR, include_in_schema=False)]
 Session = Annotated[str | None, Cookie(alias=SESSION_COOKIE, include_in_schema=False)]
 UserAgent = Annotated[str | None, Header(include_in_schema=False)]
@@ -211,6 +238,7 @@ async def resend(body: EmailOnly, accounts: Accounts, visitor: Visitor = None) -
 async def sign_in(
     body: SignIn,
     accounts: Accounts,
+    incidents: Incidents,
     response: Response,
     visitor: Visitor = None,
     user_agent: UserAgent = None,
@@ -227,7 +255,7 @@ async def sign_in(
         httponly=True,
         samesite="lax",
     )
-    return await _view(account, accounts)
+    return await _view(account, accounts, incidents)
 
 
 @router.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT, responses=PROBLEMS)
@@ -251,13 +279,19 @@ async def reset(body: ResetPassword, accounts: Accounts, visitor: Visitor = None
 
 
 @router.get("/account", responses=problem_responses(401, 404))
-async def account(person: SignedIn, accounts: Accounts) -> AccountView:
-    return await _view(person, accounts)
+async def account(person: SignedIn, accounts: Accounts, incidents: Incidents) -> AccountView:
+    return await _view(person, accounts, incidents)
 
 
-async def _view(person: Account, accounts: AccountService) -> AccountView:
-    offered = await accounts.offers_two_factor()
-    return AccountView(email=person.email, two_factor=person.two_factor, two_factor_offered=offered)
+async def _view(
+    person: Account, accounts: AccountService, incidents: OwnIncidents | None
+) -> AccountView:
+    return AccountView(
+        email=person.email,
+        two_factor=person.two_factor,
+        two_factor_offered=await accounts.offers_two_factor(),
+        own_incidents=incidents is not None and await incidents.open(),
+    )
 
 
 @router.get("/account/devices", responses=problem_responses(401, 404))
@@ -345,6 +379,70 @@ async def history(
     entries, older = await accounts.history(person, limit, before, preset)
     link_next(request, response, older)
     return entries
+
+
+@router.get("/account/plan", responses=problem_responses(401, 404))
+async def plan(person: SignedIn, incidents: Incidents) -> PlanView:
+    """What this account may do each month, and what it has used (ADR-0073)."""
+    if incidents is None or not await incidents.open():
+        raise ProblemError(404, "incidents-off", "There are no plans on this server")
+    return await incidents.plan(person)
+
+
+@router.post(
+    "/account/incidents",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=problem_responses(401, 404, 409, 422, 429, 503),
+)
+async def start_incident(
+    body: StartIncident, person: SignedIn, incidents: Incidents
+) -> StartedIncident:
+    """Investigate the person's own incident from the logs, metrics and changes they give
+    (ADR-0072). Only they can read the run. One at a time, and so many a day."""
+    try:
+        if incidents is None:
+            raise IncidentsOffError
+        run = await incidents.start(person, body)
+    except IncidentsOffError as exc:
+        raise ProblemError(
+            404, "incidents-off", "This server does not investigate your own incidents yet"
+        ) from exc
+    except WrongStartError as exc:
+        raise ProblemError(
+            422, "wrong-start", "Check when it began", "in the last 60 days, and not in the future"
+        ) from exc
+    except IncidentRunningError as exc:
+        raise ProblemError(
+            409, "incident-running", "Your last investigation is still running"
+        ) from exc
+    except PlanLimitError as exc:
+        raise ProblemError(
+            429, "plan-limit", "Your plan's investigations for this month are used up"
+        ) from exc
+    except KeyNeededError as exc:
+        raise ProblemError(422, "key-needed", "This investigation needs your own Groq key") from exc
+    except IncidentLimitError as exc:
+        raise ProblemError(
+            429, "incident-limit", "You have reached today's limit", "try again tomorrow"
+        ) from exc
+    except IncidentKeyRefusedError as exc:
+        raise ProblemError(
+            422, "key-refused", "Groq did not accept this key", "check it and try again"
+        ) from exc
+    except httpx.HTTPError as exc:
+        logger.warning("could not check a person's key: %s", type(exc).__name__)
+        raise ProblemError(
+            503, "key-check-failed", "Groq could not check this key", "try again shortly"
+        ) from None
+    except QueueFullError as exc:
+        raise ProblemError(
+            503,
+            "queue-full",
+            "Too many investigations are waiting",
+            "try again in a minute",
+            headers={"Retry-After": "60"},
+        ) from exc
+    return StartedIncident(run_id=run.id)
 
 
 @router.post(

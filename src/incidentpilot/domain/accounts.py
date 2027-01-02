@@ -7,6 +7,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from incidentpilot.domain.plans import Plan
+
 
 class Account(BaseModel):
     """Who a session belongs to. The password lives with the identity provider, never here."""
@@ -17,6 +19,8 @@ class Account(BaseModel):
     email: str
     two_factor: bool = False
     """Signing in takes a code from an authenticator app as well (ADR-0061)."""
+    plan: Plan = Plan.FREE
+    """Ours to change, never the person's (ADR-0073)."""
 
 
 class Device(BaseModel):

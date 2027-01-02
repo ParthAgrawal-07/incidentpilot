@@ -42,6 +42,11 @@ async def test_a_failed_run_is_listed_and_started_again_once(
     assert await failed_runs(settings=settings) == [failed]
     with pytest.raises(LookupError, match="is not a failed run"):
         await failed_runs(going.id, settings)
+    hidden = Run.create(planning_graph(alert, private=True), created_at=now)
+    hidden = hidden.move_to(RunStatus.RUNNING).move_to(RunStatus.FAILED, "worker failure")
+    await store.save_run(hidden)
+    with pytest.raises(LookupError, match="only the person who started it"):
+        await failed_runs(hidden.id, settings)
     [first] = await failed_runs(failed.id, settings)
     [second] = await failed_runs(failed.id, settings)
 

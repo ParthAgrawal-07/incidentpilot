@@ -22,6 +22,9 @@ export const PRESETS = [
   },
 ] as const;
 
+/** What the history calls someone's own incidents (api/incidents.py). */
+export const OWN = { id: "own", title: "Your own incidents" } as const;
+
 export const STAGES: readonly { id: Stage; label: string }[] = [
   { id: "warming_up", label: "Sending normal shoppers" },
   { id: "breaking", label: "Breaking the shop" },

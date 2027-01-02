@@ -330,6 +330,19 @@ class Settings(BaseSettings):
         description="Live demos per visitor address and UTC day on the visitor's own Groq key;"
         " these do not count towards the daily limit.",
     )
+    own_incidents_per_day: int = Field(
+        default=10,
+        ge=0,
+        description="Investigations of their own incidents a person may start per UTC day, on"
+        " their own Groq key (INCIDENTPILOT_OWN_INCIDENTS_PER_DAY, ADR-0072). The flag"
+        " own_incidents switches the whole feature on.",
+    )
+    paid_plans_on_our_key: bool = Field(
+        default=False,
+        description="Investigations of accounts on a paid plan run on GROQ_API_KEY, so they need no"
+        " key of their own (INCIDENTPILOT_PAID_PLANS_ON_OUR_KEY, ADR-0073). Costs about one US"
+        " cent each, and needs more than Groq's free tier.",
+    )
     cognito_client_id: str | None = Field(
         default=None,
         description="App client of the Cognito user pool for accounts"

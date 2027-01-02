@@ -9,10 +9,11 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from incidentpilot.adapters.postgres.accounts import PostgresAccountStore
+from incidentpilot.adapters.postgres.accounts import PostgresAccountStore, change_plan
 from incidentpilot.adapters.postgres.tables import accounts, runs, sessions
 from incidentpilot.domain.accounts import Account, StartedRun
 from incidentpilot.domain.paging import Mark
+from incidentpilot.domain.plans import Plan
 
 pytestmark = pytest.mark.integration
 NOW = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
@@ -62,6 +63,22 @@ async def test_sessions_history_and_deletion(engine: AsyncEngine) -> None:
     assert len(await store.runs(ada.id, 10, preset="p")) == 2
     assert await store.runs(ada.id, 10, preset="q") == []
     assert await store.hide_runs(ada.id, [second], NOW)  # hidden runs go with the account too
+
+    assert await store.has_run(ada.id, second)  # hidden, and still hers
+    assert not await store.has_run(ada.id, others)
+    assert not await store.has_run(ada.id, uuid4())
+
+    assert await store.count_runs(ada.id, "p", NOW) == 2
+    assert await store.count_runs(ada.id, "p", NOW + timedelta(seconds=30)) == 1
+    assert await store.count_runs(ada.id, "q", NOW) == 0
+
+    changed = await change_plan(engine, " ADA@example.org ", Plan.PRO)
+    assert changed == ada.model_copy(update={"plan": Plan.PRO})
+    until = NOW + timedelta(days=1)
+    await store.open_session(ada, "a3", opened_at=NOW, expires_at=until)  # Cognito knows no plans
+    assert await store.session_account("a3", NOW) == changed
+    assert await change_plan(engine, bob.email) == bob
+    assert await change_plan(engine, "nobody@example.org", Plan.PRO) is None
 
     await store.close_sessions_of(ada.email)
     assert await store.session_account("a2", NOW) is None

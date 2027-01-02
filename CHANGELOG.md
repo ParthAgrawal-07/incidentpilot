@@ -8,7 +8,21 @@ All notable changes, newest first. The format follows
 
 The first complete release: six one-week sprints, 34 architecture decisions.
 
+### Added
+- **Investigate your own incident** (ADR-0072): a signed-in person gives the logs, metrics and changes of
+  an incident, and gets a private report. It runs on their own Groq key. What they gave is encrypted
+  while the investigation runs and deleted when it ends. Off until the flag `own_incidents` is on.
+- **A page for it** at `/investigate`, with an example incident to try. The menu, the front page and the
+  history offer it once the flag is on.
+
+- **Plans** (ADR-0073): free, pro and team, each with a number of investigations a month. `make
+  deploy-plan EMAIL=... TO=pro` changes one. Paid plans can run on the server's Groq key, which is off.
+  Nothing takes money.
+
 ### Security
+- **Private investigations** (ADR-0071): a run can be marked so that only the account that started it can
+  read its page, report and events. Others get the answer for a run that does not exist. It stays out of
+  the incident memory and of Slack and PagerDuty. Nothing starts one yet.
 - **Signed-in devices** (ADR-0068): the account page lists where someone is signed in, by browser and
   system, and can sign out one device or all the others.
 - **An audit log that shows tampering** (ADR-0067): the database refuses to change or delete an event,

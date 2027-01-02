@@ -8,6 +8,9 @@ const SOURCES: ReadonlyMap<string, string> = new Map([
   ["code", "code"],
   ["runbooks", "runbook"],
   ["alertmanager", "alert"],
+  ["your logs", "your logs"],
+  ["your metrics", "your metrics"],
+  ["your changes", "your changes"],
 ]);
 
 export const sourceName = (source: string): string => SOURCES.get(source) ?? source;
@@ -18,6 +21,10 @@ export interface CitedEvidence extends Evidence {
   number: number;
   citedBy: string[];
 }
+
+const LOGS = new Set(["loki", "your logs"]);
+const METRICS = new Set(["prometheus", "your metrics"]);
+const CHANGES = new Set(["git", "your changes"]);
 
 const keyOf = (e: Evidence): string => e.id ?? `${e.source}:${e.query}:${e.summary}`;
 const byTime = (a: { at: string }, b: { at: string }) => Date.parse(a.at) - Date.parse(b.at);
@@ -147,7 +154,7 @@ export function story(report: Report, index: Map<string, CitedEvidence>): StoryE
         mark: "",
       }));
   entries.sort(byTime);
-  const change = entries.find((e) => e.source === "git");
+  const change = entries.find((e) => CHANGES.has(e.source));
   if (change) change.mark = "Code change";
   const relevant = new Set(
     (report.verified?.findings ?? report.findings)
@@ -157,7 +164,7 @@ export function story(report: Report, index: Map<string, CitedEvidence>): StoryE
   );
   for (const item of report.root_cause?.evidence ?? []) relevant.add(keyOf(item));
   const symptom = entries.find((e) =>
-    (e.source === "loki" || e.source === "prometheus") && e.key && relevant.has(e.key)
+    (LOGS.has(e.source) || METRICS.has(e.source)) && e.key && relevant.has(e.key)
   );
   if (symptom) symptom.mark = "First symptom";
   const alert = report.alert;
@@ -274,8 +281,8 @@ function metricLine(text: string): string | null {
 
 /** A log line or metric summary in words. The evidence keeps the original text. */
 export function readable(source: string, summary: string): string {
-  if (source === "loki") return logLine(summary) ?? summary;
-  if (source === "prometheus") return metricLine(summary) ?? summary;
+  if (LOGS.has(source)) return logLine(summary) ?? summary;
+  if (METRICS.has(source)) return metricLine(summary) ?? summary;
   return summary;
 }
 
