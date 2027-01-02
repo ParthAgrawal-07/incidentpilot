@@ -35,6 +35,7 @@ from incidentpilot.api.demo import (
     UnknownPresetError,
 )
 from incidentpilot.api.events import MOST_STREAMS, EventStreamResponse, StreamCount, run_events
+from incidentpilot.api.incidents import OwnIncidents
 from incidentpilot.api.limits import VISITOR, ApiLimits, RateLimitMiddleware
 from incidentpilot.api.paging import Before, link_next
 from incidentpilot.api.problems import ProblemError, install_problem_handlers, problem_responses
@@ -169,6 +170,7 @@ def create_app(
     approval_token: SecretStr | None = None,
     demo: DemoService | None = None,
     accounts: AccountService | None = None,
+    incidents: OwnIncidents | None = None,
     lifespan: Lifespan | None = None,
     access: AccessList | None = None,
     open_starts: bool = True,
@@ -196,6 +198,7 @@ def create_app(
     app.state.service = service
     app.state.demo = demo
     app.state.accounts = accounts
+    app.state.incidents = incidents
     app.state.limits = limits
     app.state.streams = StreamCount(most_streams)
     app.state.stopping = asyncio.Event()  # set by the server when it stops (ADR-0063)

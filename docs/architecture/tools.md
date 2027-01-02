@@ -42,6 +42,30 @@ flowchart LR
     sr --> rb
 ```
 
+## Somebody's own incident
+
+`MaterialTools` is a second implementation of the port, for runs whose logs and metrics a person gave
+([ADR-0072](../adr/0072-investigate-your-own-incident.md)). It knows that one incident and nothing else:
+it starts no process and calls no address.
+
+```mermaid
+sequenceDiagram
+    participant P as Person
+    participant A as API (OwnIncidents)
+    participant R as Redis, encrypted
+    participant W as Worker (OwnKeyHandlers)
+    participant M as MaterialTools
+    P->>A: POST /v1/account/incidents (logs, metrics, changes, key)
+    A->>A: signed in, flag on, none running, under the daily limit, Groq takes the key
+    A->>R: key and material, for an hour at most
+    A->>A: in the person's history, then saved and queued as a private run
+    A-->>P: 202, run id
+    W->>R: key and material of this run
+    W->>M: search_logs, query_metrics, recent_commits
+    M-->>W: cited lines, series and changes, which pass the guardrails
+    W->>R: delete both when the run has ended
+```
+
 ## Classes
 
 ```mermaid

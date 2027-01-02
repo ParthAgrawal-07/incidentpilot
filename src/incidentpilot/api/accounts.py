@@ -163,13 +163,14 @@ class AccountService:
             run = runs.get(started.run_id)
             if run is None:
                 continue
-            cause = build_report(run).root_cause
+            report = build_report(run)
+            cause, alert = report.root_cause, report.alert
             broken = PRESETS.get(started.preset)
             entries.append(
                 HistoryEntry(
                     run_id=run.id,
                     preset=started.preset,
-                    title=broken.title if broken else started.preset,
+                    title=broken.title if broken else alert.name if alert else started.preset,
                     started_at=started.started_at,
                     status=run.status,
                     finding=cause.claim if cause else None,

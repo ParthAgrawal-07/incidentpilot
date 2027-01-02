@@ -80,6 +80,20 @@
 		}
 	}
 
+	# The logs and metrics of someone's own incident (ADR-0072).
+	@incident_start {
+		method POST
+		path /v1/account/incidents
+	}
+	handle @incident_start {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy {$API_UPSTREAM:api:8800} {
+			import caller
+		}
+	}
+
 	@health {
 		method GET
 		path /healthz
