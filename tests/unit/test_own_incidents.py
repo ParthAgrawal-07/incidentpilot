@@ -124,11 +124,13 @@ async def test_nothing_given_is_stored_in_the_clear(site: Open, ada: httpx.Async
 async def test_it_needs_an_account_and_the_flag(site: Open, ada: httpx.AsyncClient) -> None:
     assert DEFAULTS[Flag.OWN_INCIDENTS] is False
     async with site.browser() as stranger:
+        assert (await stranger.get("/v1/site")).json() == {"own_incidents": True}
         assert (await start(stranger)).status_code == 401
     del site.flags.flags[Flag.OWN_INCIDENTS]
     off = await start(ada)
     assert (off.status_code, off.json()["type"].split(":")[-1]) == (404, "incidents-off")
     assert (await ada.get("/v1/account")).json()["own_incidents"] is False
+    assert (await ada.get("/v1/site")).json() == {"own_incidents": False}
     assert not site.env.store.runs
 
 

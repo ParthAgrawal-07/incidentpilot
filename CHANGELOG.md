@@ -12,6 +12,8 @@ The first complete release: six one-week sprints, 34 architecture decisions.
 - **Investigate your own incident** (ADR-0072): a signed-in person gives the logs, metrics and changes of
   an incident, and gets a private report. It runs on their own Groq key. What they gave is encrypted
   while the investigation runs and deleted when it ends. Off until the flag `own_incidents` is on.
+- **A page for it** at `/investigate`, with an example incident to try. The menu, the front page and the
+  history offer it once the flag is on.
 
 ### Security
 - **Private investigations** (ADR-0071): a run can be marked so that only the account that started it can

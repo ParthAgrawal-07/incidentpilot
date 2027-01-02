@@ -213,6 +213,12 @@ class Report(BaseModel):
     )
 
 
+class SiteView(BaseModel):
+    """GET /v1/site: what is switched on for everybody."""
+
+    own_incidents: bool = Field(description="People can investigate their own incidents here.")
+
+
 class AlertmanagerAlert(BaseModel):
     """One alert in an Alertmanager webhook (payload version 4)."""
 

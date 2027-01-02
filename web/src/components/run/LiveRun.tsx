@@ -62,7 +62,8 @@ export function LiveRun({ runId, answer }: { runId: string; answer?: string }) {
       </main>
     );
   }
-  const state = connection === "offline" ? "Showing the last report. Retrying…" : SAYS[connection];
+  const says = connection === "offline" ? "Showing the last report. Retrying…" : SAYS[connection];
+  const state = run.private ? `${says}. Only you can open this.` : says;
   return (
     <Investigation
       run={run}

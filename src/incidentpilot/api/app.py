@@ -47,6 +47,7 @@ from incidentpilot.api.schemas import (
     Readiness,
     Report,
     RunView,
+    SiteView,
     StartDemo,
     StartRun,
     WebhookResult,
@@ -396,6 +397,12 @@ def create_app(
             disconnected=request.is_disconnected,
         )
         return EventStreamResponse(until_stopping(stream, request.app.state.stopping), streams)
+
+    @app.get("/v1/site", tags=["accounts"])
+    async def site(request: Request) -> SiteView:
+        """What the public site may offer a visitor who is not signed in (ADR-0072)."""
+        incidents: OwnIncidents | None = getattr(request.app.state, "incidents", None)
+        return SiteView(own_incidents=incidents is not None and await incidents.open())
 
     @app.get("/v1/demo", tags=["demo"], responses=problem_responses(404, 503))
     async def demo_status(live: Demo) -> DemoStatus:
