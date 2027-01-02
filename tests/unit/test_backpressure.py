@@ -185,3 +185,20 @@ def test_the_command_lists_failed_runs_and_starts_one_again(
     for wrong in ("not-an-id", str(uuid4())):
         with pytest.raises(SystemExit):
             main(["failed", wrong])
+
+
+def test_the_command_does_not_tell_what_a_private_run_is_about(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run = Run.create(planning_graph(ALERT, private=True), created_at=NOW)
+    failed = run.move_to(RunStatus.RUNNING).move_to(RunStatus.FAILED, "worker failure: OSError")
+
+    async def fake(_: UUID | None) -> list[Run]:
+        return [failed]
+
+    monkeypatch.setattr("incidentpilot.bootstrap.logs", lambda _command: None)
+    monkeypatch.setattr("incidentpilot.bootstrap.failed_runs", fake)
+    assert main(["failed"]) == 0
+    line = capsys.readouterr().out
+    assert "a private investigation: worker failure" in line
+    assert ALERT.service not in line

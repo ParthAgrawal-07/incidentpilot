@@ -59,6 +59,7 @@ def history() -> list[dict[str, Any]]:
 class StandIn(BaseHTTPRequestHandler):
     answers: ClassVar[dict[str, Any]] = {
         "/v1/account": {"email": "you@example.org"},
+        "/v1/site": {"own_incidents": False},
         "/v1/demo": {"current": None, "own_key": False, "error": None},
         "/v1/account/runs": history(),
         "/v1/account/devices": [

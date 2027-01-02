@@ -5,7 +5,7 @@ import { cache } from "react";
 
 import { nextPage } from "./api";
 import { API_ORIGIN } from "./origin";
-import type { Account, HistoryEntry } from "./types";
+import type { Account, HistoryEntry, Site } from "./types";
 
 const SESSION = "__Host-incidentpilot";
 
@@ -31,6 +31,20 @@ export const currentAccount = cache(async (): Promise<Account | null> => {
   } catch {
     return null;
   }
+});
+
+/** What the site may offer. When the API does not say, it offers what works without it. */
+export const whatIsOn = cache(async (): Promise<Site> => {
+  try {
+    const response = await fetch(`${API_ORIGIN}/v1/site`, {
+      next: { revalidate: 30 },
+      signal: AbortSignal.timeout(3000),
+    });
+    if (response.ok) return (await response.json()) as Site;
+  } catch {
+    // Said below.
+  }
+  return { own_incidents: false };
 });
 
 export interface HistoryPage {

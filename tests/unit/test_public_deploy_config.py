@@ -12,7 +12,9 @@ import yaml
 
 from incidentpilot.api.app import DEMO_VISITOR, create_app
 from incidentpilot.api.demo import PRESETS
+from incidentpilot.api.incidents import OWN
 from incidentpilot.api.limits import PEER
+from incidentpilot.domain.material import MAX_CALLS, MAX_CHANGES, MAX_LOGS, MAX_METRICS
 
 ROOT = Path(__file__).parents[2]
 CADDYFILE = (ROOT / "Caddyfile").read_text()
@@ -74,15 +76,15 @@ def test_the_proxy_lets_through_the_listed_routes_and_nothing_else() -> None:
     methods = set(re.findall(r"^\s*method (.+)$", CADDYFILE, re.MULTILINE))
     assert methods == {"GET", "POST"}
     read = {f"/v1/account{name}" for name in ("", "/runs", "/devices")}
-    assert _routes("GET") == {"/v1/demo", "/healthz"} | read
+    assert _routes("GET") == {"/v1/demo", "/v1/site", "/healthz"} | read
     auth = {f"/v1/auth/{name}" for name in AUTH}
     factor = tuple(f"two-factor/{step}" for step in ("start", "finish", "stop"))
     lists = ("runs/remove", "runs/restore", "devices/remove", "devices/remove-others")
-    account = {f"/v1/account/{name}" for name in ("delete", *lists, *factor)}
+    account = {f"/v1/account/{name}" for name in ("delete", "incidents", *lists, *factor)}
     assert _routes("POST") == {"/v1/demo/runs"} | account | auth
     known = set(create_app().openapi()["paths"])
     assert _routes("GET") | _routes("POST") <= known
-    assert CADDYFILE.count("max_size") == 2
+    assert CADDYFILE.count("max_size") == 3
     assert "respond 404" in CADDYFILE
 
 
@@ -106,10 +108,11 @@ def test_slow_connections_end_and_live_streams_do_not() -> None:
 
 
 def test_the_site_forwards_the_routes_the_proxy_serves() -> None:
+    """All but the two that no browser asks for: the site's own server reads /v1/site."""
     config = (ROOT / "web/next.config.ts").read_text(encoding="utf-8")
     forwarded = re.findall(r'^  "(/v1/[^"]+)",$', config, re.MULTILINE)
     assert forwarded
-    served = (_routes("GET") | _routes("POST") | {RUN, f"{RUN}/events"}) - {"/healthz"}
+    served = (_routes("GET") | _routes("POST") | {RUN, f"{RUN}/events"}) - {"/healthz", "/v1/site"}
     patterns = [route.replace("/:path*", "/.+") for route in forwarded]
     for path in served:
         assert any(re.fullmatch(p, path) for p in patterns), path
@@ -127,3 +130,17 @@ def test_the_site_offers_exactly_the_demo_presets() -> None:
         cause = saved["report"]["root_cause"]
         assert example["finding"] == (cause and cause["claim"])
         assert example["verdict"]
+
+
+def test_the_form_for_own_incidents_has_the_limits_of_the_api() -> None:
+    form = (ROOT / "web/src/lib/incident.ts").read_text(encoding="utf-8")
+    limits = re.search(r"export const MOST = \{(.*?)\}", form)
+    assert limits
+    assert {name: int(most) for name, most in re.findall(r"(\w+): (\d+)", limits.group(1))} == {
+        "logs": MAX_LOGS,
+        "metrics": MAX_METRICS,
+        "changes": MAX_CHANGES,
+        "calls": MAX_CALLS,
+    }
+    demo = (ROOT / "web/src/lib/demo.ts").read_text(encoding="utf-8")
+    assert f'OWN = {{ id: "{OWN}"' in demo

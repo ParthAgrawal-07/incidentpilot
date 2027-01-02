@@ -163,13 +163,14 @@ class AccountService:
             run = runs.get(started.run_id)
             if run is None:
                 continue
-            cause = build_report(run).root_cause
+            report = build_report(run)
+            cause, alert = report.root_cause, report.alert
             broken = PRESETS.get(started.preset)
             entries.append(
                 HistoryEntry(
                     run_id=run.id,
                     preset=started.preset,
-                    title=broken.title if broken else started.preset,
+                    title=broken.title if broken else alert.name if alert else started.preset,
                     started_at=started.started_at,
                     status=run.status,
                     finding=cause.claim if cause else None,
@@ -179,6 +180,11 @@ class AccountService:
             )
         last = page[-1] if more else None
         return entries, Mark(last.started_at, last.run_id) if last is not None else None
+
+    async def owns(self, token: str | None, run_id: UUID) -> bool:
+        """Whether the run was started by the person this session belongs to (ADR-0071)."""
+        account = await self.account(token)
+        return account is not None and await self._store.has_run(account.id, run_id)
 
     async def remove_runs(self, account: Account, run_ids: Collection[UUID]) -> bool:
         """Take runs off the person's history. Their reports stay readable by their links."""

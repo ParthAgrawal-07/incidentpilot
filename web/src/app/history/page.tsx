@@ -7,7 +7,7 @@ import { Devices } from "@/components/account/Devices";
 import { HistoryList } from "@/components/account/HistoryList";
 import { TwoFactor } from "@/components/account/TwoFactor";
 import { SiteHeader } from "@/components/common/SiteHeader";
-import { PRESETS } from "@/lib/demo";
+import { OWN, PRESETS } from "@/lib/demo";
 import { currentAccount, history } from "@/lib/session";
 
 export const metadata: Metadata = {
@@ -19,10 +19,13 @@ type Query = Promise<{ show?: string }>;
 
 export default async function HistoryPage({ searchParams }: { searchParams: Query }) {
   const { show } = await searchParams;
-  const only = PRESETS.find((preset) => preset.id === show);
+  const kinds = [OWN, ...PRESETS];
+  const only = kinds.find((kind) => kind.id === show);
   const [page, account] = await Promise.all([history(only?.id), currentAccount()]);
   if (page === null) redirect("/signin");
   const { runs, older } = page;
+  const ownToo = Boolean(account?.own_incidents) || only === OWN || runs.some((run) => run.preset === OWN.id);
+  const shown = ownToo ? kinds : PRESETS;
   return (
     <div className="page">
       <div className="bar">
@@ -31,15 +34,22 @@ export default async function HistoryPage({ searchParams }: { searchParams: Quer
       <main id="main" className="wrap history">
         <div className="head">
           <h1>Your investigations</h1>
-          <Link className="button" href="/#demo">
-            Run a live demo
-          </Link>
+          <div className="actions">
+            {account?.own_incidents && (
+              <Link className="button" href="/investigate">
+                Investigate an incident
+              </Link>
+            )}
+            <Link className={account?.own_incidents ? "button plain" : "button"} href="/#demo">
+              Run a live demo
+            </Link>
+          </div>
         </div>
         {runs.length > 0 || only ? (
           <>
             <p className="lead">Newest first. Open one to read its report.</p>
             <nav className="filters" aria-label="Show only">
-              {[undefined, ...PRESETS].map((preset) => (
+              {[undefined, ...shown].map((preset) => (
                 <Link
                   key={preset?.id ?? "all"}
                   href={preset ? `/history?show=${preset.id}` : "/history"}

@@ -172,6 +172,13 @@ class PostgresAccountStore:
             for row in rows
         ]
 
+    async def has_run(self, account_id: UUID, run_id: UUID) -> bool:
+        query = select(account_runs.c.run_id).where(
+            account_runs.c.account_id == account_id, account_runs.c.run_id == run_id
+        )
+        async with self.transaction(account=account_id) as db:
+            return (await db.execute(query)).one_or_none() is not None
+
     async def hide_runs(
         self, account_id: UUID, run_ids: Collection[UUID], at: datetime | None
     ) -> bool:
