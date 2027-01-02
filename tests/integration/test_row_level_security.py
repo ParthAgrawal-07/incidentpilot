@@ -120,3 +120,17 @@ async def test_it_also_works_for_a_database_user_who_is_no_superuser(engine: Asy
     async with engine.begin() as db:
         await db.execute(text(f"drop owned by {name}"))
         await db.execute(text(f"drop role {name}"))
+
+
+async def test_no_request_of_a_person_can_change_a_plan(engine: AsyncEngine) -> None:
+    """ADR-0073: the role may change what is the person's own, and the plan is not."""
+    store, ada, _, _ = await two_people(engine)
+    async with store.transaction(account=ada.id) as db:
+        await db.execute(update(accounts).values(two_factor=True))
+    for query in (
+        update(accounts).values(plan="team"),
+        insert(accounts).values(id=uuid4(), email=ada.email, plan="team"),
+    ):
+        with pytest.raises(DBAPIError, match="permission denied"):
+            async with store.transaction(account=ada.id) as db:
+                await db.execute(query)

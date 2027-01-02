@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import signal
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from functools import partial
@@ -35,6 +35,7 @@ from incidentpilot.adapters.groq.prompt_guard import GroqPromptGuard
 from incidentpilot.adapters.heartbeats import FileHeartbeats, InMemoryHeartbeats, RedisHeartbeats
 from incidentpilot.adapters.incident_memory import RetrievalIncidentMemory
 from incidentpilot.adapters.json_logs import setup_logging
+from incidentpilot.adapters.material_tools import MaterialTools
 from incidentpilot.adapters.mcp import McpToolPort, stdio_server
 from incidentpilot.adapters.memory import (
     InMemoryIdempotencyStore,
@@ -50,7 +51,7 @@ from incidentpilot.adapters.postgres import (
     create_engine,
     migrate,
 )
-from incidentpilot.adapters.postgres.accounts import PostgresAccountStore
+from incidentpilot.adapters.postgres.accounts import PostgresAccountStore, change_plan
 from incidentpilot.adapters.postgres.audit import PostgresAuditLog
 from incidentpilot.adapters.postgres.cleanup import clean_up
 from incidentpilot.adapters.postgres.flags import PostgresFlagStore
@@ -60,6 +61,7 @@ from incidentpilot.adapters.redis_event_log import RedisRunEventLog
 from incidentpilot.adapters.redis_idempotency import RedisIdempotencyStore
 from incidentpilot.adapters.redis_queue import RedisRunQueue
 from incidentpilot.adapters.redis_run_keys import RedisRunKeyStore
+from incidentpilot.adapters.redis_run_material import RedisRunMaterialStore
 from incidentpilot.adapters.request_counter import InMemoryRequestCounter, RedisRequestCounter
 from incidentpilot.adapters.sandbox import DockerSandbox
 from incidentpilot.adapters.tracing import tracing
@@ -75,14 +77,18 @@ from incidentpilot.api.app import EVENTS_WAIT_S
 from incidentpilot.api.approvals import FixReview
 from incidentpilot.api.demo import DemoService
 from incidentpilot.api.flags import FeatureFlags
+from incidentpilot.api.incidents import OwnIncidents
 from incidentpilot.api.limits import ApiLimits, Group
 from incidentpilot.api.service import Probe
 from incidentpilot.config import Environment, Optimization, Settings
 from incidentpilot.domain.access import Action
 from incidentpilot.domain.audit import AuditCheck, AuditEvent, Outcome
 from incidentpilot.domain.budget import Budget
+from incidentpilot.domain.catalog import ServiceCatalog
 from incidentpilot.domain.flags import DEFAULTS, Flag
+from incidentpilot.domain.material import Material
 from incidentpilot.domain.memory import RESOLVED, alert_of, past_incident
+from incidentpilot.domain.plans import Plan
 from incidentpilot.domain.ports.audit_log import AuditLog
 from incidentpilot.domain.ports.cache import Cache
 from incidentpilot.domain.ports.change_request import ChangeRequestPort
@@ -229,6 +235,34 @@ async def feature_flags(
         await engine.dispose()
 
 
+async def account_plan(
+    email: str, plan: Plan | None = None, settings: Settings | None = None
+) -> Plan | None:
+    """The plan of the account with this address, after an optional change, which the audit log
+    keeps without the address (ADR-0073). None when there is no such account."""
+    resolved = settings or Settings()
+    if resolved.database_url is None:
+        msg = "INCIDENTPILOT_DATABASE_URL is not set, so there are no accounts"
+        raise RuntimeError(msg)
+    engine = create_engine(resolved.database_url.get_secret_value(), pool_size=1)
+    try:
+        account = await change_plan(engine, email, plan)
+        if account is not None and plan is not None:
+            await PostgresAuditLog(engine).record(
+                AuditEvent(
+                    at=SystemClock().now(),
+                    actor="command line",
+                    action="plans:change",
+                    target=f"account:{account.id}",
+                    outcome=Outcome.ALLOWED,
+                    detail=plan.value,
+                )
+            )
+        return None if account is None else account.plan
+    finally:
+        await engine.dispose()
+
+
 async def failed_runs(again: UUID | None = None, settings: Settings | None = None) -> list[Run]:
     """The newest failed runs (ADR-0065). With ``again``, start that one's alert as a new run and
     return only the new run. Asking twice within a day starts it once."""
@@ -246,6 +280,9 @@ async def failed_runs(again: UUID | None = None, settings: Settings | None = Non
         alert = alert_of(run) if run is not None and run.status is RunStatus.FAILED else None
         if run is None or alert is None:
             msg = f"{again} is not a failed run"
+            raise LookupError(msg)
+        if run.private:
+            msg = f"{again} is private: only the person who started it can start it again"
             raise LookupError(msg)
         runs = RunService(store, RedisRunQueue(redis), RedisIdempotencyStore(redis), SystemClock())
         started = await runs.start(alert, f"again:{run.id}", run.budget)
@@ -273,6 +310,7 @@ async def worker_runtime(
     *,
     events: EventSink | None = None,
     concurrency: int = 4,
+    forget: Callable[[UUID], Awaitable[None]] | None = None,
 ) -> AsyncIterator[Worker]:
     """A Worker on Postgres (checkpoints) and Redis (queue), with migrations applied.
 
@@ -305,6 +343,7 @@ async def worker_runtime(
                 public_url=resolved.public_url,
                 heartbeats=worker_heartbeats(redis, resolved),
                 upkeep=upkeep,
+                forget=forget,
             )
     finally:
         await redis.aclose()
@@ -375,6 +414,13 @@ def run_keys(settings: Settings, redis: Redis) -> RedisRunKeyStore | None:
     if settings.webhook_secret is None or not settings.webhook_secret.get_secret_value():
         return None
     return RedisRunKeyStore(redis, settings.webhook_secret)
+
+
+def run_material(settings: Settings, redis: Redis) -> RedisRunMaterialStore | None:
+    """Where the logs and metrics of people's own incidents are kept (ADR-0072), like the keys."""
+    if settings.webhook_secret is None or not settings.webhook_secret.get_secret_value():
+        return None
+    return RedisRunMaterialStore(redis, settings.webhook_secret)
 
 
 def default_budget(settings: Settings) -> Budget:
@@ -459,10 +505,33 @@ def investigator_handlers(
     return agent_registry(deps, fix).handlers()
 
 
+def material_handlers(
+    material: Material,
+    llm: LLMClient,
+    events: EventSink,
+    clock: Clock,
+    settings: Settings,
+    classifier: InjectionClassifier | None = None,
+) -> Mapping[str, StepHandler]:
+    """The agents for one person's own incident (ADR-0072). They read nothing but the material:
+    no cache, which every run shares, no past incidents, which are other people's, and no fix
+    agent, which works on our repository."""
+    own = settings.model_copy(update={"fix_enabled": False})
+    tools = MaterialTools(material)
+    return {
+        PlanAgent.action: plan_agent(llm, own, None, None, material.catalog()),
+        **investigator_handlers(tools, llm, events, clock, own, classifier, None),
+    }
+
+
 def plan_agent(
-    llm: LLMClient, settings: Settings, cache: Cache | None, memory: IncidentMemory | None
+    llm: LLMClient,
+    settings: Settings,
+    cache: Cache | None,
+    memory: IncidentMemory | None,
+    catalog: ServiceCatalog | None = None,
 ) -> PlanAgent:
-    """The first step of every run (ADR-0051)."""
+    """The first step of every run (ADR-0051). Without a ``catalog`` it is the server's."""
     planner = Planner(
         TracedLLMClient(cached_llm(llm, settings, cache)),
         PromptRegistry(),
@@ -472,7 +541,7 @@ def plan_agent(
         similar_limit=settings.similar_incidents,
         early_exit_confidence=settings.early_exit_threshold(),
     )
-    return PlanAgent(planner, load_service_catalog(settings.catalog_path))
+    return PlanAgent(planner, catalog or load_service_catalog(settings.catalog_path))
 
 
 def run_cache(settings: Settings, redis: Redis | None = None) -> Cache | None:
@@ -597,7 +666,7 @@ async def api_runtime(
             beats = RedisHeartbeats(redis)
             probes = {"postgres": partial(ping_postgres, engine), "redis": redis.ping}
             idempotency = RedisIdempotencyStore(redis)
-            keys = run_keys(resolved, redis) if resolved.demo_enabled else None
+            keys = run_keys(resolved, redis)
             waiting = redis_client(
                 resolved.redis_url.get_secret_value(), blocks_for_s=EVENTS_WAIT_S
             )
@@ -665,6 +734,38 @@ async def account_runtime(
             identity = CognitoIdentity(http, settings.cognito_region, settings.cognito_client_id)
             yield AccountService(identity, PostgresAccountStore(engine), runs)
     finally:
+        await engine.dispose()
+
+
+@asynccontextmanager
+async def incidents_runtime(
+    settings: Settings, runs: RunService
+) -> AsyncIterator[OwnIncidents | None]:
+    """People's own incidents (ADR-0072), or None without accounts or a secret to encrypt with.
+    The flag ``own_incidents`` decides whether they can be started."""
+    if settings.cognito_client_id is None or settings.database_url is None or runs.own_keys is None:
+        yield None
+        return
+    engine = create_engine(settings.database_url.get_secret_value(), pool_size=1)
+    redis = redis_client(settings.redis_url.get_secret_value())
+    try:
+        materials = run_material(settings, redis)
+        async with httpx.AsyncClient(timeout=5.0) as http:
+            yield (
+                None
+                if materials is None
+                else OwnIncidents(
+                    runs,
+                    PostgresAccountStore(engine),
+                    materials,
+                    GroqKeyCheck(http, settings.groq_base_url),
+                    per_day=settings.own_incidents_per_day,
+                    our_key=settings.paid_plans_on_our_key,
+                    free_per_day=settings.free_incidents_per_day if settings.groq_api_key else 0,
+                )
+            )
+    finally:
+        await redis.aclose()
         await engine.dispose()
 
 
@@ -744,13 +845,15 @@ def create_api(
                 api_runtime(resolved, llm=llm, tools=tools) as service,
                 account_runtime(resolved, service) as accounts,
                 demo_runtime(resolved, service, accounts) as demo,
+                incidents_runtime(resolved, service) as incidents,
                 limits_runtime(resolved, service) as limits,
             ):
                 state = app.state
                 state.service, state.demo, state.accounts = service, demo, accounts
-                state.limits = limits
+                state.limits, state.incidents = limits, incidents
                 yield
                 state.service = state.demo = state.accounts = state.limits = None
+                state.incidents = None
 
     return create_app(
         webhook_secret=resolved.webhook_secret,
@@ -802,14 +905,27 @@ async def _work_with(
                 **investigator_handlers(tools, client, events, clock, resolved, screen, cache),
             }
 
+        def build_own(
+            key: SecretStr | None, material: Material | None
+        ) -> Mapping[str, StepHandler]:
+            client = llm if key is None else groq_client(http, key, resolved)
+            if material is None:
+                return build(client)
+            return material_handlers(material, client, events, clock, resolved, screen)
+
         handlers = build(llm)
-        keys = run_keys(resolved, redis)
+        keys, materials = run_keys(resolved, redis), run_material(resolved, redis)
         if keys is not None:
-            handlers = OwnKeyHandlers(
-                handlers, keys, lambda key: build(groq_client(http, key, resolved))
-            ).handlers()
+            handlers = OwnKeyHandlers(handlers, keys, build_own, materials).handlers()
+
+        async def forget(run_id: UUID) -> None:
+            if keys is not None:
+                await keys.forget(run_id)
+            if materials is not None:
+                await materials.forget(run_id)
+
         try:
-            return await _serve(handlers, resolved, events, stop)
+            return await _serve(handlers, resolved, events, stop, forget)
         finally:
             await redis.aclose()
             if engine is not None:
@@ -817,9 +933,13 @@ async def _work_with(
 
 
 async def _serve(
-    handlers: Mapping[str, StepHandler], resolved: Settings, events: EventSink, stop: asyncio.Event
+    handlers: Mapping[str, StepHandler],
+    resolved: Settings,
+    events: EventSink,
+    stop: asyncio.Event,
+    forget: Callable[[UUID], Awaitable[None]] | None = None,
 ) -> int:
     async with worker_runtime(
-        handlers, resolved, events=events, concurrency=resolved.step_concurrency()
+        handlers, resolved, events=events, concurrency=resolved.step_concurrency(), forget=forget
     ) as worker:
         return await worker.run_forever(stop, drain_s=resolved.worker_drain_s)

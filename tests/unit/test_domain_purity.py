@@ -25,6 +25,7 @@ ALLOWED = {
     "hmac",  # constant-time comparison of key hashes (ADR-0048); pure, no I/O
     "json",
     "contextlib",
+    "csv",  # reads the lines it is given; the files are somebody else's (ADR-0072)
     "itertools",
     "math",
     "re",

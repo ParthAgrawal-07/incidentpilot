@@ -123,6 +123,17 @@ it("opens the history after signing in", async () => {
   expect(router.push).toHaveBeenCalledWith("/history");
 });
 
+it("goes back to the form that asked for an account, through every step", async () => {
+  answers["/v1/auth/login"] = { status: 200 };
+  render(<SignInForm first="signup" after="/investigate" />);
+  await press("I have an account");
+  expect(window.location.search).toBe("?to=investigate");
+  await userEvent.type(screen.getByLabelText("Email"), "ada@example.org");
+  await userEvent.type(screen.getByLabelText("Password"), "the right one");
+  await press("Sign in");
+  expect(router.push).toHaveBeenCalledWith("/investigate");
+});
+
 it("lists runs with what each one found", () => {
   const run: HistoryEntry = {
     run_id: "r1",

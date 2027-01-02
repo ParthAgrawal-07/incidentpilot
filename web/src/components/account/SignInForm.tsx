@@ -20,6 +20,9 @@ import { toast } from "@/lib/toast";
 
 const EMPTY: Typed = { email: "", code: "", password: "" };
 
+/** Where someone goes once signed in. Fixed addresses: a link must not choose it. */
+export type After = "/history" | "/investigate";
+
 interface Message {
   text: string;
   bad?: boolean;
@@ -27,7 +30,7 @@ interface Message {
 
 /** One form for every step. Passwords and codes are sent once and never stored; the address stays in
  *  this tab until someone is signed in. */
-export function SignInForm({ first }: { first: StepName }) {
+export function SignInForm({ first, after = "/history" }: { first: StepName; after?: After }) {
   const router = useRouter();
   const form = useRef<HTMLFormElement>(null);
   const [name, setName] = useState<StepName>(first);
@@ -65,7 +68,10 @@ export function SignInForm({ first }: { first: StepName }) {
     setWrong({});
     setMessage(next);
     const plain = to === "signin" || STEPS[to].second;
-    window.history.replaceState(null, "", plain ? "/signin" : `/signin?step=${to}`);
+    const query = new URLSearchParams();
+    if (!plain) query.set("step", to);
+    if (after === "/investigate") query.set("to", "investigate");
+    window.history.replaceState(null, "", query.size ? `/signin?${query}` : "/signin");
   }
 
   async function resend() {
@@ -93,7 +99,7 @@ export function SignInForm({ first }: { first: StepName }) {
     if (answer.ok && step.next === "history") {
       keepDraft("email", "");
       toast("You are signed in.");
-      router.push("/history");
+      router.push(after);
       router.refresh();
     } else if (answer.ok && step.next !== "history") {
       go(step.next, step.done ? { text: step.done } : null);

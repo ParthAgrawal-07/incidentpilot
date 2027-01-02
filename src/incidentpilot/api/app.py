@@ -35,6 +35,7 @@ from incidentpilot.api.demo import (
     UnknownPresetError,
 )
 from incidentpilot.api.events import MOST_STREAMS, EventStreamResponse, StreamCount, run_events
+from incidentpilot.api.incidents import OwnIncidents
 from incidentpilot.api.limits import VISITOR, ApiLimits, RateLimitMiddleware
 from incidentpilot.api.paging import Before, link_next
 from incidentpilot.api.problems import ProblemError, install_problem_handlers, problem_responses
@@ -46,6 +47,7 @@ from incidentpilot.api.schemas import (
     Readiness,
     Report,
     RunView,
+    SiteView,
     StartDemo,
     StartRun,
     WebhookResult,
@@ -69,6 +71,8 @@ from incidentpilot.orchestrator.caching import prometheus_text
 
 logger = logging.getLogger(__name__)
 READY_TIMEOUT_S = 2.0
+NEVER_KEPT = "private, no-store"
+"""Cache-Control of a private run: no cache between the server and its owner may keep it."""
 
 IDEMPOTENCY_KEY = "Idempotency-Key"
 MAX_KEY_LENGTH = 255
@@ -131,11 +135,33 @@ async def get_demo(request: Request) -> DemoService:
 Demo = Annotated[DemoService, Depends(get_demo)]
 
 
+def _not_found(run_id: UUID) -> ProblemError:
+    return ProblemError(404, "run-not-found", "No such run", str(RunNotFoundError(run_id)))
+
+
 async def _load(service: RunService, run_id: UUID) -> Run:
     try:
         return await service.get(run_id)
     except RunNotFoundError as exc:
-        raise ProblemError(404, "run-not-found", "No such run", str(exc)) from exc
+        raise _not_found(run_id) from exc
+
+
+async def readable_run(
+    run_id: UUID, request: Request, response: Response, service: Service, session: Session = None
+) -> Run:
+    """The run, if this visitor may read it. Anyone with its id may read an ordinary run
+    (ADR-0035). A private one is only there for the person who started it; everyone else gets
+    the answer for a run that does not exist (ADR-0071)."""
+    run = await _load(service, run_id)
+    if run.private:
+        people: AccountService | None = getattr(request.app.state, "accounts", None)
+        if people is None or not await people.owns(session, run_id):
+            raise _not_found(run_id)
+        response.headers["Cache-Control"] = NEVER_KEPT
+    return run
+
+
+Readable = Annotated[Run, Depends(readable_run)]
 
 
 def create_app(
@@ -145,6 +171,7 @@ def create_app(
     approval_token: SecretStr | None = None,
     demo: DemoService | None = None,
     accounts: AccountService | None = None,
+    incidents: OwnIncidents | None = None,
     lifespan: Lifespan | None = None,
     access: AccessList | None = None,
     open_starts: bool = True,
@@ -172,6 +199,7 @@ def create_app(
     app.state.service = service
     app.state.demo = demo
     app.state.accounts = accounts
+    app.state.incidents = incidents
     app.state.limits = limits
     app.state.streams = StreamCount(most_streams)
     app.state.stopping = asyncio.Event()  # set by the server when it stops (ADR-0063)
@@ -302,14 +330,14 @@ def create_app(
         return RunView.of(started.run)
 
     @app.get("/v1/runs/{run_id}", tags=["runs"], responses=problem_responses(404, 422))
-    async def get_run(run_id: UUID, svc: Service) -> RunView:
+    async def get_run(run: Readable) -> RunView:
         """The run's status, budget use and the state of every step."""
-        return RunView.of(await _load(svc, run_id))
+        return RunView.of(run)
 
     @app.get("/v1/runs/{run_id}/report", tags=["runs"], responses=problem_responses(404, 422))
-    async def get_report(run_id: UUID, svc: Service) -> Report:
+    async def get_report(run: Readable) -> Report:
         """What the run found, most confident first. ``complete`` is false while it runs."""
-        return build_report(await _load(svc, run_id))
+        return build_report(run)
 
     @app.get(
         "/v1/runs/{run_id}/report.md",
@@ -320,10 +348,11 @@ def create_app(
             **problem_responses(404, 422),
         },
     )
-    async def get_report_markdown(run_id: UUID, svc: Service) -> PlainTextResponse:
+    async def get_report_markdown(run: Readable) -> PlainTextResponse:
         """The same report as Markdown, for a person or a ticket."""
-        text = report_markdown(build_report(await _load(svc, run_id)))
-        return PlainTextResponse(text, media_type="text/markdown; charset=utf-8")
+        text = report_markdown(build_report(run))
+        headers = {"Cache-Control": NEVER_KEPT} if run.private else None
+        return PlainTextResponse(text, media_type="text/markdown; charset=utf-8", headers=headers)
 
     @app.get(
         "/v1/runs/{run_id}/events",
@@ -338,7 +367,7 @@ def create_app(
         },
     )
     async def stream_events(
-        run_id: UUID,
+        run: Readable,
         request: Request,
         svc: Service,
         last_event_id: Annotated[
@@ -349,7 +378,6 @@ def create_app(
         """Follow the run live: step starts and ends, tool calls, retries, the critic, the fix
         and the decision. Each event's name is its ``kind``; the stream ends with ``end`` once
         the run has ended."""
-        await _load(svc, run_id)
         if svc.events is None:
             raise ProblemError(
                 503, "events-disabled", "Run events are not kept on this server", None
@@ -362,13 +390,21 @@ def create_app(
 
         stream = run_events(
             svc.events,
-            run_id,
+            run.id,
             status,
             last_event_id=last_event_id,
             wait_s=EVENTS_WAIT_S,
             disconnected=request.is_disconnected,
         )
         return EventStreamResponse(until_stopping(stream, request.app.state.stopping), streams)
+
+    @app.get("/v1/site", tags=["accounts"])
+    async def site(request: Request) -> SiteView:
+        """What the public site may offer a visitor who is not signed in (ADR-0072)."""
+        incidents: OwnIncidents | None = getattr(request.app.state, "incidents", None)
+        if incidents is None or not await incidents.open():
+            return SiteView(own_incidents=False, free_first=False)
+        return SiteView(own_incidents=True, free_first=incidents.free_per_day > 0)
 
     @app.get("/v1/demo", tags=["demo"], responses=problem_responses(404, 503))
     async def demo_status(live: Demo) -> DemoStatus:

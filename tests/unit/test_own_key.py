@@ -15,6 +15,7 @@ from pydantic import SecretStr
 from incidentpilot.adapters.groq.key_check import GroqKeyCheck
 from incidentpilot.adapters.redis_run_keys import RedisRunKeyStore
 from incidentpilot.api import create_app
+from incidentpilot.domain.material import Material
 from incidentpilot.domain.ports.run_keys import RunKeyGoneError
 from incidentpilot.domain.run import StepResult
 from incidentpilot.orchestrator.context import StepContext
@@ -84,7 +85,9 @@ async def test_steps_use_the_handlers_built_with_their_runs_key() -> None:
         async def __call__(self, ctx: StepContext) -> StepResult:
             return StepResult(output={"by": self.name})
 
-    def build(key: SecretStr) -> Mapping[str, Step]:
+    def build(key: SecretStr | None, material: Material | None) -> Mapping[str, Step]:
+        assert key is not None
+        assert material is None
         built.append(key.get_secret_value())
         return {"logs": Step("visitor")}
 
@@ -93,7 +96,8 @@ async def test_steps_use_the_handlers_built_with_their_runs_key() -> None:
     logs = OwnKeyHandlers({"logs": Step("server")}, keys, build).handlers()["logs"]
 
     async def run(run_id: UUID) -> Any:
-        context = type("Ctx", (), {"run_id": run_id})()
+        step = type("Step", (), {"inputs": {}})()
+        context = type("Ctx", (), {"run_id": run_id, "step": step})()
         return (await logs(context)).output["by"]
 
     assert [await run(i) for i in (own, own, plain)] == ["visitor", "visitor", "server"]

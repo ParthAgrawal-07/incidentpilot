@@ -80,6 +80,8 @@ export interface Run {
   reason?: string | null;
   trace_id?: string | null;
   created_at?: string;
+  /** Only the person who started it can open it (ADR-0071). */
+  private?: boolean;
   steps: RunStep[];
   usage: { tokens?: number; cost_usd?: string | number; wall_s?: number };
   budget: {
@@ -105,6 +107,25 @@ export interface Account {
   two_factor?: boolean;
   /** This server lets people turn that on. */
   two_factor_offered?: boolean;
+  /** They can investigate their own incidents here (ADR-0072). */
+  own_incidents?: boolean;
+}
+
+/** What an account may do each month, and what it has used (ADR-0073). */
+export interface Plan {
+  plan: "free" | "pro" | "team";
+  per_month: number;
+  used: number;
+  /** The next one is the free first one. */
+  free: boolean;
+  key_needed: boolean;
+}
+
+/** What is switched on for everybody. */
+export interface Site {
+  own_incidents: boolean;
+  /** A new account's first one needs no Groq key. */
+  free_first: boolean;
 }
 
 /** One place where the person is signed in (ADR-0068). */
