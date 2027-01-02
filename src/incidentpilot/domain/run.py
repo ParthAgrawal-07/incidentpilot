@@ -161,6 +161,13 @@ class Run(BaseModel):
         return self.id.hex
 
     @property
+    def private(self) -> bool:
+        """Only the account that started it may read it (ADR-0071). Any mark but a plain False
+        counts, so a damaged one hides the run instead of showing it."""
+        marks = (step.inputs.get("private", False) for step in self.graph.steps)
+        return any(mark is not False for mark in marks)
+
+    @property
     def is_terminal(self) -> bool:
         return self.status in TERMINAL_STATUSES
 

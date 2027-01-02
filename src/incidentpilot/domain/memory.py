@@ -87,8 +87,10 @@ def report_of(run: Run) -> RootCauseReport | None:
 
 
 def past_incident(run: Run) -> PastIncident | None:
-    """The run as a past incident, or None when it is not resolved with a verified root cause."""
-    if run.status not in RESOLVED:
+    """The run as a past incident, or None when it is not resolved with a verified root cause.
+
+    Never a private run: the memory is shown to the planner of everyone's runs (ADR-0071)."""
+    if run.status not in RESOLVED or run.private:
         return None
     alert, report = alert_of(run), report_of(run)
     if alert is None or report is None or report.root_cause is None:

@@ -55,6 +55,10 @@ class AccountStore(Protocol):
         preset's. Hidden runs are left out."""
         ...
 
+    async def has_run(self, account_id: UUID, run_id: UUID) -> bool:
+        """Whether this person started the run, also when they took it off their history."""
+        ...
+
     async def hide_runs(
         self, account_id: UUID, run_ids: Collection[UUID], at: datetime | None
     ) -> bool:

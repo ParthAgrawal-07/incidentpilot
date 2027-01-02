@@ -63,6 +63,10 @@ async def test_sessions_history_and_deletion(engine: AsyncEngine) -> None:
     assert await store.runs(ada.id, 10, preset="q") == []
     assert await store.hide_runs(ada.id, [second], NOW)  # hidden runs go with the account too
 
+    assert await store.has_run(ada.id, second)  # hidden, and still hers
+    assert not await store.has_run(ada.id, others)
+    assert not await store.has_run(ada.id, uuid4())
+
     await store.close_sessions_of(ada.email)
     assert await store.session_account("a2", NOW) is None
     assert await store.session_account("b", NOW) == bob

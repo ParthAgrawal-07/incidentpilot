@@ -9,6 +9,9 @@ All notable changes, newest first. The format follows
 The first complete release: six one-week sprints, 34 architecture decisions.
 
 ### Security
+- **Private investigations** (ADR-0071): a run can be marked so that only the account that started it can
+  read its page, report and events. Others get the answer for a run that does not exist. It stays out of
+  the incident memory and of Slack and PagerDuty. Nothing starts one yet.
 - **Signed-in devices** (ADR-0068): the account page lists where someone is signed in, by browser and
   system, and can sign out one device or all the others.
 - **An audit log that shows tampering** (ADR-0067): the database refuses to change or delete an event,

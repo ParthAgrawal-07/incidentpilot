@@ -61,8 +61,10 @@ def main(argv: list[str] | None = None) -> int:
         except LookupError as exc:
             parser.error(str(exc))
         for run in found:
-            alert = alert_of(run)
+            alert = None if run.private else alert_of(run)
             about = f"{alert.name} on {alert.service}" if alert else "no alert"
+            if run.private:
+                about = "a private investigation"
             print(f"{run.id}  {run.created_at:%Y-%m-%d %H:%M}  {about}: {run.reason or run.status}")
         return 0
     if args.command == "audit":

@@ -346,6 +346,9 @@ class InMemoryAccountStore:
             and preset in (None, r.preset)
         ][:limit]
 
+    async def has_run(self, account_id: UUID, run_id: UUID) -> bool:
+        return any(run.run_id == run_id for run in self.history.get(account_id, []))
+
     async def hide_runs(
         self, account_id: UUID, run_ids: Collection[UUID], at: datetime | None
     ) -> bool:

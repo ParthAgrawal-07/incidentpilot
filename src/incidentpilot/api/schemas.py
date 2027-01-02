@@ -132,6 +132,7 @@ class RunView(BaseModel):
     budget: Budget
     steps: list[StepView]
     fix: FixView | None = Field(default=None, description="The proposed fix, if the run made one.")
+    private: bool = Field(default=False, description="Only the person who started it can read it.")
 
     @classmethod
     def of(cls, run: Run) -> RunView:
@@ -157,6 +158,7 @@ class RunView(BaseModel):
                 for step_id, state in run.steps.items()
             ],
             fix=FixView.of(run),
+            private=run.private,
         )
 
 

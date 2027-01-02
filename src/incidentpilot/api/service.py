@@ -39,6 +39,10 @@ Probe = Callable[[], Awaitable[object]]
 """Raises when a store this API needs does not answer (ADR-0049)."""
 
 
+Prepare = Callable[[UUID], Awaitable[None]]
+"""Called with a new run's id before the run is saved."""
+
+
 class RunNotFoundError(LookupError):
     def __init__(self, run_id: UUID) -> None:
         super().__init__(f"no run with id {run_id}")
@@ -124,6 +128,8 @@ class RunService:
         *,
         model_key: SecretStr | None = None,
         key_only_replay: bool = False,
+        private: bool = False,
+        prepare: Prepare | None = None,
     ) -> Started:
         """Save and queue a run for the alert, unless ``key`` already started one. The worker
         that takes it plans it first (ADR-0051), so this never waits for a model.
@@ -135,13 +141,17 @@ class RunService:
 
         Only Alertmanager uses ``key_only_replay``: its server-derived key identifies the
         firing alert even when its changing annotations differ on a later delivery.
+
+        A ``private`` run can be read by its owner only (ADR-0071). ``prepare`` is told the run's
+        id before anything can read or work on the run; if it fails, no run is started.
         """
         if model_key is not None and self.own_keys is None:
             msg = "this server takes no model keys"
             raise ValueError(msg)
         chosen = budget or self.default_budget
         digest = _digest(alert, chosen)
-        run = Run.create(planning_graph(alert), created_at=self.clock.now(), budget=chosen)
+        graph = planning_graph(alert, private=private)
+        run = Run.create(graph, created_at=self.clock.now(), budget=chosen)
         value = f"{run.id} {digest}"
         held = await self.idempotency.remember(key, value, self.key_ttl_s)
         if held is not None:
@@ -152,6 +162,8 @@ class RunService:
                 raise QueueFullError
             if model_key is not None and self.own_keys is not None:
                 await self.own_keys.put(run.id, model_key)  # before a worker can claim it
+            if prepare is not None:
+                await prepare(run.id)
             if isinstance(self.store, DurableStateStore):
                 await self.store.save_for_dispatch(run)
                 saved = True
