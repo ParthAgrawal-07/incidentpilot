@@ -24,10 +24,15 @@ class Flag(StrEnum):
     """Offer two-factor sign-in (ADR-0061). Off until the Cognito pool allows authenticator apps.
     People who already use it go on using it either way."""
 
+    OWN_INCIDENTS = "own_incidents"
+    """Let signed-in people investigate their own incidents (ADR-0072). Off until the site is ready
+    for customers. Investigations in progress finish, and reports stay readable, either way."""
+
 
 DEFAULTS: dict[Flag, bool] = {
     Flag.DEMO: True,
     Flag.OWN_KEY: True,
     Flag.SIGN_UP: True,
     Flag.TWO_FACTOR: False,
+    Flag.OWN_INCIDENTS: False,
 }

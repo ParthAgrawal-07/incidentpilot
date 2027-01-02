@@ -121,6 +121,32 @@ sequenceDiagram
 | `account_runs` | that account's history |
 | `runs` | the ids of the runs in that history, only to delete them |
 
+## Reading a run
+
+A private run (ADR-0071) is only there for the person who started it.
+
+```mermaid
+sequenceDiagram
+    participant C as Visitor
+    participant A as API
+    participant S as RunService
+    participant P as AccountService
+    C->>A: GET /v1/runs/{id}/report
+    A->>S: get(id)
+    alt no such run
+        A-->>C: 404 run-not-found
+    else an ordinary run
+        A-->>C: 200, for anyone with the id
+    else a private run
+        A->>P: owns(session, id)
+        alt the session of the person who started it
+            A-->>C: 200, Cache-Control private, no-store
+        else anyone else
+            A-->>C: 404 run-not-found
+        end
+    end
+```
+
 ## A request over the limit
 
 ```mermaid

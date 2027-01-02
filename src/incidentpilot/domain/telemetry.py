@@ -24,6 +24,12 @@ from enum import StrEnum
 from pydantic import BaseModel, ConfigDict, Field
 
 from incidentpilot.domain.findings import Evidence
+from incidentpilot.domain.material import CHANGES_SOURCE, LOGS_SOURCE, METRICS_SOURCE
+
+METRICS = frozenset({"prometheus", METRICS_SOURCE})
+LOGS = frozenset({"loki", LOGS_SOURCE})
+CHANGES = frozenset({"git", CHANGES_SOURCE})
+"""The sources whose evidence can be read: ours, and what a person gave us (ADR-0072)."""
 
 
 class SignalKind(StrEnum):
@@ -336,7 +342,7 @@ def read(evidence: Iterable[Evidence], alert_start: datetime) -> Telemetry:
         if key in seen:
             continue
         seen.add(key)
-        if item.source == "prometheus":
+        if item.source in METRICS:
             service, found = metric_signals(item)
             scraped.update(s.service for s in found)
             if (named := _service_of(item.query, _labels(item.summary))) is not None:
@@ -344,11 +350,11 @@ def read(evidence: Iterable[Evidence], alert_start: datetime) -> Telemetry:
             if service is not None:
                 metrics.add(service)
                 families.add((service, family(item.query)))
-        elif item.source == "loki":
+        elif item.source in LOGS:
             service, found = log_signals(item)
             if service is not None:
                 logs.add(service)
-        elif item.source == "git":
+        elif item.source in CHANGES:
             found = commit_signals(item, alert_start)
         else:
             continue

@@ -14,6 +14,7 @@ import os
 import socket
 import time
 from collections.abc import Awaitable, Callable
+from uuid import UUID
 
 from incidentpilot.domain.memory import is_urgent, past_incident
 from incidentpilot.domain.notify import notice_of
@@ -68,6 +69,7 @@ class Worker:
         heartbeats: Heartbeats | None = None,
         worker_id: str | None = None,
         upkeep: Callable[[], Awaitable[object]] | None = None,
+        forget: Callable[[UUID], Awaitable[object]] | None = None,
     ) -> None:
         renew = lease_ttl_s / 3 if renew_every_s is None else renew_every_s
         if lease_ttl_s <= 0:
@@ -94,6 +96,8 @@ class Worker:
         self.worker_id = worker_id or default_worker_id()
         self.upkeep = upkeep
         """Clears away what is no longer needed, at start and then once a day (ADR-0069)."""
+        self.forget = forget
+        """Deletes what was kept for one run only, its key and its material, once it has ended."""
 
     async def submit(self, run: Run) -> None:
         """Checkpoint a new run, then queue it. Saving first means a queued id always loads."""
@@ -158,6 +162,7 @@ class Worker:
             raise
         if not await self.queue.complete(claim):
             logger.warning("run %s finished after its lease expired", run.id)
+        await self._forget(finished)
         await self._remember(finished)
         await self._notify(finished)
         return finished
@@ -170,8 +175,18 @@ class Worker:
         failed = run.move_to(RunStatus.FAILED, reason)
         await self.store.save_run(failed)
         await self.queue.complete(claim)
+        await self._forget(failed)
         await self._notify(failed)
         return failed
+
+    async def _forget(self, run: Run) -> None:
+        """What a run brought is deleted as soon as it has ended. If that fails it expires."""
+        if self.forget is None or not run.is_terminal:
+            return
+        try:
+            await self.forget(run.id)
+        except Exception:
+            logger.warning("could not delete what run %s brought", run.id, exc_info=True)
 
     async def _remember(self, run: Run) -> None:
         """Add a resolved run to the incident memory (IP-18). A failure is logged, never

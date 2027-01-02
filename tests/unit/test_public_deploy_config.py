@@ -78,11 +78,11 @@ def test_the_proxy_lets_through_the_listed_routes_and_nothing_else() -> None:
     auth = {f"/v1/auth/{name}" for name in AUTH}
     factor = tuple(f"two-factor/{step}" for step in ("start", "finish", "stop"))
     lists = ("runs/remove", "runs/restore", "devices/remove", "devices/remove-others")
-    account = {f"/v1/account/{name}" for name in ("delete", *lists, *factor)}
+    account = {f"/v1/account/{name}" for name in ("delete", "incidents", *lists, *factor)}
     assert _routes("POST") == {"/v1/demo/runs"} | account | auth
     known = set(create_app().openapi()["paths"])
     assert _routes("GET") | _routes("POST") <= known
-    assert CADDYFILE.count("max_size") == 2
+    assert CADDYFILE.count("max_size") == 3
     assert "respond 404" in CADDYFILE
 
 

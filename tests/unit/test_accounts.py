@@ -111,16 +111,20 @@ def site() -> Site:
     return Site()
 
 
+async def join(browser: httpx.AsyncClient, person: dict[str, str]) -> None:
+    """Sign up, confirm the address and sign in."""
+    assert (await browser.post("/v1/auth/signup", json=person)).status_code == 202
+    assert (await browser.post("/v1/auth/login", json=person)).status_code == 403
+    code = {"email": person["email"], "code": "123456"}
+    assert (await browser.post("/v1/auth/confirm", json=code)).status_code == 204
+    assert (await browser.post("/v1/auth/login", json=person)).status_code == 200
+
+
 @pytest.fixture
 async def ada(site: Site) -> AsyncIterator[httpx.AsyncClient]:
     """A browser that is signed in."""
     async with site.browser() as browser:
-        assert (await browser.post("/v1/auth/signup", json=ADA)).status_code == 202
-        assert (await browser.post("/v1/auth/login", json=ADA)).status_code == 403
-        code = {"email": ADA["email"], "code": "123456"}
-        assert (await browser.post("/v1/auth/confirm", json=code)).status_code == 204
-        signed_in = await browser.post("/v1/auth/login", json=ADA)
-        assert signed_in.status_code == 200
+        await join(browser, ADA)
         yield browser
 
 
