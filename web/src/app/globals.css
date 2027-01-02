@@ -176,6 +176,10 @@ pre { margin: 0; padding: 1.5rem 1.7rem; background: var(--surface); color: var(
 .ask .actions { margin: 0; }
 .foot { border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: .6rem 2rem; justify-content: space-between; padding-block: 2rem 2.6rem; color: var(--soft); }
 .foot p { max-width: 42em; }
+.legal { max-width: 46rem; }
+.legal h2 { font-size: 1.4rem; margin-top: 2.2rem; }
+.legal p:not(.lead), .legal ul { margin-top: .8rem; color: var(--soft); }
+.legal ul { padding-left: 1.2rem; display: grid; gap: .5rem; }
 .foot nav { display: flex; gap: 1.4rem; }
 
 /* Sign in and history */

@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { SignInForm } from "@/components/account/SignInForm";
 import { Shot } from "@/components/common/Shot";
 import { SiteHeader } from "@/components/common/SiteHeader";
+import { operator } from "@/lib/operator";
 import { currentAccount } from "@/lib/session";
 import { stepNamed } from "@/lib/signin";
 
@@ -27,6 +29,12 @@ export default async function SignInPage({
       <main id="main" className="gate">
         <div className="box">
           <SignInForm key={step} first={step} />
+          {operator() && (
+            <p className="hint legal-note">
+              By creating an account you accept the <Link href="/terms">terms</Link>. What we keep is on
+              the <Link href="/privacy">privacy page</Link>.
+            </p>
+          )}
         </div>
         <aside className="side">
           <p>Your account keeps every demo you start, with the report it wrote.</p>

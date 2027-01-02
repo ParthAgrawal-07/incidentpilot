@@ -162,6 +162,7 @@ pipeline with a scripted model and Groq's base-plan rate limits simulated
 | Investigations that only the person who started them can read | [0071](docs/adr/0071-private-investigations.md) |
 | People investigate their own incidents from logs and metrics they give | [0072](docs/adr/0072-investigate-your-own-incident.md) |
 | Plans with a monthly limit, set by hand until people pay | [0073](docs/adr/0073-plans-and-monthly-limits.md) |
+| Privacy, terms and contact pages that appear once approved | [0074](docs/adr/0074-legal-pages-only-once-approved.md) |
 | Critical alerts first, no question paid for twice, and old rows cleared away | [0069](docs/adr/0069-urgent-runs-first-and-a-daily-clean-up.md) |
 | See where you are signed in, and sign a device out | [0068](docs/adr/0068-a-list-of-signed-in-devices.md) |
 | An audit log that only grows and shows when someone changed it | [0067](docs/adr/0067-an-audit-log-that-shows-tampering.md) |

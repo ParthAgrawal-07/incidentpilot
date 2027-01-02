@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Accuracy } from "@/components/common/Accuracy";
 import { Examples } from "@/components/common/Examples";
 import { Features } from "@/components/common/Features";
+import { LegalLinks } from "@/components/common/LegalLinks";
 import { Shot } from "@/components/common/Shot";
 import { SiteHeader } from "@/components/common/SiteHeader";
 import { Traces } from "@/components/common/Traces";
@@ -168,9 +169,9 @@ export default async function Home() {
         <p>
           Anyone with the link to a demo report can read it. Reports contain only data from our demo shop.
         </p>
-        <nav aria-label="Footer">
+        <LegalLinks>
           <a href={REPO}>GitHub</a>
-        </nav>
+        </LegalLinks>
       </footer>
     </>
   );
