@@ -19,6 +19,8 @@ from incidentpilot.domain.models import Alert
 _STEP_ID: TypeAdapter[str] = TypeAdapter(StepId)
 PLAN_STEP_ID = "plan"
 PLAN_ACTION = "planner"
+PRIVATE = "private"
+"""The planning step's input that marks a run only its owner may read (ADR-0071)."""
 PLAN_WALL_S = 180.0
 """How long planning may take before the default plan is used instead."""
 
@@ -136,16 +138,18 @@ def build_graph(spec: PlanSpec, alert: Alert, catalog: ServiceCatalog, max_steps
     return TaskGraph(steps=tuple(steps))
 
 
-def planning_graph(alert: Alert) -> TaskGraph:
+def planning_graph(alert: Alert, *, private: bool = False) -> TaskGraph:
     """The graph of a run that is not planned yet: one step, which plans it (ADR-0051).
 
-    Its result adds the investigation's steps to the run.
+    Its result adds the investigation's steps to the run. ``private`` marks a run that only its
+    owner may read (ADR-0071). The mark is part of the run itself, so no lookup can lose it.
     """
+    mark: dict[str, JsonValue] = {PRIVATE: True} if private else {}
     return TaskGraph.of(
         Step(
             id=PLAN_STEP_ID,
             action=PLAN_ACTION,
-            inputs={"service": alert.service, "alert": alert.model_dump(mode="json")},
+            inputs={"service": alert.service, "alert": alert.model_dump(mode="json"), **mark},
             timeout_s=PLAN_WALL_S + 30,
         )
     )

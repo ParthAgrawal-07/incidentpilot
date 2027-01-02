@@ -247,6 +247,9 @@ async def failed_runs(again: UUID | None = None, settings: Settings | None = Non
         if run is None or alert is None:
             msg = f"{again} is not a failed run"
             raise LookupError(msg)
+        if run.private:
+            msg = f"{again} is private: only the person who started it can start it again"
+            raise LookupError(msg)
         runs = RunService(store, RedisRunQueue(redis), RedisIdempotencyStore(redis), SystemClock())
         started = await runs.start(alert, f"again:{run.id}", run.budget)
         if started.created:

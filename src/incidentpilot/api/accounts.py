@@ -180,6 +180,11 @@ class AccountService:
         last = page[-1] if more else None
         return entries, Mark(last.started_at, last.run_id) if last is not None else None
 
+    async def owns(self, token: str | None, run_id: UUID) -> bool:
+        """Whether the run was started by the person this session belongs to (ADR-0071)."""
+        account = await self.account(token)
+        return account is not None and await self._store.has_run(account.id, run_id)
+
     async def remove_runs(self, account: Account, run_ids: Collection[UUID]) -> bool:
         """Take runs off the person's history. Their reports stay readable by their links."""
         return await self._store.hide_runs(account.id, run_ids, self._runs.clock.now())
