@@ -5,6 +5,7 @@ import { connection } from "next/server";
 import type { ReactNode } from "react";
 
 import { Toasts } from "@/components/common/Toasts";
+import { siteAddress } from "@/lib/operator";
 import { CANVAS, THEME_COOKIE, themeNamed, type Theme } from "@/lib/theme";
 
 import "./globals.css";
@@ -20,7 +21,7 @@ const description =
   "IncidentPilot investigates production alerts. It reads your metrics, logs and code, names the likely cause and links every claim to its evidence.";
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://incidentpilot-lac.vercel.app"),
+  metadataBase: siteAddress(),
   title: { default: "IncidentPilot: find out why production broke", template: "%s, IncidentPilot" },
   description,
   openGraph: {

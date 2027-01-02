@@ -146,6 +146,12 @@ secret that allows `ALLOW_USER_PASSWORD_AUTH` and prevents user existence errors
 sender is limited to 50 emails a day; connect Amazon SES for more. Signed-in visitors keep a history of
 their demos, so keep the daily [backups](#backups) on.
 
+5. Optional, in Vercel: `SITE_ADDRESS`, such as `https://pilot.example`, when the site has its own domain.
+6. Before you let strangers sign up: have the texts in `web/src/app/privacy`, `terms` and `contact` read by
+   a lawyer, then set `SITE_OPERATOR` (your legal or business name), `CONTACT_EMAIL` (an address the
+   public may see) and `LEGAL_APPROVED_ON` (the date, as `2027-01-31`). All three are needed, and the
+   pages do not exist without them ([ADR-0074](adr/0074-legal-pages-only-once-approved.md)).
+
 A run's page is then `https://<project>.vercel.app/run?run=<run id>`.
 
 ## More than one worker (optional)

@@ -92,8 +92,10 @@ def run_url(base_url: str | None, run_id: str) -> str | None:
 
 
 def notice_of(run: Run, base_url: str | None = None) -> RunNotice | None:
-    """The notice for a run that has just stopped, or None when there is nothing to say."""
-    if run.status not in NOTIFIED:
+    """The notice for a run that has just stopped, or None when there is nothing to say.
+
+    Never for a private run: the channel belongs to whoever runs the server (ADR-0071)."""
+    if run.status not in NOTIFIED or run.private:
         return None
     alert = alert_of(run)
     if alert is None:

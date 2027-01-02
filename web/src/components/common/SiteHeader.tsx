@@ -4,12 +4,12 @@ import Link from "next/link";
 import { SignOutButton } from "@/components/account/SignOutButton";
 import { CommandPalette } from "@/components/common/CommandPalette";
 import { ThemeSwitch } from "@/components/common/ThemeSwitch";
-import { currentAccount } from "@/lib/session";
+import { currentAccount, whatIsOn } from "@/lib/session";
 import { THEME_COOKIE, themeNamed } from "@/lib/theme";
 
 /** ``skipTo``: where the link for keyboards goes, or nothing when the page has its own. */
 export async function SiteHeader({ skipTo }: { skipTo?: string }) {
-  const account = await currentAccount();
+  const [account, site] = await Promise.all([currentAccount(), whatIsOn()]);
   const theme = themeNamed((await cookies()).get(THEME_COOKIE)?.value);
   return (
     <header className="top wrap">
@@ -23,6 +23,7 @@ export async function SiteHeader({ skipTo }: { skipTo?: string }) {
         IncidentPilot
       </Link>
       <nav aria-label="Main">
+        {site.own_incidents && <Link href="/investigate">Investigate</Link>}
         <Link href="/#demo">Live demo</Link>
         <Link href="/#features">Features</Link>
         <Link href="/#examples">Examples</Link>

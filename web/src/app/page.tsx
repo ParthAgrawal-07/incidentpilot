@@ -3,12 +3,13 @@ import Link from "next/link";
 import { Accuracy } from "@/components/common/Accuracy";
 import { Examples } from "@/components/common/Examples";
 import { Features } from "@/components/common/Features";
+import { LegalLinks } from "@/components/common/LegalLinks";
 import { Shot } from "@/components/common/Shot";
 import { SiteHeader } from "@/components/common/SiteHeader";
 import { Traces } from "@/components/common/Traces";
 import { LiveDemo } from "@/components/demo/LiveDemo";
 import examples from "@/data/examples/index.json";
-import { currentAccount } from "@/lib/session";
+import { currentAccount, whatIsOn } from "@/lib/session";
 
 const REPO = "https://github.com/ParthAgrawal-07/incidentpilot";
 
@@ -18,7 +19,7 @@ cp .env.example .env   # fill it in with docs/deploy.md
 make deploy-up`;
 
 export default async function Home() {
-  const account = await currentAccount();
+  const [account, site] = await Promise.all([currentAccount(), whatIsOn()]);
   const history = account
     ? { href: "/history", label: "Open your investigations" }
     : { href: "/signin?step=signup", label: "Create account" };
@@ -37,7 +38,12 @@ export default async function Home() {
               cause and shows the evidence for it.
             </p>
             <div className="actions">
-              <a className="button" href="#demo">
+              {site.own_incidents && (
+                <Link className="button" href="/investigate">
+                  Investigate your incident
+                </Link>
+              )}
+              <a className={site.own_incidents ? "button plain" : "button"} href="#demo">
                 Run a live demo
               </a>
               <Link className="button plain" href="/run?example=orders-time-out">
@@ -130,8 +136,9 @@ export default async function Home() {
             <div className="words">
               <h2>Run it on your own services</h2>
               <p className="lead">
-                This site only investigates our demo shop. To use your own alerts, run IncidentPilot on a
-                Linux server with Docker and a Groq API key.
+                {site.own_incidents
+                  ? "Here you paste one incident at a time. To have every alert investigated as it fires, run IncidentPilot on a Linux server with Docker and a Groq API key."
+                  : "This site only investigates our demo shop. To use your own alerts, run IncidentPilot on a Linux server with Docker and a Groq API key."}
               </p>
               <a className="button plain" href={`${REPO}/blob/main/docs/deploy.md`}>
                 Read the setup guide
@@ -162,9 +169,9 @@ export default async function Home() {
         <p>
           Anyone with the link to a demo report can read it. Reports contain only data from our demo shop.
         </p>
-        <nav aria-label="Footer">
+        <LegalLinks>
           <a href={REPO}>GitHub</a>
-        </nav>
+        </LegalLinks>
       </footer>
     </>
   );
